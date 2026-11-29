@@ -101,6 +101,7 @@ const ROOM_JS: &str = concat!(
     include_str!("../static/room/webrtc.js"),
     include_str!("../static/room/compartilhar.js"),
     include_str!("../static/room/voz.js"),
+    include_str!("../static/room/ruido.js"),
     include_str!("../static/room/mixagem.js"),
     include_str!("../static/room/camera.js"),
     include_str!("../static/room/ptt.js"),
@@ -138,6 +139,9 @@ const MANIFEST: &str = include_str!("../static/manifest.webmanifest");
 // opening the app never tells a third party who is online. License: static/fonts/OFL.txt.
 const INTER_WOFF2: &[u8] = include_bytes!("../static/fonts/inter.woff2");
 const MONO_WOFF2: &[u8] = include_bytes!("../static/fonts/jetbrains-mono.woff2");
+// RNNoise for the voice's noise suppression (static/ruido/README.md).
+const RNNOISE_WASM: &[u8] = include_bytes!("../static/ruido/rnnoise.wasm");
+const RNNOISE_WORKLET_JS: &str = include_str!("../static/ruido/rnnoise-worklet.js");
 
 /// Most rooms the lobby may ask about in one request.
 const MAX_COUNT_IDS: usize = 30;
@@ -259,39 +263,47 @@ fn app_full(
         )
         .route(
             "/favicon.svg",
-            get(|| async { icon("image/svg+xml", FAVICON_SVG.as_bytes()) }),
+            get(|| async { static_file("image/svg+xml", FAVICON_SVG.as_bytes()) }),
         )
         // Phones' home-screen icon; also answers browsers that ask for /favicon.ico.
         .route(
             "/apple-touch-icon.png",
-            get(|| async { icon("image/png", TOUCH_ICON_PNG) }),
+            get(|| async { static_file("image/png", TOUCH_ICON_PNG) }),
         )
         // "Add to home screen": the site opens without the browser's bars.
         .route(
             "/manifest.webmanifest",
-            get(|| async { icon("application/manifest+json", MANIFEST.as_bytes()) }),
+            get(|| async { static_file("application/manifest+json", MANIFEST.as_bytes()) }),
         )
         .route(
             "/icon-192.png",
-            get(|| async { icon("image/png", ICON_192_PNG) }),
+            get(|| async { static_file("image/png", ICON_192_PNG) }),
         )
         .route(
             "/icon-512.png",
-            get(|| async { icon("image/png", ICON_512_PNG) }),
+            get(|| async { static_file("image/png", ICON_512_PNG) }),
         )
         // Android crops this one to a circle or squircle: the westie sits in the middle.
         .route(
             "/icon-maskable-512.png",
-            get(|| async { icon("image/png", ICON_MASKABLE_PNG) }),
+            get(|| async { static_file("image/png", ICON_MASKABLE_PNG) }),
         )
         .route(
             "/favicon.ico",
-            get(|| async { icon("image/png", TOUCH_ICON_PNG) }),
+            get(|| async { static_file("image/png", TOUCH_ICON_PNG) }),
         )
         .route("/fonts/inter.woff2", get(|| async { font(INTER_WOFF2) }))
         .route(
             "/fonts/jetbrains-mono.woff2",
             get(|| async { font(MONO_WOFF2) }),
+        )
+        .route(
+            "/ruido/rnnoise.wasm",
+            get(|| async { static_file("application/wasm", RNNOISE_WASM) }),
+        )
+        .route(
+            "/ruido/rnnoise-worklet.js",
+            get(|| async { javascript(RNNOISE_WORKLET_JS) }),
         )
         .route("/api/rooms", get(room_counts))
         .route("/api/ice", get(ice_servers))
@@ -359,7 +371,7 @@ async fn room_page(Path(id): Path<String>) -> Response {
     }
 }
 
-fn icon(content_type: &'static str, bytes: &'static [u8]) -> impl IntoResponse {
+fn static_file(content_type: &'static str, bytes: &'static [u8]) -> impl IntoResponse {
     (
         [
             (header::CONTENT_TYPE, content_type),
@@ -645,6 +657,12 @@ mod tests {
         assert!(get("/fonts/inter.woff2")
             .await
             .contains("content-type: font/woff2"));
+        assert!(get("/ruido/rnnoise.wasm")
+            .await
+            .contains("content-type: application/wasm"));
+        assert!(get("/ruido/rnnoise-worklet.js")
+            .await
+            .contains("content-type: text/javascript"));
         let health = get("/health").await;
         assert!(health.starts_with("HTTP/1.1 200") && health.ends_with("ok"));
     }

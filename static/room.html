@@ -1055,7 +1055,11 @@
         <span class="muted">Volume de entrada</span>
         <div class="meter" aria-hidden="true"><div class="meter-fill" id="vs-meter"></div></div>
       </div>
-      <label class="switch-row">Supressão de ruído<input type="checkbox" role="switch" id="vs-ns"></label>
+      <div class="field"><label class="muted" for="vs-ns">Supressão de ruído</label><select class="select" id="vs-ns">
+        <option value="ia">Avançada (IA)</option>
+        <option value="browser">Do navegador</option>
+        <option value="off">Desligada</option>
+      </select><span class="muted ptt-note">A avançada também tira teclado, mouse e ventilador; a do navegador, só chiado constante.</span><span class="muted ptt-note" id="vs-ns-note" hidden></span></div>
       <label class="switch-row">Apertar para falar<input type="checkbox" role="switch" id="vs-ptt"></label>
       <div class="field" id="vs-ptt-row" hidden><span class="muted">Tecla para falar</span><button type="button" class="btn small" id="vs-ptt-key"></button><span class="muted ptt-note" id="ptt-note">Funciona com esta aba em foco: jogos em primeiro plano não repassam teclas ao navegador. Com o app para Windows, funciona com o jogo em foco.</span></div>
       <label class="field"><span class="muted">Volume das vozes</span><input type="range" id="vs-volume" min="0" max="1" step="0.05"></label>
