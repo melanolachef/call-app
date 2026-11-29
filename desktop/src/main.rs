@@ -42,6 +42,13 @@ fn set_shortcuts(mute: String, deafen: String) {
     keys::set_shortcuts(&mute, &deafen);
 }
 
+/// The soundpad's shortcuts, one per sound in the page's order ("" = none);
+/// the app then calls `cpxDesktop.playSound(n)` with a game in front.
+#[tauri::command]
+fn set_sound_shortcuts(shortcuts: Vec<String>) {
+    keys::set_sound_shortcuts(&shortcuts);
+}
+
 fn main() {
     // First, so a second launch only brings the open window to the front.
     let mut builder = tauri::Builder::default()
@@ -58,6 +65,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             set_ptt_key,
             set_shortcuts,
+            set_sound_shortcuts,
             overlay::overlay_update,
             tray::set_close_to_tray,
             autostart::autostart_status,

@@ -16,7 +16,7 @@ A janela carrega o site, então toda mudança na página chega sem atualizar o a
 Para os atalhos, a página diz ao app quais teclas vigiar (comandos `set_ptt_key`
 e `set_shortcuts`, este a partir do app 0.4.0; antes dele o app fica no
 Ctrl+Shift+M e Ctrl+Shift+D). Um gancho de teclado do Windows (`WH_KEYBOARD_LL`)
-**observa** só essas teclas, sem consumir nenhuma (o jogo continua recebendo), e descarta todas
+**observa** só essas teclas (e os atalhos dos sons do soundpad, `set_sound_shortcuts`, enquanto você está na voz), sem consumir nenhuma (o jogo continua recebendo), e descarta todas
 as outras ali mesmo. Quando a própria janela do app está na frente, o gancho fica
 quieto e a página cuida das teclas.
 
