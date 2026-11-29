@@ -441,6 +441,7 @@ function refresh() {
   renderCameraUi();
   if (!soundPop.hidden) renderSoundpad(); // "entre na voz" hint follows the voice
   syncDesktopKeys();
+  syncOverlay();
   renderMobile(people);
   renderWideSide(people);
   renderRoomLock();

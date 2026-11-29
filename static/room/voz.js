@@ -315,6 +315,7 @@ function updateSpeaking() {
     const id = Number(node.dataset.pid);
     node.classList.toggle('speaking', id === myId ? voice.speaking : !!peers.get(id)?.speaking);
   });
+  syncOverlay(); // the overlay over the game (overlay.js)
 }
 
 function voiceIcon(person) {
