@@ -14,12 +14,15 @@ use std::sync::Mutex;
 
 use tauri::webview::PageLoadEvent;
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, LogicalSize, Manager, PhysicalPosition, Runtime, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 const LABEL: &str = "overlay";
 const WIDTH: f64 = 260.0;
 const HEIGHT: f64 = 420.0;
+/// "mid", the joke mode: big faces right in the middle of the screen.
+const MID_SIZE: f64 = 720.0;
 const MARGIN: f64 = 16.0;
 /// Bottom corners stay above the taskbar.
 const BOTTOM_MARGIN: f64 = 64.0;
@@ -135,8 +138,19 @@ fn ensure_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewWindow<R>, Str
     Ok(window)
 }
 
-/// Puts the overlay in a corner of the screen the main window is on.
+/// The overlay's size for a corner (logical pixels).
+fn overlay_size(corner: &str) -> (f64, f64) {
+    if corner == "mid" {
+        (MID_SIZE, MID_SIZE)
+    } else {
+        (WIDTH, HEIGHT)
+    }
+}
+
+/// Puts the overlay in a corner (or the middle) of the screen the main window is on.
 fn place<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, corner: &str) {
+    let (w, h) = overlay_size(corner);
+    let _ = window.set_size(LogicalSize::new(w, h));
     let monitor = app
         .get_webview_window("main")
         .and_then(|main| main.current_monitor().ok().flatten())
@@ -152,9 +166,17 @@ fn place<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, corner: &str
     let _ = window.set_position(PhysicalPosition::new(x as i32, y as i32));
 }
 
-/// Top-left of the overlay for a corner ("tl", "tr", "bl", "br"), in
-/// physical pixels, for a monitor at `origin` of `size` and `scale`.
+/// Top-left of the overlay for a corner ("tl", "tr", "bl", "br", or "mid"
+/// for the middle), in physical pixels, for a monitor at `origin` of `size`
+/// and `scale`.
 fn corner_position(corner: &str, origin: (f64, f64), size: (f64, f64), scale: f64) -> (f64, f64) {
+    if corner == "mid" {
+        let half = MID_SIZE * scale / 2.0;
+        return (
+            origin.0 + size.0 / 2.0 - half,
+            origin.1 + size.1 / 2.0 - half,
+        );
+    }
     let right = corner.ends_with('r');
     let bottom = corner.starts_with('b');
     let x = if right {
@@ -185,6 +207,11 @@ mod tests {
         assert_eq!(
             corner_position("bl", screen.0, screen.1, 1.0),
             (16.0, 596.0)
+        );
+        // The joke mode, right in the middle.
+        assert_eq!(
+            corner_position("mid", screen.0, screen.1, 1.0),
+            (600.0, 180.0)
         );
         // A second monitor to the right, at 150%.
         assert_eq!(

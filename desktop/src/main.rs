@@ -39,6 +39,13 @@ fn set_ptt_key(code: String) {
     keys::set_ptt_key(&code);
 }
 
+/// The app's version, so the page offers only what this app can do (an app
+/// without this command is older than 0.6.0).
+#[tauri::command]
+fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
 /// The mute and deafen shortcuts chosen in the voice settings, like
 /// "Ctrl+Shift+KeyM"; an empty string turns that one off.
 #[tauri::command]
@@ -69,6 +76,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             set_ptt_key,
             set_shortcuts,
+            app_version,
             set_sound_shortcuts,
             overlay::overlay_update,
             tray::set_close_to_tray,
