@@ -1,9 +1,9 @@
 //! Shortcuts that work while another window (a game) has the focus.
 //!
 //! A low-level keyboard hook sees every key press system-wide, so it is kept
-//! as narrow as possible: it compares the key with the push-to-talk key the
-//! page asked for and with Ctrl+Shift+M / Ctrl+Shift+D, and drops everything else on the
-//! spot. It never blocks a key (the game still receives it). While the app's
+//! as narrow as possible: it compares the key with the push-to-talk key and the
+//! mute/deafen shortcuts the page asked for (Ctrl+Shift+M / Ctrl+Shift+D unless
+//! the person changed them), and drops everything else on the spot. It never blocks a key (the game still receives it). While the app's
 //! own window is in front, the page handles its keys itself, so the hook stays
 //! quiet to avoid doing everything twice.
 
@@ -24,6 +24,46 @@ enum Event {
 static PTT_VK: AtomicU32 = AtomicU32::new(0);
 static PTT_HELD: AtomicBool = AtomicBool::new(false);
 static EVENTS: OnceLock<Sender<Event>> = OnceLock::new();
+
+/// A shortcut packed in one number: virtual-key code in the low byte plus the
+/// modifier bits below; 0 = turned off.
+const CTRL: u32 = 1 << 8;
+const SHIFT: u32 = 1 << 9;
+const ALT: u32 = 1 << 10;
+static MUTE: AtomicU32 = AtomicU32::new(CTRL | SHIFT | b'M' as u32);
+static DEAFEN: AtomicU32 = AtomicU32::new(CTRL | SHIFT | b'D' as u32);
+
+/// The page's mute and deafen shortcuts ("Ctrl+Shift+KeyM"; "" = off). A combo
+/// the app can't read turns that shortcut off rather than guessing.
+pub fn set_shortcuts(mute: &str, deafen: &str) {
+    MUTE.store(combo_from(mute).unwrap_or(0), SeqCst);
+    DEAFEN.store(combo_from(deafen).unwrap_or(0), SeqCst);
+}
+
+/// "Ctrl+Shift+KeyM" → packed shortcut. Modifiers come first, each at most
+/// once; the last part is a `KeyboardEvent.code` that is not a modifier itself.
+fn combo_from(combo: &str) -> Option<u32> {
+    let mut parts: Vec<&str> = combo.split('+').collect();
+    let code = parts.pop().filter(|code| !code.is_empty())?;
+    let mut mods = 0;
+    for part in parts {
+        let bit = match part {
+            "Ctrl" => CTRL,
+            "Shift" => SHIFT,
+            "Alt" => ALT,
+            _ => return None,
+        };
+        if mods & bit != 0 {
+            return None;
+        }
+        mods |= bit;
+    }
+    let vk = vk_from_code(code)?;
+    if (0xA0..=0xA5).contains(&vk) {
+        return None; // Shift/Ctrl/Alt alone: the page never sends that
+    }
+    Some(mods | vk)
+}
 
 pub fn set_ptt_key(code: &str) {
     let vk = vk_from_code(code).unwrap_or(0);
@@ -122,19 +162,19 @@ mod hook {
 
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetForegroundWindow, GetMessageW, SetWindowsHookExW, HC_ACTION,
         KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
 
-    use super::{send, Event, PTT_HELD, PTT_VK};
+    use super::{send, Event, ALT, CTRL, DEAFEN, MUTE, PTT_HELD, PTT_VK, SHIFT};
 
     static OUR_WINDOW: AtomicIsize = AtomicIsize::new(0);
-    static M_HELD: AtomicBool = AtomicBool::new(false);
-    static D_HELD: AtomicBool = AtomicBool::new(false);
-    const VK_M: u32 = b'M' as u32;
-    const VK_D: u32 = b'D' as u32;
+    static MUTE_HELD: AtomicBool = AtomicBool::new(false);
+    static DEAFEN_HELD: AtomicBool = AtomicBool::new(false);
 
     pub fn start(window: &tauri::WebviewWindow) {
         if let Ok(hwnd) = window.hwnd() {
@@ -158,6 +198,15 @@ mod hook {
         unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
     }
 
+    /// Ctrl/Shift/Alt held right now, in the same bits as a packed shortcut.
+    fn modifiers() -> u32 {
+        [(VK_CONTROL, CTRL), (VK_SHIFT, SHIFT), (VK_MENU, ALT)]
+            .into_iter()
+            .filter(|&(vk, _)| held(vk))
+            .map(|(_, bit)| bit)
+            .sum()
+    }
+
     unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 {
             let key = &*(lparam as *const KBDLLHOOKSTRUCT);
@@ -174,19 +223,20 @@ mod hook {
                     send(Event::Ptt(false)); // even if the app came to the front meanwhile
                 }
             }
-            // Ctrl+Shift+M (mic) and Ctrl+Shift+D (headphones), once per press.
-            for (vk, flag, event) in [
-                (VK_M, &M_HELD, Event::ToggleMute),
-                (VK_D, &D_HELD, Event::ToggleDeafen),
+            // Mute and deafen (Ctrl+Shift+M / Ctrl+Shift+D by default), once per
+            // press, only with exactly the chosen modifiers held.
+            for (shortcut, flag, event) in [
+                (&MUTE, &MUTE_HELD, Event::ToggleMute),
+                (&DEAFEN, &DEAFEN_HELD, Event::ToggleDeafen),
             ] {
-                if key.vkCode != vk {
+                let shortcut = shortcut.load(SeqCst);
+                if shortcut == 0 || key.vkCode != shortcut & 0xFF {
                     continue;
                 }
                 if down
                     && !flag.swap(true, SeqCst)
                     && !app_in_front
-                    && held(VK_CONTROL)
-                    && held(VK_SHIFT)
+                    && modifiers() == shortcut & !0xFF
                 {
                     send(event);
                 } else if up {
@@ -200,7 +250,33 @@ mod hook {
 
 #[cfg(test)]
 mod tests {
-    use super::vk_from_code;
+    use super::{combo_from, vk_from_code, ALT, CTRL, SHIFT};
+
+    #[test]
+    fn reads_the_page_shortcuts() {
+        assert_eq!(combo_from("Ctrl+Shift+KeyM"), Some(CTRL | SHIFT | 0x4D));
+        assert_eq!(combo_from("Alt+F9"), Some(ALT | 0x78));
+        assert_eq!(combo_from("Numpad5"), Some(0x65));
+        assert_eq!(
+            combo_from("Ctrl+Alt+Shift+Digit1"),
+            Some(CTRL | ALT | SHIFT | 0x31)
+        );
+    }
+
+    #[test]
+    fn rejects_shortcuts_it_cannot_watch() {
+        for combo in [
+            "",
+            "Ctrl+",
+            "Ctrl+Ctrl+KeyM",
+            "Meta+KeyM",
+            "ctrl+KeyM",
+            "Ctrl+ShiftLeft",
+            "Ctrl+MediaPlay",
+        ] {
+            assert_eq!(combo_from(combo), None, "{combo}");
+        }
+    }
 
     #[test]
     fn maps_the_usual_push_to_talk_keys() {

@@ -101,18 +101,26 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- app para Windows ----------
 
-// Inside the CPX Call app (desktop/), the page tells the app which key to
-// watch, and the app reports it even while a game has the focus: push-to-talk
-// Ctrl+Shift+M and Ctrl+Shift+D then work without switching to the call.
+// Inside the CPX Call app (desktop/), the page tells the app which keys to
+// watch, and the app reports them even while a game has the focus: push-to-talk
+// and the mute/deafen shortcuts (atalhos.js) then work without switching to the call.
 const desktopApp = window.__TAURI__?.core ?? null;
 let desktopPttKey = null;
+let desktopShortcuts = null; // "mute|deafen" last sent; false = the app is too old to change them
 
 function syncDesktopKeys() {
   if (!desktopApp) return;
   const code = voice.joined && voice.ptt ? voice.pttKey : '';
-  if (code === desktopPttKey) return;
-  desktopPttKey = code;
-  desktopApp.invoke('set_ptt_key', { code }).catch((err) => console.warn('app', err));
+  if (code !== desktopPttKey) {
+    desktopPttKey = code;
+    desktopApp.invoke('set_ptt_key', { code }).catch((err) => console.warn('app', err));
+  }
+  const shortcuts = `${voice.keys.mute}|${voice.keys.deafen}`;
+  if (desktopShortcuts === false || shortcuts === desktopShortcuts) return;
+  desktopShortcuts = shortcuts;
+  // Apps before 0.4.0 don't have set_shortcuts and keep Ctrl+Shift+M/D.
+  desktopApp.invoke('set_shortcuts', { mute: voice.keys.mute, deafen: voice.keys.deafen })
+    .catch(() => { desktopShortcuts = false; });
 }
 
 if (desktopApp) {

@@ -3,6 +3,7 @@ fn main() {
     // exactly them (and nothing else) for the remote page.
     let manifest = tauri_build::AppManifest::new().commands(&[
         "set_ptt_key",
+        "set_shortcuts",
         "window_control",
         "open_url",
         "update_status",
