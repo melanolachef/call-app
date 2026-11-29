@@ -40,9 +40,10 @@
     update(message) {
       if (!message || typeof message !== 'object') return;
       if (message.kind === 'show') {
-        const corner = ['tl', 'tr', 'bl', 'br'].includes(message.corner) ? message.corner : 'tl';
-        document.body.classList.toggle('right', corner[1] === 'r');
-        document.body.classList.toggle('bottom', corner[0] === 'b');
+        const corner = ['tl', 'tr', 'bl', 'br', 'mid'].includes(message.corner) ? message.corner : 'tl';
+        document.body.classList.toggle('mid', corner === 'mid');
+        document.body.classList.toggle('right', corner !== 'mid' && corner[1] === 'r');
+        document.body.classList.toggle('bottom', corner !== 'mid' && corner[0] === 'b');
       } else if (message.kind === 'people' && Array.isArray(message.people)) {
         setPeople(message.people);
       } else if (message.kind === 'speaking' && Array.isArray(message.ids)) {

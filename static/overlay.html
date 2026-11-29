@@ -20,6 +20,14 @@
     .face { flex: none; width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; background: #5a5d66 center / cover no-repeat; box-shadow: 0 0 0 2px rgb(0 0 0 / .5); }
     li.speaking .face { box-shadow: 0 0 0 2px #0b0c10, 0 0 0 4px #30D158; }
     .name { min-width: 0; padding: 3px 9px; border-radius: 6px; background: rgb(0 0 0 / .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px rgb(0 0 0 / .6); }
+    /* "No meio da tela" (to mess with your friends): huge faces in the middle. */
+    body.mid { display: flex; align-items: center; justify-content: center; }
+    body.mid #list { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; gap: 28px; }
+    body.mid li { flex-direction: column; max-width: 220px; gap: 12px; opacity: .9; }
+    body.mid .face { width: 170px; height: 170px; font-size: 64px; box-shadow: 0 0 0 4px rgb(0 0 0 / .5); transition: transform .12s; }
+    body.mid li.speaking .face { transform: scale(1.12); box-shadow: 0 0 0 5px #0b0c10, 0 0 0 10px #30D158; }
+    body.mid .name { font-size: 24px; padding: 4px 14px; }
+    body.mid .muted-icon { width: 30px; height: 30px; }
     .muted-icon { flex: none; width: 14px; height: 14px; fill: none; stroke: #FF453A; stroke-width: 2.2; stroke-linecap: round; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .8)); }
   </style>
 </head>
