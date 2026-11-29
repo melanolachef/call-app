@@ -390,6 +390,14 @@ a.gd-name:hover { text-decoration: underline; }
 
 /* ---------- canal de texto do grupo e membros (grupos.js, #223) ---------- */
 .gchat { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.gchat-image { display: block; max-width: min(360px, 100%); max-height: 320px; margin-top: 4px; border-radius: var(--r-md); background: var(--raised); cursor: zoom-in; object-fit: contain; }
+.gchat-pick { flex: none; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: var(--r-md); background: transparent; color: var(--muted); cursor: pointer; }
+.gchat-pick:hover { color: var(--text); background: var(--raised); }
+.gchat-pick svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.gchat-view { inset: 0; margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; padding: 0; border: 0; background: transparent; cursor: zoom-out; }
+.gchat-view[open] { display: flex; align-items: center; justify-content: center; }
+.gchat-view::backdrop { background: rgb(0 0 0 / .8); }
+.gchat-view img { max-width: 94vw; max-height: 92dvh; border-radius: var(--r-md); box-shadow: 0 20px 60px rgb(0 0 0 / .6); }
 .gchat-head { flex: none; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--line, var(--border)); font-size: 15px; min-width: 0; }
 .gchat-hash { flex: none; color: var(--faint); font-size: 20px; font-weight: 400; }
 .gchat-head strong { flex: none; }

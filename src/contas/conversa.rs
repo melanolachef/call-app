@@ -1,28 +1,47 @@
 //! A group's text channel (#223), like Discord's #geral: any member reads
 //! and writes it from anywhere, also without being in one of the group's
-//! rooms. Kept in SQLite for 30 days like the direct messages (#180), text
-//! only. Pages ask for what is new every few seconds while the channel is on
-//! screen; nothing is pushed.
+//! rooms. Kept in SQLite for 30 days like the direct messages (#180): text,
+//! and pictures pasted in (a print of the game), shrunk by the page first.
+//! The list only says a message has a picture; the picture itself comes from
+//! its own route, so polling stays light. Pages ask for what is new every few
+//! seconds while the channel is on screen; nothing is pushed.
 
 use axum::{
+    body::Bytes,
     extract::{FromRef, Path, RawQuery, State},
-    http::HeaderMap,
-    response::Response,
-    routing::{delete, get},
+    http::{header, HeaderMap},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
     Json, Router,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::grupos::{db_err, with_member, Member};
+use super::grupos::{db_err, no_member, with_member, Member};
 use super::mensagens::{clean_text, KEEP_SECS};
-use super::{now, Contas, ContasState, Problem};
+use super::{now, off, Contas, ContasState, Problem};
 
 /// Messages per page (older ones on scroll), and at most this many new ones
 /// per poll.
 const PAGE: i64 = 50;
 const NEWER_MAX: i64 = 100;
+/// A picture in the channel, already shrunk by the page.
+pub const IMAGE_MAX: usize = 512 * 1024;
+/// Pictures one person may send to a group in 10 minutes.
+const IMAGES_PER_10_MIN: i64 = 20;
+
+/// The picture's type from its first bytes (the request's header isn't
+/// trusted): JPEG, PNG, GIF or WebP, nothing else.
+pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Some("image/png"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub struct GroupMessage {
@@ -33,6 +52,8 @@ pub struct GroupMessage {
     pub nick: String,
     pub text: String,
     pub at: i64,
+    /// It carries a picture (`GET .../imagens/{id}`).
+    pub image: bool,
 }
 
 impl GroupMessage {
@@ -43,6 +64,7 @@ impl GroupMessage {
             "nick": self.nick,
             "texto": self.text,
             "em": self.at,
+            "imagem": self.image,
             "voce": self.member == me,
         })
     }
@@ -104,8 +126,78 @@ impl Contas {
             nick,
             text,
             at,
+            image: false,
         };
         Ok((message, me))
+    }
+
+    /// Posts a picture in the group's channel (a message of its own).
+    pub fn send_image_to_group(
+        &self,
+        member: &Member,
+        group: i64,
+        bytes: &[u8],
+    ) -> Result<(GroupMessage, i64), Problem> {
+        let (me, nick) = self.me_in_group(member, group)?;
+        if bytes.len() > IMAGE_MAX {
+            return Err(Problem::Limit("A imagem é grande demais (até 512 KB)."));
+        }
+        let kind = image_type(bytes).ok_or(Problem::BadImage)?;
+        let at = now();
+        let db = self.db();
+        db.execute(
+            "DELETE FROM group_messages WHERE created_at < ?1",
+            params![at - KEEP_SECS],
+        )
+        .map_err(db_err)?;
+        let recent: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM group_messages
+                 WHERE group_id = ?1 AND member = ?2 AND image IS NOT NULL AND created_at > ?3",
+                params![group, me, at - 600],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        if recent >= IMAGES_PER_10_MIN {
+            return Err(Problem::Limit(
+                "Muitas imagens em pouco tempo. Espere uns minutos.",
+            ));
+        }
+        db.execute(
+            "INSERT INTO group_messages (group_id, member, nick, body, created_at, image, image_type)
+             VALUES (?1, ?2, ?3, '', ?4, ?5, ?6)",
+            params![group, me, nick, at, bytes, kind],
+        )
+        .map_err(db_err)?;
+        let message = GroupMessage {
+            id: db.last_insert_rowid(),
+            member: me,
+            nick,
+            text: String::new(),
+            at,
+            image: true,
+        };
+        Ok((message, me))
+    }
+
+    /// A picture of the channel and its type; only for members.
+    pub fn group_image(
+        &self,
+        member: &Member,
+        group: i64,
+        message: i64,
+    ) -> Result<(Vec<u8>, String), Problem> {
+        self.me_in_group(member, group)?;
+        self.db()
+            .query_row(
+                "SELECT image, image_type FROM group_messages
+                 WHERE id = ?1 AND group_id = ?2 AND image IS NOT NULL AND created_at >= ?3",
+                params![message, group, now() - KEEP_SECS],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(db_err)?
+            .ok_or(Problem::NoImage)
     }
 
     /// A page of the group's channel, oldest first, and the asker's member id.
@@ -125,7 +217,7 @@ impl Contas {
         let db = self.db();
         let mut stmt = db
             .prepare(&format!(
-                "SELECT id, member, nick, body, created_at FROM group_messages
+                "SELECT id, member, nick, body, created_at, image IS NOT NULL FROM group_messages
                  WHERE group_id = ?1 AND created_at >= ?3 AND {sql} LIMIT ?4"
             ))
             .map_err(db_err)?;
@@ -137,6 +229,7 @@ impl Contas {
                     nick: r.get(2)?,
                     text: r.get(3)?,
                     at: r.get(4)?,
+                    image: r.get(5)?,
                 })
             })
             .map_err(db_err)?
@@ -189,6 +282,8 @@ where
     Router::new()
         .route("/api/grupos/{id}/mensagens", get(read).post(write))
         .route("/api/grupos/{id}/mensagens/{msg}", delete(remove))
+        .route("/api/grupos/{id}/imagens", post(upload))
+        .route("/api/grupos/{id}/imagens/{msg}", get(image))
 }
 
 fn page(query: Option<String>) -> Page {
@@ -238,6 +333,48 @@ async fn write(
     })
 }
 
+/// `POST /api/grupos/{id}/imagens` with the picture's bytes as the body
+/// (JPEG, PNG, GIF or WebP, up to 512 KB) -> the new message.
+async fn upload(
+    State(contas): State<ContasState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Response {
+    with_member(contas, &headers, |contas, member| {
+        let (message, me) = contas.send_image_to_group(member, id, &body)?;
+        Ok(message.json(me))
+    })
+}
+
+/// `GET /api/grupos/{id}/imagens/{msg}` -> the picture (members only; the
+/// page fetches it with its member header and shows a blob).
+async fn image(
+    State(contas): State<ContasState>,
+    headers: HeaderMap,
+    Path((id, msg)): Path<(i64, i64)>,
+) -> Response {
+    let Some(contas) = contas else { return off() };
+    let Some(member) = contas.member(&headers, None) else {
+        return no_member();
+    };
+    match contas.group_image(&member, id, msg) {
+        Ok((bytes, kind)) => (
+            [
+                (header::CONTENT_TYPE, kind),
+                // Never changes; private: it's behind the member check.
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=2592000, immutable".to_owned(),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(problem) => problem.into_response(),
+    }
+}
+
 /// `DELETE /api/grupos/{id}/mensagens/{msg}`: the author or the owner.
 async fn remove(
     State(contas): State<ContasState>,
@@ -262,6 +399,73 @@ mod tests {
             device: Some(key.clone()),
             key,
         }
+    }
+
+    #[test]
+    fn knows_picture_types_by_their_bytes() {
+        assert_eq!(image_type(&[0xFF, 0xD8, 0xFF, 0xE0, 0]), Some("image/jpeg"));
+        assert_eq!(image_type(b"\x89PNG\r\n\x1a\nxxxx"), Some("image/png"));
+        assert_eq!(image_type(b"GIF89a....."), Some("image/gif"));
+        assert_eq!(image_type(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(image_type(b"<svg onload=alert(1)>"), None);
+        assert_eq!(image_type(b"RIFF\0\0\0\0WAVEfmt "), None);
+        assert_eq!(image_type(&[]), None);
+    }
+
+    #[test]
+    fn members_send_and_see_pictures() {
+        let contas = memory("http://nada");
+        let (ana, beto, caio) = (device(1), device(2), device(3));
+        let group = contas.create_group(&ana, "Turma", "Ana").unwrap();
+        let invite = contas.group(&ana, group).unwrap()["convite"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        contas.accept_invite(&beto, &invite, "Beto").unwrap();
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
+
+        assert_eq!(
+            contas
+                .send_image_to_group(&ana, group, b"<html>")
+                .map(|_| ()),
+            Err(Problem::BadImage)
+        );
+        assert!(contas
+            .send_image_to_group(&ana, group, &vec![0xFF; IMAGE_MAX + 1])
+            .is_err());
+        assert_eq!(
+            contas.send_image_to_group(&caio, group, &jpeg).map(|_| ()),
+            Err(Problem::NoGroup)
+        );
+        let (sent, _) = contas.send_image_to_group(&ana, group, &jpeg).unwrap();
+        assert!(sent.image && sent.text.is_empty());
+
+        // In the list only as "has a picture"; the bytes for members only.
+        let (list, _) = contas.group_messages(&beto, group, Page::Latest).unwrap();
+        assert!(list[0].image);
+        assert_eq!(
+            contas.group_image(&beto, group, sent.id),
+            Ok((jpeg.to_vec(), "image/jpeg".to_owned()))
+        );
+        assert_eq!(
+            contas.group_image(&caio, group, sent.id),
+            Err(Problem::NoGroup)
+        );
+        let (text, _) = contas.send_to_group(&ana, group, "oi").unwrap();
+        assert_eq!(
+            contas.group_image(&beto, group, text.id),
+            Err(Problem::NoImage)
+        );
+
+        // At most 20 in 10 minutes per person.
+        for _ in 1..20 {
+            contas.send_image_to_group(&ana, group, &jpeg).unwrap();
+        }
+        assert!(matches!(
+            contas.send_image_to_group(&ana, group, &jpeg),
+            Err(Problem::Limit(_))
+        ));
+        assert!(contas.send_image_to_group(&beto, group, &jpeg).is_ok());
     }
 
     #[test]
