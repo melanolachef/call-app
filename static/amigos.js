@@ -475,25 +475,62 @@ document.body.insertAdjacentHTML('beforeend', `
 let dmWith = null; // the friend whose conversation is open
 let lastUnread = null;
 
+const DM_GROUP_GAP = 5 * 60; // same person within 5 min: no new photo and name
+
 function dmTime(seconds) {
   return new Date(seconds * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
-function dmItem(m) {
+// "Hoje", "Ontem" or "27 de novembro" (with the year when it isn't this one).
+function dmDay(seconds) {
+  const at = new Date(seconds * 1000);
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (at.toDateString() === today.toDateString()) return 'Hoje';
+  if (at.toDateString() === yesterday.toDateString()) return 'Ontem';
+  return at.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', ...(at.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) });
+}
+
+// Like the room's chat: the first message of a run has the photo, the name and
+// the time; the next ones from the same person only the text (time on hover),
+// and a line marks each new day. `prev` is the message just above, if any.
+function dmItems(m, prev) {
   const mine = m.de === account?.id;
   const who = mine ? (account?.nick || 'Você') : accountFriendName(dmWith);
-  const li = el('li', mine ? 'dm-msg mine' : 'dm-msg');
-  const head = el('span', 'dm-msg-head');
-  head.append(el('strong', null, who), el('span', 'dm-msg-time', dmTime(m.em)));
-  li.append(head, el('p', 'dm-msg-text', m.texto));
+  const nodes = [];
+  const newDay = !prev || new Date(prev.em * 1000).toDateString() !== new Date(m.em * 1000).toDateString();
+  if (newDay) nodes.push(el('li', 'dm-day', dmDay(m.em)));
+  const cont = !newDay && prev.de === m.de && m.em - prev.em < DM_GROUP_GAP;
+  const li = el('li', `dm-msg${mine ? ' mine' : ''}${cont ? ' cont' : ''}`);
+  const face = el('span', 'avatar');
+  face.setAttribute('aria-hidden', 'true');
+  face.textContent = initials(who);
+  face.style.background = colorFor(`u${m.de}`);
+  const time = new Date(m.em * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const head = el('span', 'dm-msg-head'); // kept while "cont" (hidden): the report reads it
+  head.append(el('strong', null, who), el('span', 'dm-msg-time', time));
+  const side = el('span', 'dm-side-time', time);
+  side.setAttribute('aria-hidden', 'true');
+  const text = el('p', 'dm-msg-text');
+  text.append(linkify(m.texto));
+  li.append(face, side, head, text);
+  li.title = dmTime(m.em);
   li.dataset.id = String(m.id);
-  return li;
+  li.dataset.de = String(m.de);
+  li.dataset.em = String(m.em);
+  nodes.push(li);
+  return nodes;
+}
+
+function dmItemsFor(messages) {
+  return messages.flatMap((m, i) => dmItems(m, messages[i - 1]));
 }
 
 function appendDm(m) {
   const list = $('dm-list');
   if (list.querySelector(`[data-id="${m.id}"]`)) return; // sent here and echoed back
-  list.append(dmItem(m));
+  const last = [...list.querySelectorAll('.dm-msg')].pop();
+  list.append(...dmItems(m, last && { de: Number(last.dataset.de), em: Number(last.dataset.em) }));
   list.scrollTop = list.scrollHeight;
 }
 
@@ -509,7 +546,7 @@ async function openDm(friend) {
   const { ok, data } = await accountRequest('GET', `/api/mensagens/${friend.id}`);
   if (dmWith !== friend) return;
   const list = ok ? data.mensagens : [];
-  $('dm-list').replaceChildren(...(list.length ? list.map(dmItem) : [el('li', 'muted dm-empty', ok ? 'Nenhuma mensagem ainda. Diga oi!' : 'Não deu para carregar agora.')]));
+  $('dm-list').replaceChildren(...(list.length ? dmItemsFor(list) : [el('li', 'muted dm-empty', ok ? 'Nenhuma mensagem ainda. Diga oi!' : 'Não deu para carregar agora.')]));
   $('dm-list').scrollTop = $('dm-list').scrollHeight;
   $('dm-input').focus();
   loadAccountFriends(); // the unread count went to zero
@@ -565,7 +602,7 @@ $('dm-delete').onclick = async () => {
 $('dm-report').onclick = () => {
   if (!dmWith) return;
   const lines = [...$('dm-list').querySelectorAll('.dm-msg')].slice(-15).map((li) =>
-    `[${li.querySelector('.dm-msg-time').textContent}] ${li.querySelector('strong').textContent}: ${li.querySelector('.dm-msg-text').textContent}`);
+    `[${dmTime(Number(li.dataset.em))}] ${li.querySelector('strong').textContent}: ${li.querySelector('.dm-msg-text').textContent}`);
   const body = [
     `Denúncia de conversa com ${accountFriendName(dmWith)} (@${dmWith.username})`,
     `Quem denuncia: @${account?.username || '?'}`,
