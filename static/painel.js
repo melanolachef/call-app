@@ -462,7 +462,6 @@ $('panel-search').oninput = () => {
 };
 $('rail-new').onclick = () => $('m-new').click(); // same "Nova sala" dialog as the phone
 $('rail-paste').onclick = () => $('m-paste').click();
-$('rail-settings').onclick = () => openSettings('perfil');
 $('panel-me-settings').onclick = () => openSettings('perfil');
 $('panel-me-face').onclick = () => $('edit').click();
 $('panel-signin').onclick = () => location.assign(signInUrl());

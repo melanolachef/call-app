@@ -265,7 +265,7 @@ function setDeafened(deafened) {
 
 const toggleMic = () => setMuted(!(voice.muted || voice.deafened));
 $('voice-join').onclick = joinVoice;
-$('voice-leave').onclick = leaveVoice;
+$('voice-leave').onclick = goToLobby; // hanging up leaves the room (lateral.js)
 // With push-to-talk the button is "hold to talk" (see ptt.js); a click only
 // brings the mic back from muted/deafened.
 const micClick = () => {
