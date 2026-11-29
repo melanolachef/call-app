@@ -19,11 +19,12 @@ const voice = {
   joined: false, muted: false, deafened: false,
   track: null, mix: null, ctx: null, analyser: null, speaking: false, lastLoud: 0,
   deviceId: load('micId'),
-  noiseSuppression: load('noiseSuppression') !== 'off',
+  noise: savedNoiseMode(), // 'ia' | 'browser' | 'off' (ruido.js)
   volume: Math.min(1, Math.max(0, Number(load('voiceVolume') || 1))),
   ptt: load('ptt') === 'on', // push-to-talk: the mic only sends while the key is held
   pttKey: load('pttKey') || 'KeyV', // KeyboardEvent.code
   pttHeld: false,
+  keys: { mute: '', deafen: '' }, // mute/deafen shortcuts, loaded by atalhos.js
 };
 
 // The mic sends unless muted or deafened; with push-to-talk, only while held.
@@ -43,12 +44,12 @@ function applyTrackEnabled() {
 }
 
 // Voice wants the opposite of the screen's sound: echo cancellation, noise
-// suppression and automatic gain.
+// suppression (the browser's or RNNoise, ruido.js) and automatic gain.
 function micConstraints() {
   return {
     deviceId: voice.deviceId ? { exact: voice.deviceId } : undefined,
     echoCancellation: true,
-    noiseSuppression: voice.noiseSuppression,
+    noiseSuppression: browserNoiseSuppression(),
     autoGainControl: true,
   };
 }
@@ -90,15 +91,17 @@ function buildVoiceMix(micTrack) {
   plugMic(micTrack);
 }
 
+// The mic goes through the noise suppression (micChain, ruido.js) on its way
+// to the mix; voice.mix.mic.out is what the others hear before mute.
 function plugMic(micTrack) {
-  voice.mix.mic?.disconnect();
-  voice.mix.mic = voice.ctx.createMediaStreamSource(new MediaStream([micTrack]));
-  voice.mix.mic.connect(voice.mix.micGain);
+  voice.mix.mic?.drop();
+  voice.mix.mic = micChain(micTrack);
+  voice.mix.mic.out.connect(voice.mix.micGain);
 }
 
 function dropVoiceMix() {
   if (!voice.mix) return;
-  voice.mix.mic?.disconnect();
+  voice.mix.mic?.drop();
   voice.mix.micGain.disconnect();
   voice.mix.sounds.disconnect();
   voice.mix.track.stop();
@@ -152,11 +155,18 @@ function unlockVoiceAudio() {
 document.addEventListener('pointerdown', unlockVoiceAudio, true);
 document.addEventListener('keydown', unlockVoiceAudio, true);
 
-function analyserFor(track) {
+// Measures a track, or an audio node already in the graph (the mic after the
+// noise suppression, so the meter and the ring show what the others hear).
+function analyserFor(input) {
   const analyser = voice.ctx.createAnalyser();
   analyser.fftSize = 512;
-  analyser.source = voice.ctx.createMediaStreamSource(new MediaStream([track]));
-  analyser.source.connect(analyser);
+  if (input instanceof AudioNode) {
+    analyser.from = input;
+  } else {
+    analyser.source = voice.ctx.createMediaStreamSource(new MediaStream([input]));
+    analyser.from = analyser.source;
+  }
+  analyser.from.connect(analyser);
   analyser.buffer = new Float32Array(analyser.fftSize); // reused every tick
   return analyser;
 }
@@ -164,8 +174,10 @@ function analyserFor(track) {
 // Audio nodes keep running on the audio thread until disconnected: every
 // join/leave and every reconnect used to leave two behind (#75).
 function dropAnalyser(analyser) {
-  analyser?.source.disconnect();
-  analyser?.disconnect();
+  if (!analyser) return null;
+  try { analyser.from.disconnect(analyser); } catch { /* already apart */ }
+  analyser.source?.disconnect();
+  analyser.disconnect();
   return null;
 }
 
@@ -182,14 +194,15 @@ async function joinVoice() {
   try {
     voice.ctx ??= new AudioContext(); // created on this click, so it may play
     await voice.ctx.resume();
+    await prepareNoise();
     voice.track = await openMic();
   } catch (err) {
     toast(await mediaErrorMessage(err, 'microphone'), 8000);
     return;
   }
   voice.track.contentHint = 'speech';
-  voice.analyser = analyserFor(voice.track);
   buildVoiceMix(voice.track);
+  voice.analyser = analyserFor(voice.mix.mic.out);
   voice.joined = true;
   voice.muted = false;
   voice.deafened = false;
@@ -263,16 +276,8 @@ $('me-mic').onclick = micClick;
 $('rail-mic').onclick = micClick;
 $('deafen').onclick = () => setDeafened(!voice.deafened);
 $('me-deafen').onclick = () => setDeafened(!voice.deafened);
-// Shortcuts like Discord's: Ctrl+Shift+M mutes the mic, Ctrl+Shift+D the
-// headphones (everyone). In the Windows app they also work with a game in
-// front (desktop/src/keys.rs → window.cpxDesktop).
-const VOICE_SHORTCUTS = { m: () => toggleMic(), d: () => setDeafened(!voice.deafened) };
-document.addEventListener('keydown', (e) => {
-  const run = VOICE_SHORTCUTS[e.key.toLowerCase()];
-  if (!run || !voice.joined || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return;
-  e.preventDefault(); // Ctrl+Shift+D would bookmark every tab
-  run();
-});
+// The mute/deafen shortcuts (Ctrl+Shift+M and Ctrl+Shift+D unless changed)
+// live in atalhos.js.
 
 // Speaking rings: a cheap level check 10 times a second, only while in voice.
 setInterval(() => {
@@ -331,8 +336,8 @@ function renderVoiceUi() {
     button.setAttribute('aria-pressed', String(silent));
     button.setAttribute('aria-label', label);
     button.title = voice.ptt && !silent
-      ? `Segure para falar (${pttKeyName()}). Ctrl+Shift+M silencia`
-      : `${label} (Ctrl+Shift+M)`;
+      ? `Segure para falar (${pttKeyName()})${voice.keys.mute ? `. ${shortcutName(voice.keys.mute)} silencia` : ''}`
+      : `${label}${shortcutHint('mute')}`;
   }
   for (const id of ['deafen', 'me-deafen']) {
     const button = $(id);
@@ -340,7 +345,7 @@ function renderVoiceUi() {
     button.innerHTML = voice.deafened ? ICONS.headphonesOff : ICONS.headphones;
     button.setAttribute('aria-pressed', String(voice.deafened));
     button.setAttribute('aria-label', label);
-    button.title = `${label} (Ctrl+Shift+D)`;
+    button.title = `${label}${shortcutHint('deafen')}`;
   }
   if (!$('voice-settings-btn').innerHTML) $('voice-settings-btn').innerHTML = ICONS.sliders;
   if (!$('voice-leave').innerHTML) $('voice-leave').innerHTML = ICONS.hangup;
@@ -387,13 +392,15 @@ function blip(kind) {
 // ---------- configurações de voz ----------
 
 let previewTrack = null; // mic opened just for the meter, when not in voice
+let previewChain = null; // its noise suppression (micChain)
 let previewAnalyser = null;
 let meterTimer = null;
 
 // Fills the voice controls with the current values (the dialog and the
 // "Voz" page of the settings share them).
 function renderVoiceSettings() {
-  $('vs-ns').checked = voice.noiseSuppression;
+  $('vs-ns').value = voice.noise;
+  renderNoiseNote();
   renderPttSettings();
   $('vs-volume').value = String(voice.volume);
 }
@@ -410,8 +417,8 @@ async function startVoicePreview() {
   try {
     voice.ctx ??= new AudioContext();
     await voice.ctx.resume();
-    const track = voice.track ?? (previewTrack = await openMic());
-    previewAnalyser = analyserFor(track);
+    await prepareNoise();
+    previewAnalyser = analyserFor(voice.joined ? voice.mix.mic.out : previewMic(await openMic()));
     await fillMicList();
     meterTimer = setInterval(() => {
       $('vs-meter').style.width = `${Math.min(100, Math.round(levelOf(previewAnalyser) * 400))}%`;
@@ -431,10 +438,20 @@ async function fillMicList() {
   }));
 }
 
+// Out of the voice, the meter hears the mic through the same suppression.
+function previewMic(track) {
+  previewChain?.drop();
+  previewTrack?.stop();
+  previewTrack = track;
+  previewChain = micChain(track);
+  return previewChain.out;
+}
+
 // A new device or setting: reopen the mic and swap it in wherever it is sent.
 async function switchMic() {
   let track;
   try {
+    await prepareNoise();
     track = await openMic();
   } catch {
     toast('Não deu para abrir esse microfone.');
@@ -446,21 +463,25 @@ async function switchMic() {
     track.contentHint = 'speech';
     applyTrackEnabled();
     dropAnalyser(voice.analyser);
-    voice.analyser = analyserFor(track);
     plugMic(track); // the others keep receiving the same mixed track
-  } else {
-    previewTrack?.stop();
-    previewTrack = track;
+    voice.analyser = analyserFor(voice.mix.mic.out);
+  } else if (!previewAnalyser) {
+    track.stop(); // no meter showing: nothing needs this mic
+    return;
   }
-  previewAnalyser = analyserFor(track);
+  if (!previewAnalyser) return;
+  dropAnalyser(previewAnalyser);
+  previewAnalyser = analyserFor(voice.joined ? voice.mix.mic.out : previewMic(track));
 }
 
 $('voice-settings-btn').onclick = openVoiceSettings;
 function stopVoicePreview() {
   clearInterval(meterTimer);
+  previewAnalyser = dropAnalyser(previewAnalyser);
+  previewChain?.drop();
+  previewChain = null;
   previewTrack?.stop();
   previewTrack = null;
-  previewAnalyser = null;
 }
 $('voice-settings').onclose = stopVoicePreview;
 $('vs-mic').onchange = () => {
@@ -469,8 +490,9 @@ $('vs-mic').onchange = () => {
   switchMic();
 };
 $('vs-ns').onchange = () => {
-  voice.noiseSuppression = $('vs-ns').checked;
-  save('noiseSuppression', voice.noiseSuppression ? '' : 'off');
+  voice.noise = $('vs-ns').value;
+  save('noiseMode', voice.noise);
+  save('noiseSuppression', ''); // the old switch, replaced by noiseMode
   switchMic();
 };
 $('vs-volume').oninput = () => {

@@ -1,0 +1,17 @@
+# Novidades do app para Windows
+
+Cada versão tem uma seção `## X.Y.Z`, a mais nova em cima. Ao publicar a tag
+`app-vX.Y.Z`, o workflow põe a seção dessa versão no texto do release (e o
+aviso de instalação no fim). Escreva para quem usa o app, sem termos técnicos.
+
+## 0.4.0
+
+- Dá para **trocar as teclas** de mutar o microfone e de silenciar o fone (Configurações → Voz → Atalhos), e elas funcionam com o jogo em foco. Também dá para desligar um atalho ou voltar ao padrão (Ctrl+Shift+M e Ctrl+Shift+D).
+- Também chegaram, pelo site (sem precisar atualizar o app): **supressão de ruído por IA** (tira teclado, mouse e ventilador da sua voz), chat com as mensagens seguidas da mesma pessoa agrupadas, mensagens diretas separadas por dia e a lista de membros do grupo com quem está em cada sala.
+
+## 0.3.0
+
+- O app agora se atualiza sozinho: quando sair uma versão nova, aparece o aviso **Nova versão do app · Reiniciar e atualizar**. Esta versão ainda precisa ser instalada à mão.
+- Abrir uma foto do chat ou um link não tira mais você da call.
+- Apoiar (Pix) e os links de fora abrem no navegador.
+- **Ctrl+Shift+D** liga e desliga o fone (o **Ctrl+Shift+M** continua mutando o microfone), com o jogo em foco.

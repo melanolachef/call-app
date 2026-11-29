@@ -257,9 +257,18 @@
     .chat-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
     .chat-note { margin: 0 0 0 auto; font-size: 11px; color: var(--faint); }
     #chat-close { display: none; }
-    #messages { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
-    .msg { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 8px; }
-    .msg .avatar { grid-row: span 2; width: 20px; height: 20px; border-radius: var(--r-sm); font-size: 10px; }
+    #messages { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 12px 14px; display: flex; flex-direction: column; }
+    #messages > li { margin-top: 14px; }
+    #messages > li:first-child { margin-top: 0; }
+    #messages > .msg.cont { margin-top: 2px; }
+    .msg { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 10px; margin-inline: -6px; padding: 2px 6px; border-radius: var(--r-md); }
+    .msg:hover { background: color-mix(in srgb, var(--raised) 55%, transparent); }
+    .msg .avatar { grid-row: span 2; width: 28px; height: 28px; margin-top: 2px; border-radius: var(--r-md); font-size: 11px; }
+    .msg-side-time { display: none; }
+    .msg.cont .avatar, .msg.cont .msg-head { display: none; }
+    .msg.cont .msg-side-time { display: block; grid-row: 1; align-self: center; font: 400 10px var(--mono); color: var(--faint); text-align: center; visibility: hidden; }
+    .msg.cont:hover .msg-side-time { visibility: visible; }
+    .msg.cont > :not(.msg-side-time) { grid-column: 2; grid-row: 1; }
     .msg-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; }
     .msg-time { font: 400 11px var(--mono); color: var(--faint); }
     .msg-text { margin: 0; font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -656,9 +665,11 @@
       #cv-btn svg { width: 18px; height: 18px; }
       #cv-btn.danger { color: var(--danger); }
       .chat-voice.off #cv-btn { color: var(--text); background: var(--primary); color: var(--on-primary); font-weight: 600; font-size: 14px; }
-      #messages { padding: 16px; gap: 16px; }
-      .msg { grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; }
-      .msg .avatar { width: 28px; height: 28px; border-radius: var(--r-md); font-size: 11px; }
+      #messages { padding: 16px; }
+      #messages > li { margin-top: 16px; }
+      .msg { grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; }
+      .msg:hover { background: none; }
+      .msg .avatar { width: 32px; height: 32px; border-radius: var(--r-md); font-size: 12px; }
       .msg-head { font-size: 14px; }
       .msg-text { font-size: 16px; }
       .system { font-size: 13px; }
@@ -785,6 +796,9 @@
     .shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
     .shortcut-row kbd { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border-strong, #38383A); background: var(--raised, #2C2C2E); font: 12px ui-monospace, monospace; white-space: nowrap; }
     .settings-shortcuts p { margin: 4px 0 0; font-size: 12px; }
+    .shortcut-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .shortcut-key { min-width: 110px; font-family: ui-monospace, monospace; }
+    .settings-shortcuts .shortcut-warning { margin: 0; color: var(--danger); }
     /* Shown only if the browser refused to start the voices: one tap fixes it. */
     .voice-unlock { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 30; padding: 10px 18px; border-radius: 999px; background: var(--online, #30D158); color: #000; font-weight: 600; box-shadow: 0 10px 30px rgb(0 0 0 / .5); }
   </style>
@@ -1055,7 +1069,11 @@
         <span class="muted">Volume de entrada</span>
         <div class="meter" aria-hidden="true"><div class="meter-fill" id="vs-meter"></div></div>
       </div>
-      <label class="switch-row">Supressão de ruído<input type="checkbox" role="switch" id="vs-ns"></label>
+      <div class="field"><label class="muted" for="vs-ns">Supressão de ruído</label><select class="select" id="vs-ns">
+        <option value="ia">Avançada (IA)</option>
+        <option value="browser">Do navegador</option>
+        <option value="off">Desligada</option>
+      </select><span class="muted ptt-note">A avançada também tira teclado, mouse e ventilador; a do navegador, só chiado constante.</span><span class="muted ptt-note" id="vs-ns-note" hidden></span></div>
       <label class="switch-row">Apertar para falar<input type="checkbox" role="switch" id="vs-ptt"></label>
       <div class="field" id="vs-ptt-row" hidden><span class="muted">Tecla para falar</span><button type="button" class="btn small" id="vs-ptt-key"></button><span class="muted ptt-note" id="ptt-note">Funciona com esta aba em foco: jogos em primeiro plano não repassam teclas ao navegador. Com o app para Windows, funciona com o jogo em foco.</span></div>
       <label class="field"><span class="muted">Volume das vozes</span><input type="range" id="vs-volume" min="0" max="1" step="0.05"></label>

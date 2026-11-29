@@ -455,20 +455,90 @@ const groupChat = (() => {
 
 // ---------- membros do grupo (#198, #223) ----------
 
-// Online (in one of the group's rooms) and offline, like Discord's member
-// list. `detail` is GET /api/grupos/{id}, `now` its /agora.
+// Like Discord's member list: on top, "Atividade" with one card per room
+// with people in it, then "Na call" and "Offline" with a round photo,
+// a status dot, the name in the person's color and what they are doing.
+// `detail` is GET /api/grupos/{id}, `now` its /agora.
+const GM_VOICE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>';
+
+function gmFace(name, id, size = '') {
+  const face = el('span', `avatar gm-avatar${size ? ` ${size}` : ''}`);
+  face.setAttribute('aria-hidden', 'true');
+  face.textContent = initials(name || '?');
+  face.style.background = colorFor(`m${id}`);
+  return face;
+}
+
+// The room's card links to it; in a room page, the room you are in doesn't.
+function gmRoomCard(id, roomName, people) {
+  // roomId only exists on the room page (estado.js); typeof is safe elsewhere.
+  const here = typeof roomId === 'string' && roomId === id;
+  const card = el(here ? 'div' : 'a', `gm-card${here ? ' here' : ''}`);
+  if (!here) {
+    card.href = `/room/${id}`;
+    card.title = `Entrar em ${roomName}`;
+    card.onclick = (e) => {
+      if (typeof okToSwitchRoom === 'function' && !okToSwitchRoom()) e.preventDefault();
+    };
+  }
+  const first = people[0];
+  const who = el('span', 'gm-card-who');
+  const name = el('span', 'gm-name ellipsis', people.length > 1 ? `${first.nick || 'Alguém'} e mais ${people.length - 1}` : first.nick || 'Alguém');
+  name.style.setProperty('--c', colorFor(`m${first.membro}`));
+  who.append(gmFace(first.nick, first.membro, 'tiny'), name);
+  const line = el('span', 'gm-card-line');
+  line.innerHTML = GM_VOICE_ICON; // fixed markup
+  line.append(`${people.length} na call`);
+  const text = el('span', 'gm-card-text');
+  text.append(who, el('strong', 'gm-card-room ellipsis', roomName), line);
+  // Up to four faces in a square, where Discord puts the album art.
+  const art = el('span', `gm-card-art n${Math.min(people.length, 4)}`);
+  art.setAttribute('aria-hidden', 'true');
+  art.append(...people.slice(0, 4).map((p) => gmFace(p.nick, p.membro)));
+  card.append(text, art);
+  return card;
+}
+
 function groupMemberNodes(detail, now) {
   if (!detail?.membros) return [];
   const online = new Set(now?.online ?? []);
+  const roomNames = new Map((detail.salas ?? []).map((r) => [r.id, r.nome]));
+  const whereIs = new Map(); // member id → room id
+  const active = [];
+  for (const [id, people] of Object.entries(now?.salas ?? {})) {
+    if (!people.length) continue;
+    active.push([id, people]);
+    for (const p of people) if (p.membro !== undefined && p.membro !== null) whereIs.set(p.membro, id);
+  }
+  const nodes = [];
+  if (active.length) {
+    nodes.push(el('h3', 'gm-title', `Atividade — ${active.length}`));
+    const cards = el('div', 'gm-cards');
+    cards.append(...active.map(([id, people]) => gmRoomCard(id, roomNames.get(id) ?? 'sala', people)));
+    nodes.push(cards);
+  }
   const row = (m, on) => {
-    const li = el('li', `gm-row${on ? '' : ' offline'}`);
-    const face = el('span', 'avatar');
-    face.setAttribute('aria-hidden', 'true');
-    face.textContent = initials(m.nick || '?');
-    face.style.background = colorFor(`m${m.id}`);
-    li.append(face, el('span', 'ellipsis', m.nick || 'Sem nome'));
-    if (m.dono) li.append(el('span', 'tag', 'dono'));
-    if (m.voce) li.append(el('span', 'gm-you muted', 'você'));
+    const li = el('li', `gm-row${on ? ' on' : ' offline'}`);
+    const face = el('span', 'gm-face');
+    face.append(gmFace(m.nick, m.id));
+    if (on) face.append(el('span', 'gm-dot'));
+    const text = el('span', 'gm-text');
+    const top = el('span', 'gm-top');
+    const name = el('span', 'gm-name ellipsis', m.nick || 'Sem nome');
+    name.style.setProperty('--c', colorFor(`m${m.id}`));
+    top.append(name);
+    if (m.dono) top.append(el('span', 'gm-badge', 'dono'));
+    if (m.voce) top.append(el('span', 'gm-you', 'você'));
+    text.append(top);
+    const room = on ? roomNames.get(whereIs.get(m.id)) : null;
+    if (room) {
+      const status = el('span', 'gm-status ellipsis');
+      status.innerHTML = GM_VOICE_ICON; // fixed markup
+      status.append(`em ${room}`);
+      text.append(status);
+    }
+    li.append(face, text);
+    li.title = m.usuario ? `${m.nick} · @${m.usuario}` : m.nick || '';
     return li;
   };
   const part = (title, people, on) => {
@@ -477,8 +547,11 @@ function groupMemberNodes(detail, now) {
     list.append(...people.map((m) => row(m, on)));
     return [el('h3', 'gm-title', `${title} — ${people.length}`), list];
   };
-  return [
-    ...part('Online', detail.membros.filter((m) => online.has(m.id)), true),
-    ...part('Offline', detail.membros.filter((m) => !online.has(m.id)), false),
-  ];
+  // The owner first, then by name, like roles sort people in Discord.
+  const sorted = [...detail.membros].sort((a, b) => (b.dono - a.dono) || (a.nick || '').localeCompare(b.nick || '', 'pt-BR'));
+  nodes.push(
+    ...part('Na call', sorted.filter((m) => online.has(m.id)), true),
+    ...part('Offline', sorted.filter((m) => !online.has(m.id)), false),
+  );
+  return nodes;
 }

@@ -63,7 +63,9 @@ novo ou teste no Pop!_OS. O CI compila e testa o app.
 
 - Site: production at https://cpx-call.fly.dev, deployed by hand with `fly deploy` from `main`.
 - Windows app: bump the version in `desktop/tauri.conf.json` and
-  `desktop/Cargo.toml`, merge to `main`, then the maintainer pushes a tag
+  `desktop/Cargo.toml`, add a `## X.Y.Z` section on top of
+  `desktop/NOVIDADES.md` (it becomes the release text, for users, in
+  Portuguese), merge to `main`, then the maintainer pushes a tag
   `app-vX.Y.Z`; `.github/workflows/app-windows.yml` builds and publishes
   `CPX-Call-Windows.exe` (the lobby's download link always points to the latest).
 - Code signing: free via SignPath Foundation, wired in the workflow but skipped
@@ -71,49 +73,66 @@ novo ou teste no Pop!_OS. O CI compila e testa o app.
 
 ## Estado atual
 
-_Atualizado em 2026-11-26._
+_Atualizado em 2026-11-28._
 
-- **No ar (main = development, #191):** grupos estilo servidor do Discord
-  (#190, `src/contas/grupos.rs`, `static/grupos.js`), telas novas
-  (configurações, Início e sala largos, #182–#184), mensagens diretas
-  (#181), foto/GIF no chat por P2P (#179), contas fases 1–4, dono da sala,
-  Denunciar + idade 13+, CSP, TURN só na sala, limites, `/privacidade`,
-  `/termos`, `/apoiar`. App Windows `app-v0.2.0`.
-- **Na development (26/11, falta publicar):** #201 só o Sair tira da call
-  sem perguntar · #202 celular ouve a call mesmo mudo (mudo = ganho na
-  mixagem) · #203 Apoiar/Pix e links externos no app (`open_url`) · #204
-  Ctrl+Shift+D para o fone · #205 som de quem começa/para de compartilhar ·
-  #206 chat com largura ajustável · #207 cards no estilo do Discord.
-  #203 e #204 mexem no app: valem a partir do app 0.3.0.
-- **PR aberto #209 — grupos com a lógica do Discord (#198) e ícone do grupo
-  (#199):** quem está em cada sala (`GET /api/grupos/{id}/agora`, nick vindo
-  por `?nick=` na WebSocket, só em memória), membros online/offline no Início,
-  trocar de sala no grupo leva a voz junto (`sessionStorage voz-continua`),
-  ícone do grupo (`PUT .../icone`, migração `icon`).
+- **main = development (#225, 27/11).** Além do que já estava no ar (contas
+  1–4, amigos, mensagens diretas, foto/GIF no chat por P2P, dono da sala,
+  Denunciar + 13+, CSP, limites, `/privacidade`, `/termos`, `/apoiar`), entrou
+  de 26 a 27/11: #201–#207 (Sair sem perguntar, celular ouve mesmo mudo,
+  `open_url`, Ctrl+Shift+D, som de compartilhar, chat ajustável, cards do
+  Discord); grupos com a lógica do Discord e ícone (#209:
+  `GET /api/grupos/{id}/agora`, `?nick=` na WebSocket, voz segue ao trocar de
+  sala via `sessionStorage voz-continua`); trocar a tela sem parar a
+  transmissão (#212, #219); app se atualiza sozinho (#213); GIF no perfil
+  (#214); abrir foto/link no app não tira da call (#217); clicar numa sala do
+  grupo já entra na voz (#220); ver outro grupo sem sair da call, chat do
+  grupo e membros na lateral (#224). Deploy no Fly: confirmar se foi feito
+  depois do #225.
+- **App Windows `app-v0.3.0`** publicado em 27/11 (Latest).
+- **PR aberto #226:** novidades da versão no release do app
+  (`desktop/NOVIDADES.md`, passo novo ao subir a versão).
+- **PRs abertos de 28/11 (CI verde, esperando revisão):** #231 escolher as
+  teclas dos atalhos do microfone e do fone (#228; o lado do app precisa do
+  app 0.4.0: comando `set_shortcuts`) · #232 supressão de ruído por IA
+  (#227; RNNoise em WASM num AudioWorklet, `static/ruido/`, padrão, ~1,5% de
+  um núcleo; CSP com `'wasm-unsafe-eval'`) · #233 chat da sala agrupa
+  mensagens da mesma pessoa · #234 mensagens diretas com foto, agrupadas e
+  separadas por dia (#233 e #234 são parte do #229).
+- **#229, o que falta decidir:** lista de amigos (ação "Mensagem" direto na
+  linha, nome verde), dois jeitos de adicionar amigo (código e @usuário) na
+  mesma tela, o diálogo Amigos repetindo a página Amigos, mensagens diretas
+  em janela (modal) em vez de painel como no Discord, e o Início com conta
+  mostrando "Escolher nick" em vez do nick da conta.
+- **Testar contas localmente:** `DATABASE_PATH=<arquivo>`,
+  `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` com qualquer valor e
+  `PUBLIC_URL=http://localhost:3000`; criar usuários e sessões direto no
+  SQLite (`token_hash` = SHA-256 do token) e mandar o cookie `cpx_sessao`.
 - **Revisão de segurança de 26/11:** 15 problemas; corrigidos #8, #12 e
   #13. A lista completa ficou na memória do agente no outro computador; o
   mais grave é a fila cheia expulsar quem recebe em vez de quem inunda
   (`rooms.rs`).
-- **Issues já resolvidas mas abertas** (os PRs citaram o número sem
-  "Closes"): #149–#152, #156–#159, #176, #177, #180, #189.
 - **Produção sem TURN:** falta pôr `TURN_KEY_ID`/`TURN_KEY_API_TOKEN` (já
   seguro depois do #167; criar alerta de gastos na Cloudflare antes).
 - **Falta testar:** app Windows com a CSP, Android/iPhone reais (o #202 só
   se confirma num iPhone) e "relay" numa rede que bloqueie P2P.
+- **Celular compartilhando tela:** o Safari do iOS 27 tem `getDisplayMedia`
+  (iPhone já pode pelo site); Android não (precisaria de app nativo). A
+  mensagem em `static/room/inicio.js` diz errado "precisa de HTTPS".
 - **Assinatura do instalador:** falta a inscrição na SignPath (o mantenedor faz).
 - **Branch local `feat/compartilhar-nativo`** (só no Windows principal, ainda
-  não enviada): protótipo `desktop/examples/captura.rs` de captura + H.264 na
+  não enviada, 139 commits atrás da development): protótipo
+  `desktop/examples/captura.rs` de captura + H.264 na
   GPU (Windows Graphics Capture → processador de vídeo D3D11 → encoder de
   hardware do Media Foundation). Medido numa RX 5500 XT: 31 FPS em 720p com
   4,5% de um núcleo, contra 11,9 FPS e 28,8% do Edge fazendo o mesmo.
 
 ## Próximos passos
 
-0. **Revisar e publicar:** mergear o #209, levar a development para a main
-   e fazer o deploy; gerar o app 0.3.0 (traz `open_url` e Ctrl+Shift+D).
-   Depois: corrigir o resto da revisão de segurança (fila/inundação, pong, sala
-   trancada ao reconectar, TURN por conexão, expulsão); GIF próprio no
-   perfil (#175); #153 (primeira vez) e #154 (operação).
+0. **Agora:** revisar e mergear #226 e #231–#234; gerar o app 0.4.0 (traz
+   `set_shortcuts`); confirmar o deploy; decidir o resto do #229 (acima);
+   corrigir o resto da revisão de segurança (fila/inundação, pong, sala
+   trancada ao reconectar, TURN por conexão, expulsão); #153 (primeira vez)
+   e #154 (operação).
 1. **Fase 1 do app nativo ("o mais Rust possível"):** ao clicar em
    "Compartilhar tela" dentro do app, o Rust captura e codifica (protótipo
    acima) e envia com `str0m` (proposta do estudo em docs/nativo) numa conexão extra por pessoa que assiste,
