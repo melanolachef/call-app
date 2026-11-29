@@ -4,6 +4,11 @@ Cada versão tem uma seção `## X.Y.Z`, a mais nova em cima. Ao publicar a tag
 `app-vX.Y.Z`, o workflow põe a seção dessa versão no texto do release (e o
 aviso de instalação no fim). Escreva para quem usa o app, sem termos técnicos.
 
+## 0.6.0
+
+- **Overlay "No meio da tela"**, para zoar a galera: as fotos de quem está na voz aparecem enormes no meio da tela, e quem fala cresce. Escolha em Configurações › App para Windows › Canto do overlay.
+- Também chegaram, pelo site: o som de quando alguém entra na call ficou mais alto, a sala virou a call (entrar já entra na voz, desligar sai), dá para mandar print no chat do grupo, e as telas de Amigos e do grupo seguem o design novo.
+
 ## 0.5.0
 
 - **Fica perto do relógio**, como o Discord: o X esconde o app e a call continua. Clique no ícone para voltar; para sair de vez, botão direito no ícone › Sair. Dá para desligar em Configurações › App para Windows.
