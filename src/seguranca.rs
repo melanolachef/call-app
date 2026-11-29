@@ -30,7 +30,9 @@ pub fn content_security_policy(host: &str) -> String {
     };
     [
         "default-src 'self'".to_owned(),
-        "script-src 'self'".to_owned(),
+        // 'wasm-unsafe-eval' only lets the page compile WebAssembly (the noise
+        // suppression in static/ruido/); it does not allow eval() of JavaScript.
+        "script-src 'self' 'wasm-unsafe-eval'".to_owned(),
         // Inline <style> blocks and style attributes are part of how the pages are built.
         "style-src 'self' 'unsafe-inline'".to_owned(),
         format!("img-src 'self' data: blob: {GIF_SOURCES}"),
@@ -86,7 +88,8 @@ mod tests {
     fn policy_names_this_host_for_websockets() {
         let csp = content_security_policy("cpx-call.fly.dev");
         assert!(csp.contains("connect-src 'self' wss://cpx-call.fly.dev ws://cpx-call.fly.dev"));
-        assert!(csp.contains("script-src 'self';"));
+        assert!(csp.contains("script-src 'self' 'wasm-unsafe-eval';"));
+        assert!(!csp.contains("'unsafe-eval'"));
         assert!(csp.contains("frame-ancestors 'none'"));
     }
 
@@ -102,6 +105,6 @@ mod tests {
                 .count(),
             1
         );
-        assert!(directives.contains(&"script-src 'self'"));
+        assert!(directives.contains(&"script-src 'self' 'wasm-unsafe-eval'"));
     }
 }
