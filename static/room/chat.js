@@ -47,6 +47,9 @@ function updateUnread() {
 // Long sessions: only the last messages stay on the page (nothing is saved
 // anyway), so the chat never grows without limit.
 const MAX_CHAT_ITEMS = 300;
+// Messages in a row from the same person, this close together, show the
+// photo and the name only once, like Discord.
+const GROUP_MS = 5 * 60 * 1000;
 
 function appendToChat(item) {
   const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 60;
@@ -56,21 +59,34 @@ function appendToChat(item) {
     old.querySelectorAll('img[src^="blob:"]').forEach((img) => URL.revokeObjectURL(img.src)); // photos (fotos.js)
     old.remove();
   }
+  // The first message left must show who wrote it.
+  messagesEl.firstElementChild?.classList.remove('cont');
   if (nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
 function addMessage({ authorId, name, photo, text = '', gif = null, image = null, self = false }) {
   const now = Date.now();
-  // No bubbles: a small photo, the name and the time on every message, so a
-  // long message that wraps never runs into the next one.
-  const li = el('li', `msg${self ? ' self' : ''}`);
+  // No bubbles. The first message of a run has the photo, the name and the
+  // time; the next ones from the same person ("cont") only the text, with the
+  // time showing on hover. Runs are spaced apart, so a long message that wraps
+  // never runs into someone else's.
+  const previous = messagesEl.lastElementChild;
+  const cont = previous?.classList.contains('msg') && previous.dataset.author === String(authorId)
+    && previous.dataset.name === name && now - Number(previous.dataset.at) < GROUP_MS;
+  const li = el('li', `msg${self ? ' self' : ''}${cont ? ' cont' : ''}`);
+  li.dataset.author = String(authorId);
+  li.dataset.name = name;
+  li.dataset.at = String(now);
   const time = new Date(now).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  // Always built (hidden while "cont"), so the oldest message can get them back.
   const avatar = el('div', 'avatar');
   avatar.setAttribute('aria-hidden', 'true');
   paintAvatar(avatar, name, authorId, photo);
   const head = el('div', 'msg-head');
   head.append(el('span', 'ellipsis', name), el('span', 'msg-time', time));
-  li.append(avatar, head);
+  const sideTime = el('span', 'msg-side-time', time);
+  sideTime.setAttribute('aria-hidden', 'true');
+  li.append(avatar, sideTime, head);
   if (image) {
     // A photo or GIF sent from someone's device (fotos.js): click to see it
     // big over the room. Never a new page: in the app that would end the call.
