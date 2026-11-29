@@ -143,6 +143,8 @@ const MONO_WOFF2: &[u8] = include_bytes!("../static/fonts/jetbrains-mono.woff2")
 // RNNoise for the voice's noise suppression (static/ruido/README.md).
 const RNNOISE_WASM: &[u8] = include_bytes!("../static/ruido/rnnoise.wasm");
 const RNNOISE_WORKLET_JS: &str = include_str!("../static/ruido/rnnoise-worklet.js");
+const GTCRN_WASM: &[u8] = include_bytes!("../static/ruido/gtcrn.wasm");
+const GTCRN_WORKLET_JS: &str = include_str!("../static/ruido/gtcrn-worklet.js");
 
 /// Most rooms the lobby may ask about in one request.
 const MAX_COUNT_IDS: usize = 30;
@@ -305,6 +307,14 @@ fn app_full(
         .route(
             "/ruido/rnnoise-worklet.js",
             get(|| async { javascript(RNNOISE_WORKLET_JS) }),
+        )
+        .route(
+            "/ruido/gtcrn.wasm",
+            get(|| async { static_file("application/wasm", GTCRN_WASM) }),
+        )
+        .route(
+            "/ruido/gtcrn-worklet.js",
+            get(|| async { javascript(GTCRN_WORKLET_JS) }),
         )
         .route("/api/rooms", get(room_counts))
         .route("/api/ice", get(ice_servers))
@@ -664,6 +674,9 @@ mod tests {
         assert!(get("/ruido/rnnoise-worklet.js")
             .await
             .contains("content-type: text/javascript"));
+        assert!(get("/ruido/gtcrn.wasm")
+            .await
+            .contains("content-type: application/wasm"));
         let health = get("/health").await;
         assert!(health.starts_with("HTTP/1.1 200") && health.ends_with("ok"));
     }
