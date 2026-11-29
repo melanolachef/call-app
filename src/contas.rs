@@ -144,6 +144,10 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX group_messages_group ON group_messages(group_id, id);
     CREATE INDEX group_messages_age ON group_messages(created_at);
 ",
+    "
+    ALTER TABLE group_messages ADD COLUMN image BLOB;
+    ALTER TABLE group_messages ADD COLUMN image_type TEXT NOT NULL DEFAULT '';
+",
 ];
 
 pub struct Google {
@@ -406,6 +410,8 @@ pub enum Problem {
     NotOwner,
     BadName,
     NoInvite,
+    /// A picture of the group's channel that is gone (deleted or expired).
+    NoImage,
     /// A group limit, with what to tell the person.
     Limit(&'static str),
     Database,
@@ -434,6 +440,7 @@ impl IntoResponse for Problem {
             Problem::NotOwner => (StatusCode::FORBIDDEN, "Só o dono do grupo pode fazer isso."),
             Problem::BadName => (StatusCode::BAD_REQUEST, "O nome precisa ter de 1 a 32 caracteres."),
             Problem::NoInvite => (StatusCode::NOT_FOUND, "Esse convite não vale mais. Peça um novo para quem te chamou."),
+            Problem::NoImage => (StatusCode::NOT_FOUND, "Essa imagem não existe mais."),
             Problem::Limit(why) => (StatusCode::CONFLICT, why),
             Problem::Database => (StatusCode::INTERNAL_SERVER_ERROR, "Algo deu errado. Tente de novo."),
         };

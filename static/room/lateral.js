@@ -32,17 +32,18 @@ function okToSwitchRoom() {
   return true;
 }
 
-// Into the voice on arrival: you were in voice in another room of the group,
-// or you clicked this group room (common.js), as with a Discord voice channel.
+// The room is the call, like a Discord voice channel: arriving puts you in
+// its voice (once per page; a reconnect keeps what you had), and hanging up
+// leaves the room. If the mic can't open, "Entrar na voz" stays as a retry.
+let joinedOnArrival = false;
 function carryVoiceIn() {
-  let carry = false;
   try {
-    carry = sessionStorage.getItem('voz-continua') === '1' ||
-      (sessionStorage.getItem('entrar-voz') === roomId && !!groupOfRoom(roomId));
     sessionStorage.removeItem('voz-continua');
     sessionStorage.removeItem('entrar-voz');
-  } catch { /* nothing to carry */ }
-  if (carry && !voice.joined) joinVoice();
+  } catch { /* storage blocked: nothing to clean */ }
+  if (joinedOnArrival) return;
+  joinedOnArrival = true;
+  if (!voice.joined) joinVoice();
 }
 
 function okToLeave() {

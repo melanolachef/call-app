@@ -1,9 +1,10 @@
 'use strict';
 
-// The home on wide screens (docs/design/cpx-call-novas-telas.html, "Início ·
-// Amigos"), in the shape of a chat app: a thin column of rooms on the left,
-// a side panel (search, Amigos/Salas, who is in a call, you), the friends in
-// the middle and "Agora" on the right. Phones keep their own layout (the
+// The home on wide screens (docs/design/cpx-call-grupo-amigos.html, "Amigos"),
+// in the shape of Discord: the groups in a thin column on the left, a side
+// panel (search, Amigos, the rooms outside groups, you and your status), the
+// friends in the middle (Online / Todos / Adicionar amigo) and "Ativo agora"
+// on the right. Phones keep their own layout (the
 // .lobby markup). Everything here is drawn from what lobby.js already loads
 // (rooms and counts, friends by code and by account) on its 'lobby-changed'.
 
@@ -11,10 +12,16 @@ const PANEL_ICONS = {
   friends: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></svg>',
   rooms: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
   dots: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>',
+  search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>',
+  voice: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>',
+  link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
 };
+let showMembers = true; // the members column of an open group (the head's button)
 let panelView = 'amigos'; // or 'salas' (your groups)
 let panelGroup = null; // a group picked in the column on the left
-let panelTab = 'online'; // or 'todos'
+let panelTab = 'online'; // or 'todos', 'adicionar'
 let panelSearch = '';
 let panelQueued = false;
 
@@ -99,19 +106,21 @@ function renderRail() {
 // ---------- painel lateral ----------
 
 function renderSide(people, calls) {
+  const picked = panelView === 'salas' && groups.find((g) => g.id === panelGroup);
+  $('panel-group-side').hidden = !picked;
+  if (picked) renderGroupSide(picked);
   const online = people.filter((p) => p.state !== 'off').length;
   $('panel-friends-count').textContent = people.length ? `${online}/${people.length}` : '';
   document.querySelectorAll('.panel-nav').forEach((b) => b.setAttribute('aria-current', String(b.dataset.view === panelView)));
-  const shown = calls.filter((c) => matches(displayRoomName(c.id)) || c.friends.some((f) => matches(f.name)));
-  $('panel-calls-title').hidden = !shown.length;
-  $('panel-calls').replaceChildren(...shown.map((room) => {
-    const link = el(canJoinRoom(room.id) ? 'a' : 'div', 'panel-call');
-    if (canJoinRoom(room.id)) link.href = `/room/${room.id}`;
-    const text = el('span', 'panel-call-text');
-    text.append(el('span', 'ellipsis', displayRoomName(room.id)), el('span', 'panel-call-sub ellipsis', whoIsThere(room)));
-    const faces = el('span', 'panel-faces');
-    faces.append(...room.friends.slice(0, 3).map((f) => face(f)));
-    link.append(text, faces);
+  const loose = orderedRooms().filter((r) => !isGroupRoom(r.id) && matches(displayRoomName(r.id)));
+  $('panel-calls-title').hidden = !loose.length;
+  $('panel-calls').replaceChildren(...loose.map((room) => {
+    const link = el('a', 'panel-call');
+    link.href = `/room/${room.id}`;
+    const icon = el('span', 'panel-room-hash');
+    icon.innerHTML = PANEL_ICONS.link; // fixed markup
+    const n = counts[room.id];
+    link.append(icon, el('span', 'panel-call-text ellipsis', displayRoomName(room.id)), el('span', `panel-room-count${n ? ' online' : ''}`, n ? `${n} agora` : 'vazia'));
     const li = el('li');
     li.append(link);
     return li;
@@ -124,6 +133,58 @@ function renderSide(people, calls) {
   $('panel-signin').hidden = !account || account.signedIn;
 }
 
+// An open group in the side, like a Discord server's channels: its name
+// (opens "Salas e pessoas"), TEXTO › #geral, SALAS DE VOZ with who is in each.
+function renderGroupSide(g) {
+  const head = el('button', 'gs-head');
+  head.type = 'button';
+  head.title = 'Convidar, salas e pessoas';
+  head.append(el('span', null, g.nome));
+  head.insertAdjacentHTML('beforeend', PANEL_ICONS.chevron); // fixed markup
+  head.onclick = () => openGroup(g.id);
+  const text = el('div', 'gs-title', 'Texto');
+  const general = el('div', 'gs-row current');
+  general.append(el('span', 'hash', '#'), el('span', 'name', 'geral'));
+  const voice = el('div', 'gs-title');
+  voice.append(el('span', null, 'Salas de voz'));
+  if (g.dono) {
+    const add = el('button', 'gs-add');
+    add.type = 'button';
+    add.title = 'Criar sala';
+    add.setAttribute('aria-label', 'Criar sala');
+    add.innerHTML = PANEL_ICONS.plus; // fixed markup
+    add.onclick = async () => {
+      const name = window.prompt('Nome da sala nova:');
+      if (!name?.trim()) return;
+      const res = await groupRequest('POST', `/api/grupos/${g.id}/salas`, { nome: name.trim() });
+      if (!res.ok) return toast(res.data.error || 'Não deu para criar a sala.', 4000);
+      putGroup(res.data);
+    };
+    voice.append(add);
+  }
+  const rooms = g.salas.flatMap((room) => {
+    const inside = panelNow?.salas?.[room.id] ?? [];
+    const link = el('a', `gs-row${inside.length ? ' busy' : ''}`);
+    link.href = `/room/${room.id}`;
+    link.title = 'Entrar na call';
+    link.innerHTML = PANEL_ICONS.voice; // fixed markup
+    link.append(el('span', 'name', room.nome));
+    if (inside.length) link.append(el('span', 'count', String(inside.length)));
+    const nodes = [link];
+    if (inside.length) {
+      const people = el('ul', 'gs-people');
+      people.append(...inside.map((p) => {
+        const li = el('li');
+        li.append(face({ name: p.nick || 'Alguém', key: `m${p.membro}` }), el('span', 'ellipsis', p.nick || 'Alguém'));
+        return li;
+      }));
+      nodes.push(people);
+    }
+    return nodes;
+  });
+  $('panel-group-side').replaceChildren(head, text, general, voice, ...rooms);
+}
+
 // ---------- amigos ----------
 
 let openMenu = null;
@@ -132,7 +193,7 @@ function closeMenu() {
   openMenu = null;
 }
 document.addEventListener('pointerdown', (e) => {
-  if (openMenu && !openMenu.contains(e.target) && !e.target.closest('.friend-more')) closeMenu();
+  if (openMenu && !openMenu.contains(e.target) && !e.target.closest('.friend-more, #panel-me-menu')) closeMenu();
 });
 
 function friendMenu(person, anchor) {
@@ -170,13 +231,17 @@ function friendRowWide(person) {
   const avatar = el('span', 'panel-face-wrap');
   avatar.append(face(person), el('span', `presence-dot ${person.state}`));
   const text = el('span', 'panel-friend-text');
-  const status = el('span', 'panel-friend-status ellipsis');
+  const top = el('span', 'panel-friend-top');
+  top.append(el('strong', 'ellipsis', person.name), el('span', 'sub', person.sub));
+  const status = el('span', `panel-friend-status ellipsis${person.state === 'call' ? ' call' : ''}`);
   if (person.state === 'call') {
-    status.append('em ', el('b', null, displayRoomName(person.room)), person.count ? ` · ${person.count} ${person.count === 1 ? 'pessoa' : 'pessoas'}` : '');
+    const where = groupOfRoom(person.room)?.room.nome ?? displayRoomName(person.room);
+    status.append(`na call em ${where}`);
+    if (person.live) status.append(' · ', el('span', 'live', 'compartilhando a tela'));
   } else {
     status.textContent = person.state === 'online' ? 'online' : 'offline';
   }
-  text.append(el('strong', 'ellipsis', person.name), status);
+  text.append(top, status);
   row.append(avatar, text);
   if (person.account && person.unread) {
     const msg = el('button', 'btn small ghost panel-unread', 'Mensagem');
@@ -186,7 +251,7 @@ function friendRowWide(person) {
     row.append(msg);
   }
   if (person.state === 'call' && canJoinRoom(person.room)) {
-    const join = el('a', 'btn small primary', 'Entrar junto');
+    const join = el('a', 'btn small primary', 'Entrar na call');
     join.href = `/room/${person.room}`;
     row.append(join);
   }
@@ -224,7 +289,25 @@ function group(title, items) {
   });
 }
 
-function renderFriendsView(people) {
+function listSearch() {
+  const box = el('label', 'panel-list-search');
+  box.innerHTML = PANEL_ICONS.search; // fixed markup
+  const input = el('input');
+  input.placeholder = 'Buscar';
+  input.autocomplete = 'off';
+  input.setAttribute('aria-label', 'Buscar amigo');
+  input.value = $('panel-search').value;
+  input.oninput = () => {
+    $('panel-search').value = input.value;
+    panelSearch = input.value.trim().toLowerCase();
+    renderFriendsView(panelFriends(), true);
+  };
+  box.append(input);
+  return box;
+}
+
+function renderFriendsView(people, typing = false) {
+  if (panelTab === 'adicionar') return renderAddView();
   const visible = people.filter((p) => matches(p.name) || matches(p.sub));
   const requests = (accountFriends?.recebidos ?? []).filter((f) => matches(accountFriendName(f)) || matches(f.username));
   const online = visible.filter((p) => p.state !== 'off');
@@ -232,19 +315,102 @@ function renderFriendsView(people) {
   const body = [
     ...group('Pedidos', requests.map(requestRowWide)),
     ...group('Online', online.map(friendRowWide)),
-    ...(panelTab === 'todos' ? group('Fora do ar', offline.map(friendRowWide)) : []),
+    ...(panelTab === 'todos' ? group('Offline', offline.map(friendRowWide)) : []),
   ];
   if (!body.length) {
     const empty = el('div', 'panel-empty');
     empty.append(el('p', null, people.length
-      ? (panelTab === 'online' ? 'Nenhum amigo online agora.' : 'Ninguém com esse nome.')
+      ? (panelTab === 'online' && !panelSearch ? 'Nenhum amigo online agora.' : 'Ninguém com esse nome.')
       : 'Ainda sem amigos por aqui. Adicione pelo @usuário ou mande o seu código.'));
     const add = el('button', 'btn small primary', 'Adicionar amigo');
-    add.onclick = () => openFriendsDialog();
+    add.onclick = () => {
+      panelTab = 'adicionar';
+      queuePanel();
+    };
     empty.append(add);
     body.push(empty);
   }
-  $('panel-body').replaceChildren(...body);
+  // While typing in the list's own search, keep that field (and its focus).
+  const search = typing ? $('panel-body').querySelector('.panel-list-search') : null;
+  $('panel-body').replaceChildren(search ?? listSearch(), ...body);
+  if (search) search.querySelector('input').focus();
+}
+
+// "Adicionar amigo": an @usuário (accounts) or a code (no account), and yours
+// to pass on.
+function copyCard(label, value, copy) {
+  const card = el('div', 'add-card');
+  const text = el('span');
+  text.append(label, el('strong', 'mono', value));
+  const button = el('button', 'btn small ghost', 'Copiar');
+  button.type = 'button';
+  button.onclick = copy;
+  card.append(text, button);
+  return card;
+}
+
+function renderAddView() {
+  const view = el('div', 'add-view');
+  const head = el('div');
+  head.append(el('h2', null, 'Adicionar amigo'), el('p', null, account?.signedIn
+    ? 'Digite o @usuário de quem tem conta, ou o código de quem usa sem conta.'
+    : 'Cole o código do seu amigo (quem tem conta você adiciona pelo @usuário, entrando com o Google).'));
+  const form = el('form', 'add-form');
+  const input = el('input', 'mono');
+  input.placeholder = account?.signedIn ? '@usuario ou XXXX-XXXX' : 'XXXX-XXXX';
+  input.autocomplete = 'off';
+  input.setAttribute('aria-label', 'Usuário ou código do amigo');
+  const go = el('button', 'btn accent', 'Adicionar');
+  form.append(input, go);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const value = input.value.trim();
+    if (!value) return;
+    const code = parseFriendInput(value);
+    if (code) {
+      const result = await addFriend(code.code, code.name);
+      toast({ self: 'Esse é o seu próprio código.', exists: 'Já está nos seus amigos.', full: 'Limite de amigos atingido.', added: 'Amigo adicionado.' }[result]);
+      if (result === 'added' || result === 'exists') input.value = '';
+      return;
+    }
+    if (!account?.signedIn) {
+      toast('Esse código não parece certo. São 8 letras e números, como 7K3F-9X2A.');
+      return;
+    }
+    const data = await friendAction('POST', '/api/amigos', { username: value.replace(/^@/, '') });
+    if (data) {
+      toast(data.relacao === 'amigo' ? 'Agora vocês são amigos.' : `Pedido enviado para ${value.startsWith('@') ? value : `@${value}`}.`);
+      input.value = '';
+    }
+  };
+  head.append(form);
+  view.append(head, el('div', 'add-sep'));
+
+  const share = el('div');
+  share.append(el('h3', null, 'Passe o seu para a galera'), el('p', null, 'Quem tiver um dos dois consegue te adicionar.'));
+  const cards = el('div', 'add-cards');
+  if (account?.signedIn && account.username) {
+    cards.append(copyCard('Seu @usuário', `@${account.username}`, () => copyText(friendLinkFor(account.username), 'Link copiado. Quem abrir pode te mandar um pedido.')));
+  }
+  if (friendsSupported) {
+    const card = copyCard('Seu código', '…', async () => copyText(await friendLink(), 'Link do seu código copiado. Mande para os amigos.'));
+    myFriendCode().then((c) => { card.querySelector('strong').textContent = formatFriendCode(c); });
+    cards.append(card);
+  }
+  share.append(cards);
+  view.append(share);
+
+  if (friendsSupported) {
+    const other = el('div', 'add-row');
+    const text = el('div');
+    text.append(el('h3', null, 'Usar em outro aparelho'), el('p', null, 'Leve o mesmo código e os mesmos amigos para o celular ou outro PC.'));
+    const copy = el('button', 'btn small ghost', 'Copiar para outro aparelho');
+    copy.type = 'button';
+    copy.onclick = () => copyText(exportFriends(), 'Copiado. Cole no outro aparelho, em Amigos › Usar em outro aparelho.');
+    other.append(text, copy);
+    view.append(el('div', 'add-sep'), other);
+  }
+  $('panel-body').replaceChildren(view);
 }
 
 // ---------- grupos ----------
@@ -338,15 +504,13 @@ function renderGroupsView() {
       panelDetailFor = one.id;
       refreshOpenGroup();
     }
-    // Like a Discord server: its #geral in the middle (#223), the rooms
-    // with who is in them and the members beside it.
-    const rooms = one.salas.filter((r) => matches(r.nome));
-    const columns = el('div', 'panel-group-cols');
-    const chat = el('div', 'panel-group-chat card');
-    const side = el('div', 'panel-group-members');
-    side.append(...group('Salas', rooms.map(roomRow)), ...groupMemberNodes(panelDetail, panelNow));
-    columns.append(chat, side);
-    $('panel-body').replaceChildren(groupActions(one), columns);
+    // Like a Discord server: its #geral in the middle (#223); the rooms are
+    // in the side and the members on the right (renderPanel).
+    let chat = $('panel-body').querySelector(':scope > .panel-group-chat');
+    if (!chat) {
+      chat = el('div', 'panel-group-chat');
+      $('panel-body').replaceChildren(chat);
+    }
     groupChat.mount(chat);
     groupChat.open(one);
     return;
@@ -375,15 +539,28 @@ function renderGroupsView() {
 // ---------- coluna "Agora" ----------
 
 function renderNow(calls) {
-  const cards = calls.slice(0, 6).map((room, i) => {
+  const cards = calls.slice(0, 6).map((room) => {
     const card = el('div', 'now-card');
-    const text = el('span', 'panel-friend-text');
-    const minutes = Math.round((room.secs || 0) / 60);
-    text.append(el('strong', 'ellipsis', displayRoomName(room.id)),
-      el('span', 'panel-friend-status ellipsis', `${whoIsThere(room)}${minutes ? ` · ${minutes} min` : ''}`));
-    card.append(text);
+    const inGroup = groupOfRoom(room.id);
+    if (inGroup) {
+      const g = el('span', 'now-card-group');
+      const icon = el('span', 'avatar');
+      paintGroupIcon(icon, inGroup.group);
+      g.append(icon, el('span', 'ellipsis', inGroup.group.nome));
+      card.append(g);
+    }
+    const name = el('span', 'now-card-room');
+    name.innerHTML = PANEL_ICONS.voice; // fixed markup
+    name.append(el('span', 'ellipsis', inGroup?.room.nome ?? displayRoomName(room.id)));
+    const who = el('span', 'now-card-who');
+    const faces = el('span', 'panel-faces');
+    faces.append(...room.friends.slice(0, 3).map((f) => face(f)));
+    who.append(faces, el('span', 'ellipsis', whoIsThere(room)));
+    card.append(name, who);
+    const live = room.friends.find((f) => f.live);
+    if (live) card.append(el('span', 'now-card-live', `${live.name} está compartilhando a tela`));
     if (canJoinRoom(room.id)) {
-      const join = el('a', `btn small ${i === 0 ? 'primary' : 'ghost'}`, 'Entrar');
+      const join = el('a', 'now-card-join', 'Entrar na call');
       join.href = `/room/${room.id}`;
       card.append(join);
     }
@@ -391,20 +568,61 @@ function renderNow(calls) {
   });
   if (!cards.length) {
     const empty = el('div', 'now-empty');
-    empty.append(el('p', null, groups.length ? 'Ninguém em call agora. Entre numa sala do seu grupo e chame a galera.' : 'Ninguém em call agora. Crie um grupo e chame a galera.'));
-    const create = el('button', 'btn small', groups.length ? 'Ver grupos' : 'Novo grupo');
-    create.onclick = () => {
-      if (!groups.length) return $('rail-new').click();
-      panelView = 'salas';
-      panelGroup = null;
-      queuePanel();
-    };
-    empty.append(create);
+    empty.append(el('strong', null, 'Tudo quieto por enquanto'), el('p', null, 'Quando um amigo entrar numa call, ela aparece aqui.'));
+    if (!groups.length) {
+      const create = el('button', 'btn small', 'Novo grupo');
+      create.onclick = () => $('rail-new').click();
+      empty.append(create);
+    }
     cards.push(empty);
   }
   $('now-rooms').replaceChildren(...cards);
-  $('now-invisible').checked = isInvisible();
-  $('now-code-box').hidden = !friendsSupported;
+}
+
+// Your status, from your name at the bottom (like Discord): online or
+// invisible, and editing the profile.
+function meMenu(anchor) {
+  closeMenu();
+  const menu = el('div', 'me-menu card');
+  menu.setAttribute('role', 'menu');
+  const head = el('div', 'me-menu-head');
+  const avatar = el('span', 'avatar');
+  paintAvatar(avatar, nick || '?', 1, photo);
+  const who = el('span');
+  who.append(el('strong', 'ellipsis', nick || 'Escolher nick'), account?.signedIn && account.username ? `@${account.username}` : 'sem conta');
+  head.append(avatar, who);
+  menu.append(head);
+  const status = (label, hint, invisible) => {
+    const item = el('button', 'me-menu-item');
+    item.type = 'button';
+    item.setAttribute('role', 'menuitemradio');
+    item.setAttribute('aria-checked', String(isInvisible() === invisible));
+    const text = el('span');
+    text.append(label);
+    if (hint) text.append(el('small', null, hint));
+    item.append(el('span', `me-dot${invisible ? ' off' : ''}`), text);
+    item.onclick = () => {
+      setInvisible(invisible);
+      closeMenu();
+      queuePanel();
+    };
+    menu.append(item);
+  };
+  status('Online', '', false);
+  status('Invisível', 'você vê os amigos, eles não te veem', true);
+  menu.append(el('div', 'me-menu-sep'));
+  const edit = el('button', 'me-menu-item', 'Editar perfil');
+  edit.type = 'button';
+  edit.onclick = () => {
+    closeMenu();
+    $('edit').click();
+  };
+  menu.append(edit);
+  document.body.append(menu);
+  const rect = anchor.getBoundingClientRect();
+  menu.style.left = `${rect.left}px`;
+  menu.style.top = `${rect.top - menu.offsetHeight - 8}px`;
+  openMenu = menu;
 }
 
 // ---------- tudo junto ----------
@@ -419,13 +637,21 @@ function renderPanel() {
   const picked = panelView === 'salas' && groups.find((g) => g.id === panelGroup);
   if (panelView === 'salas' && !picked) panelGroup = null; // left or deleted
   if (!picked) groupChat.close();
-  $('panel-title').textContent = panelView === 'amigos' ? 'Amigos' : picked ? picked.nome : 'Grupos';
-  $('panel-title-icon').innerHTML = panelView === 'amigos' ? PANEL_ICONS.friends : PANEL_ICONS.rooms; // fixed markup
+  $('home-panel').classList.toggle('group-mode', !!picked);
+  $('home-panel').classList.toggle('no-members', !!picked && !showMembers);
+  $('panel-head-note').hidden = !picked;
+  $('panel-members-btn').hidden = !picked;
+  $('panel-members-btn').setAttribute('aria-pressed', String(showMembers));
+  $('panel-title').textContent = panelView === 'amigos' ? 'Amigos' : picked ? 'geral' : 'Grupos';
+  if (picked) $('panel-title-icon').replaceChildren(el('span', 'panel-title-hash', '#'));
+  else $('panel-title-icon').innerHTML = panelView === 'amigos' ? PANEL_ICONS.friends : PANEL_ICONS.rooms; // fixed markup
   $('panel-tabs').hidden = panelView !== 'amigos';
   document.querySelectorAll('.panel-tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === panelTab)));
   if (panelView === 'amigos') renderFriendsView(people);
   else renderGroupsView();
-  renderNow(calls);
+  // On the right: the open group's members (Na call / Online / Offline), or "Ativo agora".
+  if (picked) $('now-rooms').replaceChildren(...groupMemberNodes(panelDetail, panelNow));
+  else renderNow(calls);
 }
 
 function queuePanel() {
@@ -455,31 +681,18 @@ document.querySelectorAll('.panel-tab').forEach((b) => (b.onclick = () => {
   panelTab = b.dataset.tab;
   queuePanel();
 }));
-$('panel-add').onclick = () => openFriendsDialog();
 $('panel-search').oninput = () => {
   panelSearch = $('panel-search').value.trim().toLowerCase();
   queuePanel();
 };
 $('rail-new').onclick = () => $('m-new').click(); // same "Nova sala" dialog as the phone
 $('rail-paste').onclick = () => $('m-paste').click();
-$('rail-settings').onclick = () => openSettings('perfil');
 $('panel-me-settings').onclick = () => openSettings('perfil');
 $('panel-me-face').onclick = () => $('edit').click();
 $('panel-signin').onclick = () => location.assign(signInUrl());
-$('panel-code-copy').onclick = async () => copyText(await friendLink(), 'Link do seu código copiado. Mande para os amigos.');
-$('now-invisible').onchange = () => setInvisible($('now-invisible').checked);
-$('now-add').onsubmit = async (e) => {
-  e.preventDefault();
-  const parsed = parseFriendInput($('now-code').value);
-  if (!parsed) {
-    toast('Esse código não parece certo. São 8 letras e números, como 7K3F-9X2A.');
-    return;
-  }
-  const result = await addFriend(parsed.code, parsed.name);
-  toast({ self: 'Esse é o seu próprio código.', exists: 'Já está nos seus amigos.', full: 'Limite de amigos atingido.', added: 'Amigo adicionado.' }[result]);
-  if (result === 'added' || result === 'exists') $('now-code').value = '';
+$('panel-me-menu').onclick = () => (openMenu ? closeMenu() : meMenu($('panel-me-menu')));
+$('panel-members-btn').onclick = () => {
+  showMembers = !showMembers;
+  queuePanel();
 };
-(async () => {
-  if (friendsSupported) $('panel-code').textContent = formatFriendCode(await myFriendCode());
-})();
 queuePanel();

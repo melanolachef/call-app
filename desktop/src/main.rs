@@ -22,6 +22,10 @@ mod keys;
 mod links;
 mod notify;
 mod overlay;
+// Native screen sharing, step 1 (capture + GPU encoder); not wired into the
+// page yet, only examples/captura.rs drives it.
+#[allow(dead_code)]
+mod share;
 mod titlebar;
 mod tray;
 mod update;

@@ -232,6 +232,72 @@ function gcTime(seconds) {
   return `${at.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${time}`;
 }
 
+// Pictures (a print of the game): pasted (Ctrl+V), dropped or picked with
+// the button. Redrawn here first (at most 1600 px, JPEG): smaller, and without
+// the metadata phones put in them; a GIF goes as is, to keep its animation.
+// The server keeps them with the message for 30 days (src/contas/conversa.rs).
+const GC_IMAGE_MAX = 512 * 1024;
+const GC_IMAGE_SIDE = 1600;
+const gcImageUrls = new Map(); // message id -> blob: URL, fetched once
+
+async function gcPrepareImage(file) {
+  if (file.type === 'image/gif') {
+    if (file.size > GC_IMAGE_MAX) throw new Error('GIF grande demais (até 512 KB).');
+    return file;
+  }
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    throw new Error('Não deu para abrir essa imagem. Tente PNG, JPG ou WebP.');
+  }
+  for (const side of [GC_IMAGE_SIDE, 1280, 960]) {
+    const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.85, 0.72, 0.6]) {
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (blob && blob.size <= GC_IMAGE_MAX) {
+        bitmap.close();
+        return blob;
+      }
+    }
+  }
+  bitmap.close();
+  throw new Error('Imagem grande demais.');
+}
+
+// The picture needs the member header, so it comes as a blob, not a plain <img src>.
+async function gcImageUrl(groupId, messageId) {
+  if (gcImageUrls.has(messageId)) return gcImageUrls.get(messageId);
+  const promise = fetch(`/api/grupos/${groupId}/imagens/${messageId}`, { headers: { 'X-Cpx-Aparelho': deviceKey() } })
+    .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(String(res.status)))))
+    .then((blob) => URL.createObjectURL(blob))
+    .catch((err) => {
+      gcImageUrls.delete(messageId); // try again next time it shows
+      throw err;
+    });
+  gcImageUrls.set(messageId, promise);
+  return promise;
+}
+
+// Big, over everything; a click or Esc closes it. Never a new page (in the
+// app that would end the call).
+function gcViewImage(url) {
+  let view = document.getElementById('gchat-view');
+  if (!view) {
+    view = el('dialog', 'gchat-view');
+    view.id = 'gchat-view';
+    view.append(el('img'));
+    view.onclick = () => view.close();
+    document.body.append(view);
+  }
+  view.querySelector('img').src = url;
+  view.showModal();
+}
+
 // One per page; `mount(node)` puts it where it should show.
 const groupChat = (() => {
   const root = el('section', 'gchat');
@@ -248,7 +314,16 @@ const groupChat = (() => {
   input.autocomplete = 'off';
   input.setAttribute('aria-label', 'Mensagem para o grupo');
   const send = el('button', 'btn small primary', 'Enviar');
-  form.append(input, send);
+  const pick = el('button', 'gchat-pick');
+  pick.type = 'button';
+  pick.title = 'Mandar uma imagem (ou cole um print com Ctrl+V)';
+  pick.setAttribute('aria-label', 'Mandar uma imagem');
+  pick.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>'; // fixed markup
+  const file = el('input');
+  file.type = 'file';
+  file.accept = 'image/png,image/jpeg,image/webp,image/gif';
+  file.hidden = true;
+  form.append(pick, input, send, file);
   root.append(head, list, form);
 
   let group = null; // { id, nome, dono }
@@ -285,9 +360,24 @@ const groupChat = (() => {
       top.append(el('strong', 'ellipsis', m.nick || 'Alguém'), el('span', 'gchat-time', gcTime(m.em)));
       li.append(face(m), top);
     }
-    const text = el('p', 'gchat-text');
-    text.append(linkify(m.texto));
-    li.append(text);
+    if (m.texto) {
+      const text = el('p', 'gchat-text');
+      text.append(linkify(m.texto));
+      li.append(text);
+    }
+    if (m.imagem && group) {
+      const img = el('img', 'gchat-image');
+      img.alt = 'Imagem';
+      img.title = 'Ver grande';
+      const groupId = group.id;
+      gcImageUrl(groupId, m.id).then((url) => {
+        const stick = nearBottom();
+        img.src = url;
+        img.onload = () => { if (stick) list.scrollTop = list.scrollHeight; };
+      }, () => { img.alt = 'A imagem não carregou.'; });
+      img.onclick = () => img.src && gcViewImage(img.src);
+      li.append(img);
+    }
     if (m.voce || group?.dono) {
       const drop = el('button', 'gchat-delete', 'Apagar');
       drop.type = 'button';
@@ -402,6 +492,57 @@ const groupChat = (() => {
     });
   };
 
+  // Pictures: the button, a paste in the field, or a drop on the chat.
+  async function sendImage(blobOrFile) {
+    const to = group;
+    if (!to) return;
+    let body;
+    try {
+      body = await gcPrepareImage(blobOrFile);
+    } catch (err) {
+      toast(err.message, 4000);
+      return;
+    }
+    sending = sending.then(async () => {
+      let res;
+      try {
+        res = await fetch(`/api/grupos/${to.id}/imagens`, { method: 'POST', headers: { 'X-Cpx-Aparelho': deviceKey() }, body });
+      } catch {
+        toast('Sem conexão. Tente de novo.', 4000);
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Não deu para mandar a imagem.', 4000);
+        return;
+      }
+      if (group?.id !== to.id) return;
+      gcImageUrls.set(data.id, Promise.resolve(URL.createObjectURL(body))); // no download of what we just sent
+      append([data]);
+      list.scrollTop = list.scrollHeight;
+    });
+  }
+  pick.onclick = () => file.click();
+  file.onchange = () => {
+    if (file.files[0]) sendImage(file.files[0]);
+    file.value = '';
+  };
+  input.addEventListener('paste', (e) => {
+    const item = [...(e.clipboardData?.items ?? [])].find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+    if (!item) return; // text: pasted as usual
+    e.preventDefault();
+    sendImage(item.getAsFile());
+  });
+  root.addEventListener('dragover', (e) => {
+    if ([...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file')) e.preventDefault();
+  });
+  root.addEventListener('drop', (e) => {
+    const picture = [...(e.dataTransfer?.files ?? [])].find((f) => f.type.startsWith('image/'));
+    if (!picture) return;
+    e.preventDefault();
+    sendImage(picture);
+  });
+
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) poll();
   });
@@ -416,7 +557,7 @@ const groupChat = (() => {
     // Shows group `g`'s channel (same group: just catches up).
     async open(g) {
       where.textContent = g.nome;
-      input.placeholder = `Conversar em ${g.nome}`;
+      input.placeholder = "Conversar em #geral";
       if (group?.id === g.id) {
         group = g;
         poll();
