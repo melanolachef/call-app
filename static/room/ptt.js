@@ -107,9 +107,12 @@ document.addEventListener('keydown', (e) => {
 const desktopApp = window.__TAURI__?.core ?? null;
 let desktopPttKey = null;
 let desktopShortcuts = null; // "mute|deafen" last sent; false = the app is too old to change them
+let desktopSounds = null; // sound shortcuts last sent, joined; false = an app from before 0.5.0
+let desktopSoundIds = []; // the sounds in the order the app knows them
 
 function syncDesktopKeys() {
   if (!desktopApp) return;
+  syncDesktopSounds();
   const code = voice.joined && voice.ptt ? voice.pttKey : '';
   if (code !== desktopPttKey) {
     desktopPttKey = code;
@@ -123,12 +126,28 @@ function syncDesktopKeys() {
     .catch(() => { desktopShortcuts = false; });
 }
 
+// The soundpad's shortcuts, only while in the voice (sounds need it).
+function syncDesktopSounds() {
+  if (!desktopApp || desktopSounds === false) return;
+  const list = voice.joined ? soundpad.list : [];
+  const shortcuts = list.map((s) => s.key || '');
+  const joined = `${list.map((s) => s.id).join(',')}|${shortcuts.join(',')}`;
+  if (joined === desktopSounds) return;
+  desktopSounds = joined;
+  desktopSoundIds = list.map((s) => s.id);
+  desktopApp.invoke('set_sound_shortcuts', { shortcuts }).catch(() => { desktopSounds = false; });
+}
+
 if (desktopApp) {
   window.cpxDesktop = Object.assign(window.cpxDesktop || {}, {
     // Hidden windows run timers late: release at once instead of after the tail.
     ptt: (down) => (down ? pttDown() : pttUp(document.hidden)),
     toggleMute: () => { if (voice.joined) toggleMic(); },
     toggleDeafen: () => { if (voice.joined) setDeafened(!voice.deafened); },
+    playSound: (n) => {
+      const sound = soundpad.list.find((s) => s.id === desktopSoundIds[n]);
+      if (sound && voice.joined) toggleSound(sound);
+    },
   });
   $('ptt-note').textContent = 'No app, funciona mesmo com o jogo em primeiro plano.';
 }

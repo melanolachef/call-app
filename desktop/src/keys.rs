@@ -3,13 +3,14 @@
 //! A low-level keyboard hook sees every key press system-wide, so it is kept
 //! as narrow as possible: it compares the key with the push-to-talk key and the
 //! mute/deafen shortcuts the page asked for (Ctrl+Shift+M / Ctrl+Shift+D unless
-//! the person changed them), and drops everything else on the spot. It never blocks a key (the game still receives it). While the app's
+//! the person changed them) and the soundpad's shortcuts, and drops everything
+//! else on the spot. It never blocks a key (the game still receives it). While the app's
 //! own window is in front, the page handles its keys itself, so the hook stays
 //! quiet to avoid doing everything twice.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 use tauri::WebviewWindow;
 
@@ -18,6 +19,8 @@ enum Event {
     Ptt(bool),
     ToggleMute,
     ToggleDeafen,
+    /// The n-th sound of the list the page sent (set_sound_shortcuts).
+    Sound(usize),
 }
 
 /// Virtual-key code of the push-to-talk key; 0 = not watching.
@@ -32,6 +35,27 @@ const SHIFT: u32 = 1 << 9;
 const ALT: u32 = 1 << 10;
 static MUTE: AtomicU32 = AtomicU32::new(CTRL | SHIFT | b'M' as u32);
 static DEAFEN: AtomicU32 = AtomicU32::new(CTRL | SHIFT | b'D' as u32);
+
+/// One packed shortcut per soundpad sound, in the page's order (0 = none).
+static SOUNDS: RwLock<Vec<u32>> = RwLock::new(Vec::new());
+/// Which sound shortcuts are held down (bit n = sound n), so a held key
+/// plays once.
+static SOUNDS_HELD: AtomicU64 = AtomicU64::new(0);
+/// The soundpad keeps at most 30 sounds; the bit set above holds 64.
+const SOUNDS_MAX: usize = 30;
+
+/// The soundpad's shortcuts, one per sound in the page's order ("" = none).
+pub fn set_sound_shortcuts(shortcuts: &[String]) {
+    let packed = shortcuts
+        .iter()
+        .take(SOUNDS_MAX)
+        .map(|combo| combo_from(combo).unwrap_or(0))
+        .collect();
+    if let Ok(mut sounds) = SOUNDS.write() {
+        *sounds = packed;
+    }
+    SOUNDS_HELD.store(0, SeqCst);
+}
 
 /// The page's mute and deafen shortcuts ("Ctrl+Shift+KeyM"; "" = off). A combo
 /// the app can't read turns that shortcut off rather than guessing.
@@ -92,6 +116,7 @@ pub fn start(window: WebviewWindow) {
                 Event::Ptt(down) => format!("ptt({down})"),
                 Event::ToggleMute => "toggleMute()".to_owned(),
                 Event::ToggleDeafen => "toggleDeafen()".to_owned(),
+                Event::Sound(n) => format!("playSound({n})"),
             };
             let _ = window.eval(format!("window.cpxDesktop && window.cpxDesktop.{call}"));
         }
@@ -170,7 +195,9 @@ mod hook {
         KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
 
-    use super::{send, Event, ALT, CTRL, DEAFEN, MUTE, PTT_HELD, PTT_VK, SHIFT};
+    use super::{
+        send, Event, ALT, CTRL, DEAFEN, MUTE, PTT_HELD, PTT_VK, SHIFT, SOUNDS, SOUNDS_HELD,
+    };
 
     static OUR_WINDOW: AtomicIsize = AtomicIsize::new(0);
     static MUTE_HELD: AtomicBool = AtomicBool::new(false);
@@ -243,6 +270,25 @@ mod hook {
                     flag.store(false, SeqCst);
                 }
             }
+            // Soundpad shortcuts. try_read: the hook never waits for the page
+            // changing the list (a missed key then is better than a stuck keyboard).
+            if let Ok(sounds) = SOUNDS.try_read() {
+                for (n, &shortcut) in sounds.iter().enumerate() {
+                    if shortcut == 0 || key.vkCode != shortcut & 0xFF {
+                        continue;
+                    }
+                    let bit = 1u64 << n;
+                    if down
+                        && SOUNDS_HELD.fetch_or(bit, SeqCst) & bit == 0
+                        && !app_in_front
+                        && modifiers() == shortcut & !0xFF
+                    {
+                        send(Event::Sound(n));
+                    } else if up {
+                        SOUNDS_HELD.fetch_and(!bit, SeqCst);
+                    }
+                }
+            }
         }
         CallNextHookEx(null_mut(), code, wparam, lparam)
     }
@@ -250,7 +296,22 @@ mod hook {
 
 #[cfg(test)]
 mod tests {
-    use super::{combo_from, vk_from_code, ALT, CTRL, SHIFT};
+    use super::{combo_from, set_sound_shortcuts, vk_from_code, ALT, CTRL, SHIFT, SOUNDS};
+
+    #[test]
+    fn keeps_one_shortcut_per_sound_in_order() {
+        let list: Vec<String> = ["Alt+F1", "", "nada", "Ctrl+Numpad1"]
+            .into_iter()
+            .map(String::from)
+            .chain(std::iter::repeat_n("F2".to_owned(), 40))
+            .collect();
+        set_sound_shortcuts(&list);
+        let sounds = SOUNDS.read().unwrap().clone();
+        assert_eq!(&sounds[..4], &[ALT | 0x70, 0, 0, CTRL | 0x61]);
+        assert_eq!(sounds.len(), 30, "at most 30 sounds");
+        set_sound_shortcuts(&[]);
+        assert!(SOUNDS.read().unwrap().is_empty());
+    }
 
     #[test]
     fn reads_the_page_shortcuts() {

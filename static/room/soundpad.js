@@ -54,6 +54,7 @@ async function loadSounds() {
     soundpad.list = [];
   }
   renderSoundpad();
+  syncDesktopKeys(); // the app watches each sound's shortcut (ptt.js)
 }
 
 // ---------- áudio ----------
@@ -166,7 +167,7 @@ function renderSoundpad() {
     play.append(el('span', 'sound-name', sound.name), el('span', 'sound-meta', playing ? 'tocando' : fmtLength(seconds)));
     play.style.setProperty('--dur', `${seconds}s`);
     play.type = 'button';
-    play.title = `Tocar "${sound.name}" para a sala`;
+    play.title = `Tocar "${sound.name}" para a sala${sound.key ? ` (${shortcutName(sound.key)})` : ''}`;
     play.classList.toggle('playing', playing);
     play.onclick = () => (soundpad.playing?.id === sound.id ? stopSound() : playSound(sound));
     const edit = el('button', 'sound-edit');
@@ -312,8 +313,8 @@ function updateEditor(changed) {
 function openSoundEditor(sound, fresh) {
   stopPreview();
   const editing = sound
-    ? { id: sound.id, name: sound.name, rate: sound.rate, samples: toFloat32(new Int16Array(sound.pcm)), volume: sound.volume }
-    : { id: null, name: fresh.name, rate: fresh.rate, samples: fresh.samples, volume: 1 };
+    ? { id: sound.id, name: sound.name, rate: sound.rate, samples: toFloat32(new Int16Array(sound.pcm)), volume: sound.volume, key: sound.key || '' }
+    : { id: null, name: fresh.name, rate: fresh.rate, samples: fresh.samples, volume: 1, key: '' };
   soundpad.editing = editing;
   const duration = editing.samples.length / editing.rate;
   $('se-title').textContent = sound ? 'Editar som' : 'Novo som';
@@ -330,9 +331,45 @@ function openSoundEditor(sound, fresh) {
   $('se-note').textContent = duration > SOUND_MAX_SECONDS
     ? `O arquivo tem ${fmtSeconds(duration)}: escolha um trecho de até ${SOUND_MAX_SECONDS} s.`
     : 'Arraste para cortar o começo e o fim.';
+  soundKeyCapturing = false;
+  renderSoundKey('');
   soundEditor.showModal();
   updateEditor();
 }
+
+// ---------- atalho do som ----------
+
+// Each sound may have a shortcut (atalhos.js plays it; in the Windows app it
+// also works with a game in front). Chosen like the voice shortcuts.
+let soundKeyCapturing = false;
+
+function renderSoundKey(warning) {
+  const key = soundpad.editing?.key || '';
+  $('se-key').textContent = soundKeyCapturing ? 'Aperte as teclas…' : key ? shortcutName(key) : 'Escolher';
+  $('se-key-clear').hidden = !key;
+  const note = $('se-key-note');
+  note.classList.toggle('warning', !!warning);
+  note.textContent = warning || (window.__TAURI__
+    ? 'Toca este som na voz, mesmo com o jogo em foco.'
+    : 'Toca este som na voz com esta aba em foco (no app para Windows, também com o jogo em foco).');
+}
+
+// Capture phase: wins over the dialog's own Esc (which would close it).
+document.addEventListener('keydown', (e) => {
+  if (!soundKeyCapturing) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (MODIFIER_KEY.test(e.code)) return; // wait for the key that goes with them
+  soundKeyCapturing = false;
+  let warning = '';
+  if (e.code !== 'Escape' && soundpad.editing) {
+    const combo = comboOf(e);
+    const taken = shortcutConflict(null, combo, soundpad.editing.id);
+    if (taken) warning = `${shortcutName(combo)} já é o atalho de "${taken}".`;
+    else soundpad.editing.key = combo;
+  }
+  renderSoundKey(warning);
+}, true);
 
 function stopPreview() {
   if (!soundpad.preview) return;
@@ -379,6 +416,7 @@ async function saveSound() {
     rate: editing.rate,
     pcm: toInt16(clip).buffer,
     volume: Number($('se-volume').value),
+    key: editing.key || '',
     at: soundpad.list.find((s) => s.id === editing.id)?.at ?? Date.now(),
   };
   try {
@@ -438,7 +476,16 @@ $('se-save').onclick = saveSound;
 $('se-delete').onclick = deleteSound;
 $('se-export').onclick = exportSound;
 $('se-cancel').onclick = () => soundEditor.close();
+$('se-key').onclick = () => {
+  soundKeyCapturing = true;
+  renderSoundKey('');
+};
+$('se-key-clear').onclick = () => {
+  if (soundpad.editing) soundpad.editing.key = '';
+  renderSoundKey('');
+};
 soundEditor.addEventListener('close', () => {
+  soundKeyCapturing = false;
   stopPreview();
   soundpad.editing = null;
 });

@@ -40,25 +40,37 @@ function shortcutHint(which) {
   return voice.keys[which] ? ` (${shortcutName(voice.keys[which])})` : '';
 }
 
-function shortcutConflict(which, combo) {
+// Who already uses `combo`: another voice shortcut, push-to-talk or a sound
+// (soundpad.js). `which` / `soundId` are the one being changed.
+function shortcutConflict(which, combo, soundId = null) {
   for (const other of Object.keys(SHORTCUT_DEFAULTS)) {
     if (other !== which && voice.keys[other] === combo) return SHORTCUT_LABELS[other];
   }
   if (voice.ptt && combo === voice.pttKey) return 'Apertar para falar';
-  return '';
+  const sound = soundpad.list.find((s) => s.key === combo && s.id !== soundId);
+  return sound ? `som ${sound.name}` : '';
 }
 
 const SHORTCUT_ACTIONS = { mute: () => toggleMic(), deafen: () => setDeafened(!voice.deafened) };
 
+// Plays a sound, or stops it when it is the one playing (like its button).
+function toggleSound(sound) {
+  if (soundpad.playing?.id === sound.id) stopSound();
+  else playSound(sound);
+}
+
 document.addEventListener('keydown', (e) => {
-  if (shortcutCapturing || pttCapturing || !voice.joined || e.metaKey || e.repeat) return;
+  if (shortcutCapturing || pttCapturing || soundKeyCapturing || !voice.joined || e.metaKey || e.repeat) return;
   const combo = comboOf(e);
   const which = Object.keys(SHORTCUT_ACTIONS).find((key) => voice.keys[key] === combo);
-  if (!which) return;
+  const sound = which ? null : soundpad.list.find((s) => s.key === combo);
+  if (!which && !sound) return;
   // A key without Ctrl/Alt (F9, a numpad key…) must still type in the chat.
   if (!e.ctrlKey && !e.altKey && isTyping(e.target)) return;
+  if (soundEditor.open) return; // editing a sound: keys are for the editor
   e.preventDefault(); // Ctrl+Shift+D would bookmark every tab
-  SHORTCUT_ACTIONS[which]();
+  if (which) SHORTCUT_ACTIONS[which]();
+  else toggleSound(sound);
 });
 
 // ---------- atalhos nas configurações ----------
