@@ -3,8 +3,8 @@
 //!
 //! The window loads the site (https://cpx-call.fly.dev, or `CPX_URL` while
 //! developing), so the app never needs an update for web changes. The page
-//! tells the app which push-to-talk key to watch (`set_ptt_key`); a low-level
-//! keyboard hook *observes* that key and Ctrl+Shift+M without consuming them
+//! tells the app which push-to-talk key and mute/deafen shortcuts to watch
+//! (`set_ptt_key`, `set_shortcuts`); a low-level keyboard hook *observes* them without consuming them
 //! (the game still gets them) and forwards them to the page. Nothing else is
 //! read: every other key is ignored right in the hook. The page also draws the
 //! window's title bar in the app's colors (`titlebar`), and the app updates
@@ -27,6 +27,13 @@ fn set_ptt_key(code: String) {
     keys::set_ptt_key(&code);
 }
 
+/// The mute and deafen shortcuts chosen in the voice settings, like
+/// "Ctrl+Shift+KeyM"; an empty string turns that one off.
+#[tauri::command]
+fn set_shortcuts(mute: String, deafen: String) {
+    keys::set_shortcuts(&mute, &deafen);
+}
+
 fn main() {
     let mut builder = tauri::Builder::default();
     // Updates only for builds that carry the updater's public key (releases).
@@ -37,6 +44,7 @@ fn main() {
         .manage(update::Pending::default())
         .invoke_handler(tauri::generate_handler![
             set_ptt_key,
+            set_shortcuts,
             titlebar::window_control,
             links::open_url,
             update::update_status,
