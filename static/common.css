@@ -265,7 +265,23 @@ html.app-titlebar { --titlebar-h: 32px; }
 .dm-head .avatar { width: 32px; height: 32px; font-size: 13px; }
 .dm-who { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
 .dm-who .muted { font-size: 12px; }
-.dm-list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; }
+.dm-list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 12px 16px; display: flex; flex-direction: column; }
+.dm-list > li { margin-top: 14px; }
+.dm-list > li:first-child { margin-top: 0; }
+.dm-list > .dm-msg.cont { margin-top: 2px; }
+.dm-msg { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; margin-inline: -8px; padding: 2px 8px; border-radius: var(--r-md); }
+.dm-msg:hover { background: color-mix(in srgb, var(--raised) 55%, transparent); }
+.dm-msg .avatar { grid-row: span 2; width: 32px; height: 32px; margin-top: 2px; border-radius: var(--r-md); font-size: 12px; }
+.dm-side-time { display: none; }
+.dm-msg.cont .avatar, .dm-msg.cont .dm-msg-head { display: none; }
+.dm-msg.cont .dm-side-time { display: block; grid-row: 1; align-self: center; font: 400 10px var(--mono); color: var(--faint); text-align: center; visibility: hidden; }
+.dm-msg.cont:hover .dm-side-time { visibility: visible; }
+.dm-msg.cont > :not(.dm-side-time) { grid-column: 2; grid-row: 1; }
+.dm-msg-text a { color: inherit; text-decoration: underline; }
+.dm-day { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.dm-day::before, .dm-day::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.dm-list > .dm-day { margin: 18px 0 4px; }
+.dm-list > .dm-day:first-child { margin-top: 0; }
 .dm-empty { margin: auto; font-size: 13px; }
 .dm-msg-head { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
 .dm-msg.mine .dm-msg-head strong { color: var(--muted); }
