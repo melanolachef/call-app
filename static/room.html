@@ -622,6 +622,22 @@
       .tile.away strong { font-size: 15px; font-weight: 500; }
       .tile.away .p2p-off { display: block; font-size: 12px; }
       .tile.away .mute-badge { display: none; }
+      /* Nobody sharing (#137): the voice people as big cards, two per row,
+         like Discord on phones; a camera fills its card. With a shared
+         screen, the compact faces above stay (the screen comes first). */
+      .content:not(.has-screens) #tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .content:not(.has-screens) #tiles .tile:not(.away) { position: relative; aspect-ratio: 1; justify-content: center; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--card) !important; }
+      .content:not(.has-screens) #tiles .tile.speaking:not(.away) { border-color: var(--online); box-shadow: inset 0 0 0 1px var(--online); }
+      .content:not(.has-screens) #tiles .tile.is-live:not(.away) { border-color: var(--live); }
+      .content:not(.has-screens) #tiles .tile:not(.away) .avatar { width: 88px; height: 88px; border-radius: 18px; font-size: 32px; box-shadow: none; }
+      .content:not(.has-screens) #tiles .tile:not(.away) .tile-text { align-items: center; max-width: 100%; }
+      .content:not(.has-screens) #tiles .tile:not(.away) strong { font-size: 16px; }
+      .content:not(.has-screens) #tiles .tile.muted:not(.away) .mute-badge { top: 10px; right: 10px; left: auto; width: 24px; height: 24px; border-radius: 6px; }
+      .content:not(.has-screens) #tiles .tile.has-cam:not(.away) .cam-video { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; object-fit: cover; box-shadow: none; }
+      .content:not(.has-screens) #tiles .tile.has-cam:not(.away) .avatar { display: none; }
+      .content:not(.has-screens) #tiles .tile.has-cam:not(.away) .tile-text { position: absolute; left: 8px; right: 8px; bottom: 8px; align-items: flex-start; padding: 4px 8px; border-radius: var(--r-md); background: rgb(0 0 0 / .55); color: #fff; }
+      .content:not(.has-screens) #tiles .tile.has-cam:not(.away) strong { font-size: 14px; }
+      .content:not(.has-screens) #tiles .tile.has-cam:not(.away) .m-status, .content:not(.has-screens) #tiles .tile.has-cam:not(.away) .m-talk { font-size: 12px; }
 
       /* Voice bar over the tabs: faces, "Na voz · 3", mic, fone, câmera, sair. */
       .dock { position: fixed; left: 0; right: 0; bottom: var(--tabbar-h); z-index: 6; padding: 8px max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left)); border: 0; background: var(--bg); }
@@ -1073,10 +1089,11 @@
         <div class="meter" aria-hidden="true"><div class="meter-fill" id="vs-meter"></div></div>
       </div>
       <div class="field"><label class="muted" for="vs-ns">Supressão de ruído</label><select class="select" id="vs-ns">
-        <option value="ia">Avançada (IA)</option>
+        <option value="forte">Forte (IA)</option>
+        <option value="leve">Leve (IA)</option>
         <option value="browser">Do navegador</option>
         <option value="off">Desligada</option>
-      </select><span class="muted ptt-note">A avançada também tira teclado, mouse e ventilador; a do navegador, só chiado constante.</span><span class="muted ptt-note" id="vs-ns-note" hidden></span></div>
+      </select><span class="muted ptt-note">Forte tira teclado, ventilador e até música (violão); Leve gasta menos e tira teclado e ventilador; a do navegador, só chiado constante.</span><span class="muted ptt-note" id="vs-ns-note" hidden></span></div>
       <label class="switch-row">Apertar para falar<input type="checkbox" role="switch" id="vs-ptt"></label>
       <div class="field" id="vs-ptt-row" hidden><span class="muted">Tecla para falar</span><button type="button" class="btn small" id="vs-ptt-key"></button><span class="muted ptt-note" id="ptt-note">Funciona com esta aba em foco: jogos em primeiro plano não repassam teclas ao navegador. Com o app para Windows, funciona com o jogo em foco.</span></div>
       <label class="field"><span class="muted">Volume das vozes</span><input type="range" id="vs-volume" min="0" max="1" step="0.05"></label>

@@ -1,84 +1,105 @@
 // ---------- supressão de ruído ----------
 
-// Three modes in the voice settings: "ia" runs RNNoise (a small neural network,
-// static/ruido/) on the mic in an AudioWorklet, like Discord's Krisp: it also
-// takes out keyboard, mouse and fans. "browser" is the browser's own
-// suppression (steady hiss only). "off" sends the mic as it is. Everything
-// runs on this computer; nothing goes to the server.
-const RNNOISE_PROCESSOR = '@sapphi-red/web-noise-suppressor/rnnoise';
-const RNNOISE_RATE = 48000; // the network only works on 48 kHz audio
+// Four modes in the voice settings, everything on this computer (nothing goes
+// to the server), in an AudioWorklet between the mic and the mix:
+// - "forte": GTCRN, a newer neural network (static/ruido/). It also takes out
+//   music, like a guitar played next to the mic (RNNoise lets most of it
+//   through: an instrument's notes look like a voice to it). ~4.7% of one
+//   core on a Ryzen 5 5500. The default on computers.
+// - "leve": RNNoise, smaller (~1.5% of one core): keyboard, mouse and fans.
+//   The default on phones (battery).
+// - "browser": the browser's own suppression (steady hiss only).
+// - "off": the mic as it is.
+const NOISE_MODELS = {
+  forte: { wasm: '/ruido/gtcrn.wasm', worklet: '/ruido/gtcrn-worklet.js', processor: '@sapphi-red/web-noise-suppressor/gtcrn' },
+  leve: { wasm: '/ruido/rnnoise.wasm', worklet: '/ruido/rnnoise-worklet.js', processor: '@sapphi-red/web-noise-suppressor/rnnoise' },
+};
+const NOISE_RATE = 48000; // both networks run on 48 kHz audio here
 // The smallest WebAssembly module that uses SIMD (from wasm-feature-detect):
-// the RNNoise build here needs it (every browser since 2021–2023 has it).
+// the builds here need it (every browser since 2021–2023 has it).
 const WASM_SIMD_PROBE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
-const denoiser = { ctx: null, loading: null, wasm: null, problem: '' };
+// Per model: { ctx, loading, wasm, problem } (the worklet is loaded per AudioContext).
+const denoisers = {};
+
+function isNeuralMode(mode = voice.noise) {
+  return mode in NOISE_MODELS;
+}
 
 function savedNoiseMode() {
   const mode = load('noiseMode');
-  if (['ia', 'browser', 'off'].includes(mode)) return mode;
-  // The default, like Discord's Krisp: it costs ~1.5% of one core (measured on
-  // a Ryzen 5 5500). Whoever had turned the old switch off stays off.
-  return load('noiseSuppression') === 'off' ? 'off' : 'ia';
+  if (['forte', 'leve', 'browser', 'off'].includes(mode)) return mode;
+  if (mode === 'ia') return 'forte'; // the first version's single neural mode
+  if (load('noiseSuppression') === 'off') return 'off'; // the old on/off switch
+  return matchMedia('(pointer: coarse)').matches ? 'leve' : 'forte';
 }
 
-// Why "ia" can't run here, or '' when it can.
+// Why a neural mode can't run here, or '' when it can.
 function denoiserProblem() {
-  if (!window.AudioWorkletNode || !voice.ctx?.audioWorklet) return 'Este navegador não roda a supressão avançada.';
-  if (!WebAssembly?.validate?.(WASM_SIMD_PROBE)) return 'Este navegador não roda a supressão avançada (falta WebAssembly SIMD).';
-  if (voice.ctx.sampleRate !== RNNOISE_RATE) return `A supressão avançada precisa de som a 48 kHz e o seu está a ${(voice.ctx.sampleRate / 1000).toLocaleString('pt-BR')} kHz.`;
+  if (!window.AudioWorkletNode || !voice.ctx?.audioWorklet) return 'Este navegador não roda a supressão por IA.';
+  if (!WebAssembly?.validate?.(WASM_SIMD_PROBE)) return 'Este navegador não roda a supressão por IA (falta WebAssembly SIMD).';
+  if (voice.ctx.sampleRate !== NOISE_RATE) return `A supressão por IA precisa de som a 48 kHz e o seu está a ${(voice.ctx.sampleRate / 1000).toLocaleString('pt-BR')} kHz.`;
   return '';
 }
 
-// Loads the worklet and the network once per AudioContext. Resolves to true
-// when "ia" can run; otherwise denoiser.problem says why.
-function loadDenoiser() {
-  if (denoiser.ctx === voice.ctx && denoiser.loading) return denoiser.loading;
-  denoiser.ctx = voice.ctx;
-  denoiser.problem = denoiserProblem();
-  if (denoiser.problem) return (denoiser.loading = Promise.resolve(false));
-  denoiser.loading = Promise.all([
-    denoiser.wasm ?? fetch('/ruido/rnnoise.wasm').then((res) => {
-      if (!res.ok) throw new Error(`rnnoise.wasm ${res.status}`);
+function denoiserFor(mode = voice.noise) {
+  return (denoisers[mode] ??= { ctx: null, loading: null, wasm: null, problem: '' });
+}
+
+// Loads a model's worklet and network once per AudioContext. Resolves to true
+// when it can run; otherwise its `problem` says why.
+function loadDenoiser(mode = voice.noise) {
+  const model = NOISE_MODELS[mode];
+  const d = denoiserFor(mode);
+  if (d.ctx === voice.ctx && d.loading) return d.loading;
+  d.ctx = voice.ctx;
+  d.problem = denoiserProblem();
+  if (d.problem) return (d.loading = Promise.resolve(false));
+  d.loading = Promise.all([
+    d.wasm ?? fetch(model.wasm).then((res) => {
+      if (!res.ok) throw new Error(`${model.wasm} ${res.status}`);
       return res.arrayBuffer();
     }),
-    voice.ctx.audioWorklet.addModule('/ruido/rnnoise-worklet.js'),
+    voice.ctx.audioWorklet.addModule(model.worklet),
   ]).then(([wasm]) => {
-    denoiser.wasm = wasm;
+    d.wasm = wasm;
     return true;
   }).catch((err) => {
     console.warn('supressão de ruído', err);
-    denoiser.problem = 'Não deu para carregar a supressão avançada.';
-    denoiser.loading = null; // try again next time
+    d.problem = 'Não deu para carregar a supressão por IA.';
+    d.loading = null; // try again next time
     return false;
   });
-  return denoiser.loading;
+  return d.loading;
 }
 
 function denoiserReady() {
-  return voice.noise === 'ia' && !!denoiser.wasm && denoiser.ctx === voice.ctx && !denoiser.problem;
+  if (!isNeuralMode()) return false;
+  const d = denoiserFor();
+  return !!d.wasm && d.ctx === voice.ctx && !d.problem;
 }
 
-// Before opening the mic: with "ia" wanted, get the network ready (the mic
-// constraints depend on whether it runs).
+// Before opening the mic: with a neural mode wanted, get the network ready
+// (the mic constraints depend on whether it runs).
 async function prepareNoise() {
-  if (voice.noise === 'ia' && voice.ctx) await loadDenoiser();
+  if (isNeuralMode() && voice.ctx) await loadDenoiser();
   renderNoiseNote();
 }
 
-// The browser's own suppression is on for "browser", and for "ia" when the
-// network can't run here (better than nothing). Never both: twice is worse.
+// The browser's own suppression is on for "browser", and for a neural mode
+// that can't run here (better than nothing). Never both: twice is worse.
 function browserNoiseSuppression() {
-  return voice.noise === 'browser' || (voice.noise === 'ia' && !denoiserReady());
+  return voice.noise === 'browser' || (isNeuralMode() && !denoiserReady());
 }
 
-// mic track → (RNNoise) → out. drop() frees the audio nodes.
+// mic track → (network) → out. drop() frees the audio nodes.
 function micChain(track) {
   const source = voice.ctx.createMediaStreamSource(new MediaStream([track]));
   let node = null;
   if (denoiserReady()) {
-    node = new AudioWorkletNode(voice.ctx, RNNOISE_PROCESSOR, {
+    node = new AudioWorkletNode(voice.ctx, NOISE_MODELS[voice.noise].processor, {
       channelCount: 1, // the voice is mono; a stereo mic is mixed down first
       channelCountMode: 'explicit',
-      processorOptions: { maxChannels: 1, wasmBinary: denoiser.wasm },
+      processorOptions: { maxChannels: 1, wasmBinary: denoiserFor().wasm },
     });
     source.connect(node);
   }
@@ -97,7 +118,8 @@ function micChain(track) {
 function renderNoiseNote() {
   const note = $('vs-ns-note');
   if (!note) return;
-  const problem = voice.noise === 'ia' && denoiser.ctx === voice.ctx ? denoiser.problem : '';
+  const d = isNeuralMode() ? denoiserFor() : null;
+  const problem = d && d.ctx === voice.ctx ? d.problem : '';
   note.textContent = problem ? `${problem} Usando a do navegador.` : '';
   note.hidden = !problem;
 }

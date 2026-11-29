@@ -27,7 +27,19 @@ minimiza, maximiza, fecha e arrasta). Se o site não carregar, a janela continua
 com a barra normal; um app antigo não conhece o comando e a página não desenha a
 dela, então nunca aparecem duas barras.
 
-A página só pode chamar esses dois comandos do app: a permissão fica em
+Como o Discord, o app fica **perto do relógio** (`desktop/src/tray.rs`): o X
+esconde a janela e a call continua; clicar no ícone traz de volta e "Sair", no
+menu do botão direito, fecha de vez. Dá para desligar em Configurações › App
+para Windows (`set_close_to_tray`). Ali também ficam **Abrir com o Windows**
+(`desktop/src/autostart.rs`: um valor na chave `Run` do usuário, sem
+administrador; o app abre com `--bandeja` e fica só no ícone) e os **avisos do
+Windows** (`desktop/src/notify.rs`): dentro do WebView a notificação do navegador
+é sempre negada, então a página pede ao app (`notify`) quando chega mensagem
+direta, alguém escreve no chat, entra na sala ou começa a compartilhar, e você
+não está olhando o app. Só roda **uma cópia** do app
+(`tauri-plugin-single-instance`): abrir de novo traz a janela que já existe.
+
+A página só pode chamar os comandos do próprio app: a permissão fica em
 [desktop/capabilities/remote.json](../desktop/capabilities/remote.json), restrita
 aos endereços do CPX Call.
 

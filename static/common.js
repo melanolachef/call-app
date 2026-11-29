@@ -1517,6 +1517,40 @@ loadAccount();
   };
 })();
 
+// ---------- app para Windows: perto do relógio e avisos ----------
+
+// Inside the app the browser's notifications are always denied, so Windows
+// notifications come from the app (desktop/src/notify.rs). One switch for all
+// of them: the bell in the room or Configurações › App para Windows ("notify";
+// on by default in the app). Never while you are looking at the page.
+function lookingAtPage() {
+  return !document.hidden && document.hasFocus();
+}
+
+function desktopNotify(title, body) {
+  const app = window.__TAURI__?.core;
+  if (!app || load('notify') === 'off' || lookingAtPage()) return false;
+  app.invoke('notify', { title, body }).catch(() => {}); // an app from before 0.5.0
+  return true;
+}
+
+(() => {
+  const app = window.__TAURI__?.core;
+  if (!app) return;
+  // Closing the window hides the app next to the clock (desktop/src/tray.rs).
+  app.invoke('set_close_to_tray', { on: load('closeToTray') !== 'off' }).catch(() => {});
+  window.cpxDesktop = Object.assign(window.cpxDesktop || {}, {
+    hiddenToTray() {
+      if (load('trayTold')) return; // explained once
+      save('trayTold', '1');
+      app.invoke('notify', {
+        title: 'O CPX Call continua aberto',
+        body: 'Ele fica no ícone perto do relógio, e a call continua. Para sair de vez: botão direito no ícone › Sair.',
+      }).catch(() => {});
+    },
+  });
+})();
+
 // ---------- atualização do app para Windows (#186) ----------
 
 // The app looks for a new version when it opens (desktop/src/update.rs) and

@@ -8,14 +8,22 @@
 //! (the game still gets them) and forwards them to the page. Nothing else is
 //! read: every other key is ignored right in the hook. The page also draws the
 //! window's title bar in the app's colors (`titlebar`), and the app updates
-//! itself when a new version is released (`update`).
+//! itself when a new version is released (`update`). An optional overlay
+//! over the game shows who is talking (`overlay`). Like Discord, it lives
+//! next to the clock (`tray`: closing the window hides it), can open with
+//! Windows (`autostart`), shows Windows notifications for the page (`notify`)
+//! and runs only once (opening it again brings the window back).
 
 // No console window behind the app in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod keys;
 mod links;
+mod notify;
+mod overlay;
 mod titlebar;
+mod tray;
 mod update;
 
 use tauri::{Manager, Url};
@@ -42,7 +50,12 @@ fn set_sound_shortcuts(shortcuts: Vec<String>) {
 }
 
 fn main() {
-    let mut builder = tauri::Builder::default();
+    // First, so a second launch only brings the open window to the front.
+    let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show(app)
+        }))
+        .plugin(tauri_plugin_notification::init());
     // Updates only for builds that carry the updater's public key (releases).
     if let Some(key) = update::public_key() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().pubkey(key).build());
@@ -53,11 +66,17 @@ fn main() {
             set_ptt_key,
             set_shortcuts,
             set_sound_shortcuts,
+            overlay::overlay_update,
+            tray::set_close_to_tray,
+            autostart::autostart_status,
+            autostart::set_autostart,
+            notify::notify,
             titlebar::window_control,
             links::open_url,
             update::update_status,
             update::install_update
         ])
+        .on_window_event(tray::on_window_event)
         .setup(|app| {
             let window = app
                 .get_webview_window("main")
@@ -71,6 +90,12 @@ fn main() {
             }
             if update::public_key().is_some() {
                 tauri::async_runtime::spawn(update::check(app.handle().clone(), window.clone()));
+            }
+            tray::start(app.handle())?;
+            // The window starts hidden (tauri.conf.json): shown now, unless
+            // Windows opened the app at login, when it waits next to the clock.
+            if !std::env::args().any(|arg| arg == autostart::HIDDEN_FLAG) {
+                window.show()?;
             }
             keys::start(window);
             Ok(())
