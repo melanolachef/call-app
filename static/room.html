@@ -257,9 +257,18 @@
     .chat-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
     .chat-note { margin: 0 0 0 auto; font-size: 11px; color: var(--faint); }
     #chat-close { display: none; }
-    #messages { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
-    .msg { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: 8px; }
-    .msg .avatar { grid-row: span 2; width: 20px; height: 20px; border-radius: var(--r-sm); font-size: 10px; }
+    #messages { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 12px 14px; display: flex; flex-direction: column; }
+    #messages > li { margin-top: 14px; }
+    #messages > li:first-child { margin-top: 0; }
+    #messages > .msg.cont { margin-top: 2px; }
+    .msg { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 10px; margin-inline: -6px; padding: 2px 6px; border-radius: var(--r-md); }
+    .msg:hover { background: color-mix(in srgb, var(--raised) 55%, transparent); }
+    .msg .avatar { grid-row: span 2; width: 28px; height: 28px; margin-top: 2px; border-radius: var(--r-md); font-size: 11px; }
+    .msg-side-time { display: none; }
+    .msg.cont .avatar, .msg.cont .msg-head { display: none; }
+    .msg.cont .msg-side-time { display: block; grid-row: 1; align-self: center; font: 400 10px var(--mono); color: var(--faint); text-align: center; visibility: hidden; }
+    .msg.cont:hover .msg-side-time { visibility: visible; }
+    .msg.cont > :not(.msg-side-time) { grid-column: 2; grid-row: 1; }
     .msg-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; }
     .msg-time { font: 400 11px var(--mono); color: var(--faint); }
     .msg-text { margin: 0; font-size: 14px; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -656,9 +665,11 @@
       #cv-btn svg { width: 18px; height: 18px; }
       #cv-btn.danger { color: var(--danger); }
       .chat-voice.off #cv-btn { color: var(--text); background: var(--primary); color: var(--on-primary); font-weight: 600; font-size: 14px; }
-      #messages { padding: 16px; gap: 16px; }
-      .msg { grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; }
-      .msg .avatar { width: 28px; height: 28px; border-radius: var(--r-md); font-size: 11px; }
+      #messages { padding: 16px; }
+      #messages > li { margin-top: 16px; }
+      .msg { grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; }
+      .msg:hover { background: none; }
+      .msg .avatar { width: 32px; height: 32px; border-radius: var(--r-md); font-size: 12px; }
       .msg-head { font-size: 14px; }
       .msg-text { font-size: 16px; }
       .system { font-size: 13px; }
