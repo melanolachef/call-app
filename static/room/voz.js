@@ -24,6 +24,7 @@ const voice = {
   ptt: load('ptt') === 'on', // push-to-talk: the mic only sends while the key is held
   pttKey: load('pttKey') || 'KeyV', // KeyboardEvent.code
   pttHeld: false,
+  keys: { mute: '', deafen: '' }, // mute/deafen shortcuts, loaded by atalhos.js
 };
 
 // The mic sends unless muted or deafened; with push-to-talk, only while held.
@@ -263,16 +264,8 @@ $('me-mic').onclick = micClick;
 $('rail-mic').onclick = micClick;
 $('deafen').onclick = () => setDeafened(!voice.deafened);
 $('me-deafen').onclick = () => setDeafened(!voice.deafened);
-// Shortcuts like Discord's: Ctrl+Shift+M mutes the mic, Ctrl+Shift+D the
-// headphones (everyone). In the Windows app they also work with a game in
-// front (desktop/src/keys.rs → window.cpxDesktop).
-const VOICE_SHORTCUTS = { m: () => toggleMic(), d: () => setDeafened(!voice.deafened) };
-document.addEventListener('keydown', (e) => {
-  const run = VOICE_SHORTCUTS[e.key.toLowerCase()];
-  if (!run || !voice.joined || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return;
-  e.preventDefault(); // Ctrl+Shift+D would bookmark every tab
-  run();
-});
+// The mute/deafen shortcuts (Ctrl+Shift+M and Ctrl+Shift+D unless changed)
+// live in atalhos.js.
 
 // Speaking rings: a cheap level check 10 times a second, only while in voice.
 setInterval(() => {
@@ -331,8 +324,8 @@ function renderVoiceUi() {
     button.setAttribute('aria-pressed', String(silent));
     button.setAttribute('aria-label', label);
     button.title = voice.ptt && !silent
-      ? `Segure para falar (${pttKeyName()}). Ctrl+Shift+M silencia`
-      : `${label} (Ctrl+Shift+M)`;
+      ? `Segure para falar (${pttKeyName()})${voice.keys.mute ? `. ${shortcutName(voice.keys.mute)} silencia` : ''}`
+      : `${label}${shortcutHint('mute')}`;
   }
   for (const id of ['deafen', 'me-deafen']) {
     const button = $(id);
@@ -340,7 +333,7 @@ function renderVoiceUi() {
     button.innerHTML = voice.deafened ? ICONS.headphonesOff : ICONS.headphones;
     button.setAttribute('aria-pressed', String(voice.deafened));
     button.setAttribute('aria-label', label);
-    button.title = `${label} (Ctrl+Shift+D)`;
+    button.title = `${label}${shortcutHint('deafen')}`;
   }
   if (!$('voice-settings-btn').innerHTML) $('voice-settings-btn').innerHTML = ICONS.sliders;
   if (!$('voice-leave').innerHTML) $('voice-leave').innerHTML = ICONS.hangup;

@@ -1,8 +1,9 @@
 # App para Windows
 
 O app abre a mesma sala do site numa janela própria e faz o que o navegador não
-consegue: a **tecla de falar**, o **Ctrl+Shift+M** (microfone) e o **Ctrl+Shift+D** (fone) funcionam com o jogo em
-primeiro plano.
+consegue: a **tecla de falar** e os atalhos do **microfone** e do **fone**
+(Ctrl+Shift+M e Ctrl+Shift+D, se a pessoa não trocar em Configurações → Voz)
+funcionam com o jogo em primeiro plano.
 
 - **Download:** [CPX-Call-Windows.exe](https://github.com/melanolachef/call-app/releases/latest/download/CPX-Call-Windows.exe) (sempre a versão mais nova), também no botão **Baixar app para Windows** do início, que só aparece no Windows.
 - **Instalação:** só para o seu usuário, sem pedir administrador. Usa o WebView2 que já vem no Windows 10 e 11, então o instalador tem cerca de 2 MB.
@@ -12,9 +13,10 @@ primeiro plano.
 O app é feito em Rust com [Tauri 2](https://tauri.app), em [desktop/](../desktop/).
 A janela carrega o site, então toda mudança na página chega sem atualizar o app.
 
-Para os atalhos, a página diz ao app qual tecla vigiar (comando `set_ptt_key`).
-Um gancho de teclado do Windows (`WH_KEYBOARD_LL`) **observa** só essa tecla e o
-Ctrl+Shift+M e Ctrl+Shift+D, sem consumir nenhuma (o jogo continua recebendo), e descarta todas
+Para os atalhos, a página diz ao app quais teclas vigiar (comandos `set_ptt_key`
+e `set_shortcuts`, este a partir do app 0.4.0; antes dele o app fica no
+Ctrl+Shift+M e Ctrl+Shift+D). Um gancho de teclado do Windows (`WH_KEYBOARD_LL`)
+**observa** só essas teclas, sem consumir nenhuma (o jogo continua recebendo), e descarta todas
 as outras ali mesmo. Quando a própria janela do app está na frente, o gancho fica
 quieto e a página cuida das teclas.
 
