@@ -28,8 +28,10 @@ const MESSAGE_MAX: usize = 1_500_000; // up to 12 photos of 40 KB, with room to 
 /// The last message of each kind, for an overlay page that loads later.
 static LAST: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
+/// Async on purpose: creating a window from a synchronous command deadlocks
+/// on Windows (the webview never loads; seen while testing).
 #[tauri::command]
-pub fn overlay_update<R: Runtime>(
+pub async fn overlay_update<R: Runtime>(
     app: AppHandle<R>,
     message: serde_json::Value,
 ) -> Result<(), String> {
