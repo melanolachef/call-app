@@ -442,8 +442,8 @@
       .room-rail .rail-sep { width: 28px; height: 2px; border-radius: 1px; background: var(--raised-2); }
       .room-rail .rail-rooms { display: flex; flex-direction: column; gap: 8px; }
       .room-rail .rail-room, .room-rail .rail-btn { position: relative; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: var(--raised); color: var(--text); font-size: 15px; font-weight: 600; text-decoration: none; transition: border-radius .15s, background .15s; }
-      .room-rail .rail-room:hover, .room-rail .rail-btn:hover { border-radius: 14px; background: var(--raised-2); }
-      .room-rail .rail-room.current { background: var(--text); color: var(--bg); }
+      .room-rail .rail-room:hover, .room-rail .rail-btn:hover { border-radius: 14px; background-color: var(--raised-2); }
+      .room-rail .rail-room.current { background-color: var(--text); color: var(--bg); } /* not the shorthand: it reset the icon's size */
       /* The group's icon (#199) fills the button; the current one keeps its marker. */
       .room-rail .rail-room.has-icon { background-size: cover; background-position: center; background-repeat: no-repeat; color: transparent; }
       .room-rail .rail-room.current::before { content: ''; position: absolute; left: -14px; top: 7px; width: 4px; height: 30px; border-radius: 0 3px 3px 0; background: var(--text); }
