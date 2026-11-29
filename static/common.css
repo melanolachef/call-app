@@ -411,12 +411,40 @@ a.gd-name:hover { text-decoration: underline; }
 .gchat-input { flex: 1; min-width: 0; height: 40px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); color: var(--text); font-size: 14px; }
 .gchat-input:focus { outline: none; border-color: var(--muted); }
 .gchat-form .btn { height: 40px; }
-.gm-title { margin: 16px 8px 4px; font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .02em; }
+/* Group members, like Discord's member list (grupos.js, groupMemberNodes). */
+.gm-title { margin: 18px 8px 6px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .01em; }
 .gm-title:first-child { margin-top: 4px; }
 .gm-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.gm-row { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: var(--r-md); font-size: 14px; min-width: 0; }
+.gm-row { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: var(--r-md); min-width: 0; }
 .gm-row:hover { background: var(--raised); }
-.gm-row .avatar { flex: none; width: 32px; height: 32px; border-radius: 50%; font-size: 13px; }
-.gm-row.offline { opacity: .45; }
-.gm-you { flex: none; margin-left: auto; font-size: 12px; }
-.gm-row .tag { flex: none; padding: 0 5px; border: 1px solid var(--border); border-radius: var(--r-sm); font-size: 11px; color: var(--faint); }
+.gm-row.offline { opacity: .4; }
+.gm-row.offline:hover { opacity: .8; }
+.gm-face { position: relative; flex: none; display: flex; }
+.gm-avatar { width: 34px; height: 34px; border-radius: 50%; font-size: 13px; }
+.gm-avatar.tiny { width: 18px; height: 18px; font-size: 9px; }
+.gm-dot { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 50%; background: var(--online); box-shadow: 0 0 0 3px var(--gm-bg, var(--frame)); }
+.gm-row:hover .gm-dot { box-shadow: 0 0 0 3px var(--raised); }
+.gm-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.gm-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* The name in a light shade of the person's color, like a role color. */
+.gm-name { min-width: 0; font-size: 15px; font-weight: 500; color: color-mix(in srgb, var(--c, #888) 40%, #fff); color: oklch(from var(--c, #888) .8 .13 h); }
+.gm-row.offline .gm-name { color: var(--text); }
+.gm-badge { flex: none; padding: 1px 6px; border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.gm-you { flex: none; font-size: 12px; color: var(--faint); }
+.gm-status { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 12px; color: var(--muted); }
+.gm-status svg, .gm-card-line svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.gm-cards { display: flex; flex-direction: column; gap: 8px; padding: 0 4px; }
+.gm-card { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); color: var(--text); text-decoration: none; min-width: 0; }
+a.gm-card:hover { background: var(--raised); }
+.gm-card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.gm-card-who { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.gm-card-who .gm-name { font-size: 13px; }
+.gm-card-room { font-size: 15px; }
+.gm-card-line { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+.gm-card-art { flex: none; width: 52px; height: 52px; display: grid; gap: 2px; padding: 2px; border-radius: var(--r-md); background: var(--raised); overflow: hidden; }
+.gm-card-art.n2, .gm-card-art.n3, .gm-card-art.n4 { grid-template-columns: 1fr 1fr; }
+.gm-card-art.n2, .gm-card-art.n4 { grid-template-rows: 1fr 1fr; }
+.gm-card-art.n2 .gm-avatar:nth-child(2) { grid-column: 2; grid-row: 2; }
+.gm-card-art .gm-avatar { width: 100%; height: 100%; border-radius: var(--r-sm); font-size: 11px; }
+.gm-card-art.n1 .gm-avatar { font-size: 18px; }
+.gm-card-art.n3 .gm-avatar:first-child { grid-row: span 2; }
