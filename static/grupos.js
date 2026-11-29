@@ -557,7 +557,7 @@ const groupChat = (() => {
     // Shows group `g`'s channel (same group: just catches up).
     async open(g) {
       where.textContent = g.nome;
-      input.placeholder = `Conversar em ${g.nome}`;
+      input.placeholder = "Conversar em #geral";
       if (group?.id === g.id) {
         group = g;
         poll();

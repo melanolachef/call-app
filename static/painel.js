@@ -15,7 +15,10 @@ const PANEL_ICONS = {
   search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>',
   voice: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>',
   link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+  chevron: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
 };
+let showMembers = true; // the members column of an open group (the head's button)
 let panelView = 'amigos'; // or 'salas' (your groups)
 let panelGroup = null; // a group picked in the column on the left
 let panelTab = 'online'; // or 'todos', 'adicionar'
@@ -103,6 +106,9 @@ function renderRail() {
 // ---------- painel lateral ----------
 
 function renderSide(people, calls) {
+  const picked = panelView === 'salas' && groups.find((g) => g.id === panelGroup);
+  $('panel-group-side').hidden = !picked;
+  if (picked) renderGroupSide(picked);
   const online = people.filter((p) => p.state !== 'off').length;
   $('panel-friends-count').textContent = people.length ? `${online}/${people.length}` : '';
   document.querySelectorAll('.panel-nav').forEach((b) => b.setAttribute('aria-current', String(b.dataset.view === panelView)));
@@ -125,6 +131,58 @@ function renderSide(people, calls) {
   $('panel-me-status').textContent = isInvisible() ? 'invisível' : account?.signedIn ? 'online' : account ? 'sem conta' : '';
   $('panel-me-status').classList.toggle('online', !isInvisible() && !!account?.signedIn);
   $('panel-signin').hidden = !account || account.signedIn;
+}
+
+// An open group in the side, like a Discord server's channels: its name
+// (opens "Salas e pessoas"), TEXTO › #geral, SALAS DE VOZ with who is in each.
+function renderGroupSide(g) {
+  const head = el('button', 'gs-head');
+  head.type = 'button';
+  head.title = 'Convidar, salas e pessoas';
+  head.append(el('span', null, g.nome));
+  head.insertAdjacentHTML('beforeend', PANEL_ICONS.chevron); // fixed markup
+  head.onclick = () => openGroup(g.id);
+  const text = el('div', 'gs-title', 'Texto');
+  const general = el('div', 'gs-row current');
+  general.append(el('span', 'hash', '#'), el('span', 'name', 'geral'));
+  const voice = el('div', 'gs-title');
+  voice.append(el('span', null, 'Salas de voz'));
+  if (g.dono) {
+    const add = el('button', 'gs-add');
+    add.type = 'button';
+    add.title = 'Criar sala';
+    add.setAttribute('aria-label', 'Criar sala');
+    add.innerHTML = PANEL_ICONS.plus; // fixed markup
+    add.onclick = async () => {
+      const name = window.prompt('Nome da sala nova:');
+      if (!name?.trim()) return;
+      const res = await groupRequest('POST', `/api/grupos/${g.id}/salas`, { nome: name.trim() });
+      if (!res.ok) return toast(res.data.error || 'Não deu para criar a sala.', 4000);
+      putGroup(res.data);
+    };
+    voice.append(add);
+  }
+  const rooms = g.salas.flatMap((room) => {
+    const inside = panelNow?.salas?.[room.id] ?? [];
+    const link = el('a', `gs-row${inside.length ? ' busy' : ''}`);
+    link.href = `/room/${room.id}`;
+    link.title = 'Entrar na call';
+    link.innerHTML = PANEL_ICONS.voice; // fixed markup
+    link.append(el('span', 'name', room.nome));
+    if (inside.length) link.append(el('span', 'count', String(inside.length)));
+    const nodes = [link];
+    if (inside.length) {
+      const people = el('ul', 'gs-people');
+      people.append(...inside.map((p) => {
+        const li = el('li');
+        li.append(face({ name: p.nick || 'Alguém', key: `m${p.membro}` }), el('span', 'ellipsis', p.nick || 'Alguém'));
+        return li;
+      }));
+      nodes.push(people);
+    }
+    return nodes;
+  });
+  $('panel-group-side').replaceChildren(head, text, general, voice, ...rooms);
 }
 
 // ---------- amigos ----------
@@ -446,15 +504,13 @@ function renderGroupsView() {
       panelDetailFor = one.id;
       refreshOpenGroup();
     }
-    // Like a Discord server: its #geral in the middle (#223), the rooms
-    // with who is in them and the members beside it.
-    const rooms = one.salas.filter((r) => matches(r.nome));
-    const columns = el('div', 'panel-group-cols');
-    const chat = el('div', 'panel-group-chat card');
-    const side = el('div', 'panel-group-members');
-    side.append(...group('Salas', rooms.map(roomRow)), ...groupMemberNodes(panelDetail, panelNow));
-    columns.append(chat, side);
-    $('panel-body').replaceChildren(groupActions(one), columns);
+    // Like a Discord server: its #geral in the middle (#223); the rooms are
+    // in the side and the members on the right (renderPanel).
+    let chat = $('panel-body').querySelector(':scope > .panel-group-chat');
+    if (!chat) {
+      chat = el('div', 'panel-group-chat');
+      $('panel-body').replaceChildren(chat);
+    }
     groupChat.mount(chat);
     groupChat.open(one);
     return;
@@ -581,13 +637,21 @@ function renderPanel() {
   const picked = panelView === 'salas' && groups.find((g) => g.id === panelGroup);
   if (panelView === 'salas' && !picked) panelGroup = null; // left or deleted
   if (!picked) groupChat.close();
-  $('panel-title').textContent = panelView === 'amigos' ? 'Amigos' : picked ? picked.nome : 'Grupos';
-  $('panel-title-icon').innerHTML = panelView === 'amigos' ? PANEL_ICONS.friends : PANEL_ICONS.rooms; // fixed markup
+  $('home-panel').classList.toggle('group-mode', !!picked);
+  $('home-panel').classList.toggle('no-members', !!picked && !showMembers);
+  $('panel-head-note').hidden = !picked;
+  $('panel-members-btn').hidden = !picked;
+  $('panel-members-btn').setAttribute('aria-pressed', String(showMembers));
+  $('panel-title').textContent = panelView === 'amigos' ? 'Amigos' : picked ? 'geral' : 'Grupos';
+  if (picked) $('panel-title-icon').replaceChildren(el('span', 'panel-title-hash', '#'));
+  else $('panel-title-icon').innerHTML = panelView === 'amigos' ? PANEL_ICONS.friends : PANEL_ICONS.rooms; // fixed markup
   $('panel-tabs').hidden = panelView !== 'amigos';
   document.querySelectorAll('.panel-tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === panelTab)));
   if (panelView === 'amigos') renderFriendsView(people);
   else renderGroupsView();
-  renderNow(calls);
+  // On the right: the open group's members (Na call / Online / Offline), or "Ativo agora".
+  if (picked) $('now-rooms').replaceChildren(...groupMemberNodes(panelDetail, panelNow));
+  else renderNow(calls);
 }
 
 function queuePanel() {
@@ -627,4 +691,8 @@ $('panel-me-settings').onclick = () => openSettings('perfil');
 $('panel-me-face').onclick = () => $('edit').click();
 $('panel-signin').onclick = () => location.assign(signInUrl());
 $('panel-me-menu').onclick = () => (openMenu ? closeMenu() : meMenu($('panel-me-menu')));
+$('panel-members-btn').onclick = () => {
+  showMembers = !showMembers;
+  queuePanel();
+};
 queuePanel();
