@@ -89,9 +89,22 @@ _Atualizado em 2026-11-28._
 - **App Windows `app-v0.3.0`** publicado em 27/11 (Latest).
 - **PR aberto #226:** novidades da versão no release do app
   (`desktop/NOVIDADES.md`, passo novo ao subir a versão).
-- **Issues novas (28/11):** #227 supressão de ruído avançada (RNNoise em
-  WASM num AudioWorklet), #228 escolher as teclas de todos os atalhos,
-  #229 design do chat, amigos e lateral de membros.
+- **PRs abertos de 28/11 (CI verde, esperando revisão):** #231 escolher as
+  teclas dos atalhos do microfone e do fone (#228; o lado do app precisa do
+  app 0.4.0: comando `set_shortcuts`) · #232 supressão de ruído por IA
+  (#227; RNNoise em WASM num AudioWorklet, `static/ruido/`, padrão, ~1,5% de
+  um núcleo; CSP com `'wasm-unsafe-eval'`) · #233 chat da sala agrupa
+  mensagens da mesma pessoa · #234 mensagens diretas com foto, agrupadas e
+  separadas por dia (#233 e #234 são parte do #229).
+- **#229, o que falta decidir:** lista de amigos (ação "Mensagem" direto na
+  linha, nome verde), dois jeitos de adicionar amigo (código e @usuário) na
+  mesma tela, o diálogo Amigos repetindo a página Amigos, mensagens diretas
+  em janela (modal) em vez de painel como no Discord, e o Início com conta
+  mostrando "Escolher nick" em vez do nick da conta.
+- **Testar contas localmente:** `DATABASE_PATH=<arquivo>`,
+  `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` com qualquer valor e
+  `PUBLIC_URL=http://localhost:3000`; criar usuários e sessões direto no
+  SQLite (`token_hash` = SHA-256 do token) e mandar o cookie `cpx_sessao`.
 - **Revisão de segurança de 26/11:** 15 problemas; corrigidos #8, #12 e
   #13. A lista completa ficou na memória do agente no outro computador; o
   mais grave é a fila cheia expulsar quem recebe em vez de quem inunda
@@ -113,11 +126,11 @@ _Atualizado em 2026-11-28._
 
 ## Próximos passos
 
-0. **Agora:** revisar e mergear o #226; confirmar o deploy; corrigir o resto
-   da revisão de segurança (fila/inundação, pong, sala trancada ao
-   reconectar, TURN por conexão, expulsão). Issues novas:
-   #228 atalhos configuráveis, #227 supressão de ruído, #229 design do chat
-   e amigos; #153 (primeira vez) e #154 (operação).
+0. **Agora:** revisar e mergear #226 e #231–#234; gerar o app 0.4.0 (traz
+   `set_shortcuts`); confirmar o deploy; decidir o resto do #229 (acima);
+   corrigir o resto da revisão de segurança (fila/inundação, pong, sala
+   trancada ao reconectar, TURN por conexão, expulsão); #153 (primeira vez)
+   e #154 (operação).
 1. **Fase 1 do app nativo ("o mais Rust possível"):** ao clicar em
    "Compartilhar tela" dentro do app, o Rust captura e codifica (protótipo
    acima) e envia com `str0m` (proposta do estudo em docs/nativo) numa conexão extra por pessoa que assiste,
