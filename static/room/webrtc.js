@@ -261,6 +261,7 @@ function handleProfile(peer, data) {
   if (!peer.announced) {
     peer.announced = true; // wait for the nick so the line has a name
     addSystem(`${displayName(peer)} entrou`);
+    notify(displayName(peer), 'entrou na sala', 'join');
   }
   refresh();
 }

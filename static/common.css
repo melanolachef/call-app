@@ -321,10 +321,11 @@ html.app-titlebar { --titlebar-h: 32px; }
 .settings-x { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-lg); border: 1px solid var(--raised-2); background: none; color: var(--muted); }
 .settings-x:hover { color: var(--text); background: var(--raised); }
 .settings-x svg { width: 18px; height: 18px; }
-.settings-switch { appearance: none; flex: none; position: relative; width: 40px; height: 24px; margin: 0; border-radius: 12px; background: var(--raised-2); cursor: pointer; transition: background .15s; }
-.settings-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 10px; background: #fff; transition: transform .15s; }
-.settings-switch:checked { background: var(--online); }
-.settings-switch:checked::after { transform: translateX(16px); }
+input.settings-switch { appearance: none; flex: none; position: relative; width: 40px; height: 24px; margin: 0; border-radius: 12px; background: var(--raised-2); cursor: pointer; transition: background .15s; }
+input.settings-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 10px; background: #fff; transition: transform .15s; }
+input.settings-switch:checked { background: var(--online); }
+input.settings-switch:checked::after { left: 2px; transform: translateX(16px); }
+.settings-select { flex: none; width: 220px; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); color: var(--text); font: inherit; }
 .settings-profile { position: relative; margin-bottom: 20px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); overflow: hidden; }
 .settings-profile-banner { height: 96px; }
 .settings-profile .avatar.big { position: absolute; left: 16px; top: 56px; width: 72px; height: 72px; border: 4px solid var(--card); border-radius: 12px; font-size: 26px; }

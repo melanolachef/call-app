@@ -16,7 +16,7 @@ A janela carrega o site, então toda mudança na página chega sem atualizar o a
 Para os atalhos, a página diz ao app quais teclas vigiar (comandos `set_ptt_key`
 e `set_shortcuts`, este a partir do app 0.4.0; antes dele o app fica no
 Ctrl+Shift+M e Ctrl+Shift+D). Um gancho de teclado do Windows (`WH_KEYBOARD_LL`)
-**observa** só essas teclas, sem consumir nenhuma (o jogo continua recebendo), e descarta todas
+**observa** só essas teclas (e os atalhos dos sons do soundpad, `set_sound_shortcuts`, enquanto você está na voz), sem consumir nenhuma (o jogo continua recebendo), e descarta todas
 as outras ali mesmo. Quando a própria janela do app está na frente, o gancho fica
 quieto e a página cuida das teclas.
 
@@ -27,7 +27,19 @@ minimiza, maximiza, fecha e arrasta). Se o site não carregar, a janela continua
 com a barra normal; um app antigo não conhece o comando e a página não desenha a
 dela, então nunca aparecem duas barras.
 
-A página só pode chamar esses dois comandos do app: a permissão fica em
+Como o Discord, o app fica **perto do relógio** (`desktop/src/tray.rs`): o X
+esconde a janela e a call continua; clicar no ícone traz de volta e "Sair", no
+menu do botão direito, fecha de vez. Dá para desligar em Configurações › App
+para Windows (`set_close_to_tray`). Ali também ficam **Abrir com o Windows**
+(`desktop/src/autostart.rs`: um valor na chave `Run` do usuário, sem
+administrador; o app abre com `--bandeja` e fica só no ícone) e os **avisos do
+Windows** (`desktop/src/notify.rs`): dentro do WebView a notificação do navegador
+é sempre negada, então a página pede ao app (`notify`) quando chega mensagem
+direta, alguém escreve no chat, entra na sala ou começa a compartilhar, e você
+não está olhando o app. Só roda **uma cópia** do app
+(`tauri-plugin-single-instance`): abrir de novo traz a janela que já existe.
+
+A página só pode chamar os comandos do próprio app: a permissão fica em
 [desktop/capabilities/remote.json](../desktop/capabilities/remote.json), restrita
 aos endereços do CPX Call.
 

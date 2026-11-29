@@ -4,6 +4,16 @@ Cada versão tem uma seção `## X.Y.Z`, a mais nova em cima. Ao publicar a tag
 `app-vX.Y.Z`, o workflow põe a seção dessa versão no texto do release (e o
 aviso de instalação no fim). Escreva para quem usa o app, sem termos técnicos.
 
+## 0.5.0
+
+- **Fica perto do relógio**, como o Discord: o X esconde o app e a call continua. Clique no ícone para voltar; para sair de vez, botão direito no ícone › Sair. Dá para desligar em Configurações › App para Windows.
+- **Abrir com o Windows** (opcional): ao ligar o PC, o app já fica pronto perto do relógio.
+- **Avisos do Windows**: mensagem direta, chat, quem entra na sala e quem começa a compartilhar, quando você não está olhando o app.
+- **Overlay no jogo** (opcional): quem está na voz por cima do jogo, aceso quando fala. Aparece em jogos em janela ou sem bordas, e os cliques passam direto para o jogo.
+- **Atalho para cada som** do soundpad (no editor do som), funcionando com o jogo em foco.
+- Abrir o app de novo traz a janela que já está aberta, em vez de abrir outra.
+- Também chegaram, pelo site: supressão de ruído **Forte (IA)**, que tira até violão e música de fundo, e o Palco do celular com as pessoas em cards grandes.
+
 ## 0.4.0
 
 - Dá para **trocar as teclas** de mutar o microfone e de silenciar o fone (Configurações → Voz → Atalhos), e elas funcionam com o jogo em foco. Também dá para desligar um atalho ou voltar ao padrão (Ctrl+Shift+M e Ctrl+Shift+D).

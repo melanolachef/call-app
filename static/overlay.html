@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CPX Call · overlay</title>
+  <!-- The Windows app's overlay window (desktop/src/overlay.rs): transparent,
+       always on top, clicks go through to the game. Who is in the voice, the
+       ones talking lit up. The room page sends the state (static/room/overlay.js). -->
+  <style>
+    @font-face { font-family: Inter; src: url("/fonts/inter.woff2") format("woff2"); font-weight: 100 900; }
+    html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; }
+    body { box-sizing: border-box; font: 600 13px Inter, system-ui, sans-serif; color: #fff; padding: 4px; }
+    body.bottom { display: flex; flex-direction: column; justify-content: flex-end; }
+    #list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+    body.right #list { align-items: flex-end; }
+    li { display: flex; align-items: center; gap: 8px; max-width: 240px; opacity: .55; transition: opacity .12s; }
+    body.right li { flex-direction: row-reverse; }
+    li.speaking { opacity: 1; }
+    .face { flex: none; width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; background: #5a5d66 center / cover no-repeat; box-shadow: 0 0 0 2px rgb(0 0 0 / .5); }
+    li.speaking .face { box-shadow: 0 0 0 2px #0b0c10, 0 0 0 4px #30D158; }
+    .name { min-width: 0; padding: 3px 9px; border-radius: 6px; background: rgb(0 0 0 / .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px rgb(0 0 0 / .6); }
+    .muted-icon { flex: none; width: 14px; height: 14px; fill: none; stroke: #FF453A; stroke-width: 2.2; stroke-linecap: round; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .8)); }
+  </style>
+</head>
+<body>
+  <ol id="list" aria-live="polite"></ol>
+  <script src="/overlay.js"></script>
+</body>
+</html>

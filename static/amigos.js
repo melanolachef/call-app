@@ -554,6 +554,10 @@ async function openDm(friend) {
 
 function receiveDm(msg) {
   const other = msg.de === account?.id ? msg.para : msg.de;
+  if (msg.de !== account?.id) {
+    const from = accountFriends?.amigos?.find((f) => f.id === msg.de);
+    desktopNotify(`Mensagem de ${from ? accountFriendName(from) : 'um amigo'}`, msg.texto); // the app, while you look elsewhere
+  }
   if ($('dm-dialog').open && dmWith?.id === other) {
     $('dm-list').querySelector('.dm-empty')?.remove();
     appendDm({ id: msg.id, de: msg.de, texto: msg.texto, em: msg.em });

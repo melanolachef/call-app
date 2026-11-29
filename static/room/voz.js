@@ -19,7 +19,7 @@ const voice = {
   joined: false, muted: false, deafened: false,
   track: null, mix: null, ctx: null, analyser: null, speaking: false, lastLoud: 0,
   deviceId: load('micId'),
-  noise: savedNoiseMode(), // 'ia' | 'browser' | 'off' (ruido.js)
+  noise: savedNoiseMode(), // 'forte' | 'leve' | 'browser' | 'off' (ruido.js)
   volume: Math.min(1, Math.max(0, Number(load('voiceVolume') || 1))),
   ptt: load('ptt') === 'on', // push-to-talk: the mic only sends while the key is held
   pttKey: load('pttKey') || 'KeyV', // KeyboardEvent.code
@@ -315,6 +315,7 @@ function updateSpeaking() {
     const id = Number(node.dataset.pid);
     node.classList.toggle('speaking', id === myId ? voice.speaking : !!peers.get(id)?.speaking);
   });
+  syncOverlay(); // the overlay over the game (overlay.js)
 }
 
 function voiceIcon(person) {

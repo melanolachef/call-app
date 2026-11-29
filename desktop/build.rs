@@ -4,6 +4,12 @@ fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "set_ptt_key",
         "set_shortcuts",
+        "set_sound_shortcuts",
+        "overlay_update",
+        "set_close_to_tray",
+        "autostart_status",
+        "set_autostart",
+        "notify",
         "window_control",
         "open_url",
         "update_status",
