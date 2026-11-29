@@ -88,7 +88,20 @@ fn ensure_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewWindow<R>, Str
     url.set_path("/overlay");
     url.set_query(None);
     url.set_fragment(None);
-    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
+    let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url));
+    // Every webview of the app must share the main window's browser arguments
+    // (tauri.conf.json), or WebView2 refuses to create it (0x8007139F).
+    if let Some(args) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .and_then(|w| w.additional_browser_args.clone())
+    {
+        builder = builder.additional_browser_args(&args);
+    }
+    let window = builder
         .title("CPX Call · overlay")
         .inner_size(WIDTH, HEIGHT)
         .transparent(true)
