@@ -198,7 +198,9 @@
     .panel-tab { height: 30px; padding: 0 12px; border-radius: var(--r-md); background: none; color: var(--muted); font-size: 14px; font-weight: 500; }
     .panel-tab:hover { color: var(--text); background: var(--raised); }
     .panel-tab[aria-selected="true"] { background: var(--raised); color: var(--text); }
-    .panel-code-box { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    .panel-code-box { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+    .panel-code-box .panel-code { padding: 2px 6px; border: 0; border-radius: var(--r-sm); background: var(--raised); color: var(--text); font-size: 13px; cursor: pointer; }
+    .panel-code-box .panel-code:hover { filter: brightness(1.2); }
     .panel-code { padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); font-size: 13px; }
     .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 20px 24px; }
     .panel-body > .panel-group { padding: 0; margin: 20px 0 6px; }
@@ -253,7 +255,7 @@
     .panel-create { display: flex; gap: 8px; margin: 16px 0 4px; }
     .panel-create .input { flex: 1; height: 36px; }
     .panel-create .btn { height: 36px; }
-    .panel-now { min-height: 0; overflow-y: auto; padding: 20px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
+    .panel-now { min-height: 0; overflow-y: auto; margin: 12px 12px 12px 0; padding: 20px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--frame) 82%, transparent); display: flex; flex-direction: column; gap: 12px; }
     .panel-now h2 { margin: 0; font-size: 16px; font-weight: 700; }
     .now-rooms { display: flex; flex-direction: column; gap: 10px; }
     .now-card { display: flex; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); }
@@ -301,7 +303,6 @@
       <div class="rail-rooms" id="rail-rooms"></div>
       <button type="button" class="rail-btn rail-new" id="rail-new" title="Novo grupo" aria-label="Novo grupo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <button type="button" class="rail-btn" id="rail-paste" title="Entrar com convite" aria-label="Entrar com convite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
-      <button type="button" class="rail-btn rail-gear" id="rail-settings" title="Configurações" aria-label="Configurações"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     </nav>
     <aside class="panel-side">
       <label class="panel-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="panel-search" placeholder="Buscar amigo ou grupo" autocomplete="off" aria-label="Buscar amigo ou grupo"></label>
@@ -326,7 +327,6 @@
           <button type="button" class="panel-tab" role="tab" data-tab="todos">Todos</button>
           <button type="button" class="btn small accent" id="panel-add">Adicionar amigo</button>
         </span>
-        <span class="panel-code-box" id="now-code-box"><span class="muted">Seu código</span><span class="panel-code mono" id="panel-code"></span><button type="button" class="btn small ghost" id="panel-code-copy">Copiar</button></span>
       </header>
       <div class="panel-body" id="panel-body"></div>
     </main>
@@ -336,6 +336,7 @@
       <div class="now-add">
         <h2>Adicionar amigo</h2>
         <p class="muted">Sem conta: cada pessoa tem um código. Cole o do seu amigo e mande o seu para ele. Com conta, use "Adicionar amigo" e o @usuário.</p>
+        <p class="panel-code-box" id="now-code-box"><span class="muted">Seu código:</span><button type="button" class="panel-code mono" id="panel-code-copy" title="Copiar seu código"><span id="panel-code"></span></button></p>
         <form class="now-add-form" id="now-add"><input class="input mono" id="now-code" placeholder="XXXX-XXXX" maxlength="200" autocomplete="off" aria-label="Código do amigo"><button class="btn small accent">Adicionar</button></form>
         <label class="now-invisible"><input type="checkbox" class="settings-switch" id="now-invisible" role="switch"><span>Ficar invisível</span><span class="muted">você vê, eles não</span></label>
       </div>
