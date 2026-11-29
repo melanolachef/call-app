@@ -90,6 +90,9 @@ const DEFAULT_PORT: u16 = 3000;
 const INDEX_HTML: &str = include_str!("../static/index.html");
 const ROOM_HTML: &str = include_str!("../static/room.html");
 const APOIAR_HTML: &str = include_str!("../static/apoiar.html");
+// The Windows app's overlay over the game (desktop/src/overlay.rs).
+const OVERLAY_HTML: &str = include_str!("../static/overlay.html");
+const OVERLAY_JS: &str = include_str!("../static/overlay.js");
 const APOIAR_JS: &str = include_str!("../static/apoiar.js");
 const PRIVACIDADE_HTML: &str = include_str!("../static/privacidade.html");
 const TERMOS_HTML: &str = include_str!("../static/termos.html");
@@ -106,6 +109,7 @@ const ROOM_JS: &str = concat!(
     include_str!("../static/room/camera.js"),
     include_str!("../static/room/ptt.js"),
     include_str!("../static/room/atalhos.js"),
+    include_str!("../static/room/overlay.js"),
     include_str!("../static/room/chat.js"),
     include_str!("../static/room/fotos.js"),
     include_str!("../static/room/emojis.js"),
@@ -237,6 +241,8 @@ fn app_full(
         .route("/", get(|| async { Html(INDEX_HTML) }))
         .route("/room/{id}", get(room_page))
         .route("/apoiar", get(|| async { Html(APOIAR_HTML) }))
+        .route("/overlay", get(|| async { Html(OVERLAY_HTML) }))
+        .route("/overlay.js", get(|| async { javascript(OVERLAY_JS) }))
         .route("/apoiar.js", get(|| async { javascript(APOIAR_JS) }))
         .route("/privacidade", get(|| async { Html(PRIVACIDADE_HTML) }))
         .route("/termos", get(|| async { Html(TERMOS_HTML) }))

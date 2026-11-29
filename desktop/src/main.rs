@@ -8,7 +8,8 @@
 //! (the game still gets them) and forwards them to the page. Nothing else is
 //! read: every other key is ignored right in the hook. The page also draws the
 //! window's title bar in the app's colors (`titlebar`), and the app updates
-//! itself when a new version is released (`update`). Like Discord, it lives
+//! itself when a new version is released (`update`). An optional overlay
+//! over the game shows who is talking (`overlay`). Like Discord, it lives
 //! next to the clock (`tray`: closing the window hides it), can open with
 //! Windows (`autostart`), shows Windows notifications for the page (`notify`)
 //! and runs only once (opening it again brings the window back).
@@ -20,6 +21,7 @@ mod autostart;
 mod keys;
 mod links;
 mod notify;
+mod overlay;
 mod titlebar;
 mod tray;
 mod update;
@@ -56,6 +58,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             set_ptt_key,
             set_shortcuts,
+            overlay::overlay_update,
             tray::set_close_to_tray,
             autostart::autostart_status,
             autostart::set_autostart,

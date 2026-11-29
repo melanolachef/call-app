@@ -187,12 +187,31 @@ registerSettings('windows', {
         app.invoke('set_close_to_tray', { on }).catch(() => {});
       });
       const notes = settingsSwitch(load('notify') !== 'off', 'Avisos do Windows', (on) => save('notify', on ? 'on' : 'off'));
+      const overlayChanged = () => window.dispatchEvent(new Event('overlay-changed'));
+      const overlay = settingsSwitch(load('overlay') === 'on', 'Overlay no jogo', (on) => {
+        save('overlay', on ? 'on' : '');
+        overlayChanged();
+      });
+      const corner = el('select', 'select settings-select');
+      corner.setAttribute('aria-label', 'Canto do overlay');
+      for (const [value, label] of [['tl', 'Em cima, à esquerda'], ['tr', 'Em cima, à direita'], ['bl', 'Embaixo, à esquerda'], ['br', 'Embaixo, à direita']]) {
+        const option = el('option', null, label);
+        option.value = value;
+        option.selected = value === (load('overlayCorner') || 'tl');
+        corner.append(option);
+      }
+      corner.onchange = () => {
+        save('overlayCorner', corner.value === 'tl' ? '' : corner.value);
+        overlayChanged();
+      };
       const old = el('p', 'settings-note', 'Atualize o app para ter estas opções (aparece um aviso quando sair versão nova).');
       old.hidden = true;
       box.append(
         settingsRow('Abrir com o Windows', 'Ao ligar o PC, o app abre sozinho perto do relógio, sem janela.', autostart),
         settingsRow('Fechar deixa o app aberto', 'O X esconde o app perto do relógio e a call continua. Para sair de vez: botão direito no ícone › Sair.', tray),
         settingsRow('Avisos do Windows', 'Mensagem direta, chat, quem entra na sala e quem começa a compartilhar, quando você não está olhando o app.', notes),
+        settingsRow('Overlay no jogo', 'Quem está na voz por cima do jogo, aceso quando fala. Aparece em jogos em janela ou sem bordas (não em tela cheia exclusiva) e os cliques passam direto para o jogo.', overlay),
+        settingsRow('Canto do overlay', null, corner),
         old,
       );
       app.invoke('autostart_status').then((on) => {
@@ -202,6 +221,8 @@ registerSettings('windows', {
         old.hidden = false; // an app from before 0.5.0
         tray.disabled = true;
         notes.disabled = true;
+        overlay.disabled = true;
+        corner.disabled = true;
       });
     } else {
       box.append(settingsRow('Baixar', 'Para Windows 10 e 11. Depois de instalar, ele abre sozinho com o seu perfil.',
