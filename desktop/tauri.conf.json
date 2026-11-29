@@ -17,6 +17,7 @@
         "minWidth": 900,
         "minHeight": 560,
         "center": true,
+        "visible": false,
         "backgroundColor": "#0E0F14",
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IntensiveWakeUpThrottling --disable-background-timer-throttling"
       }

@@ -1,13 +1,17 @@
 // ---------- notificações ----------
 
-// Optional (the bell in the top bar): a browser notification when someone starts
-// sharing or writes in the chat while you are on another tab or window. Nothing
-// is shown while you are looking at the room.
-const NOTIFY_SUPPORTED = 'Notification' in window;
+// Optional (the bell in the top bar): a notification when someone starts
+// sharing, writes in the chat or joins while you are on another tab or window.
+// Nothing is shown while you are looking at the room. In the Windows app they
+// are Windows notifications (desktopNotify, common.js), on by default.
+const NOTIFY_IN_APP = !!window.__TAURI__;
+const NOTIFY_SUPPORTED = NOTIFY_IN_APP || 'Notification' in window;
 const NOTIFY_BODY_MAX = 120;
 const BELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/></svg>';
 const BELL_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4M4 4l16 16"/></svg>';
-let notifyOn = NOTIFY_SUPPORTED && load('notify') === 'on' && Notification.permission === 'granted';
+let notifyOn = NOTIFY_IN_APP
+  ? load('notify') !== 'off'
+  : NOTIFY_SUPPORTED && load('notify') === 'on' && Notification.permission === 'granted';
 
 function renderNotify() {
   const button = $('notify-btn');
@@ -20,8 +24,8 @@ function renderNotify() {
 }
 
 async function toggleNotify() {
-  if (notifyOn) {
-    notifyOn = false;
+  if (notifyOn || NOTIFY_IN_APP) {
+    notifyOn = !notifyOn;
   } else {
     if (Notification.permission === 'default') await Notification.requestPermission();
     if (Notification.permission !== 'granted') {
@@ -30,13 +34,17 @@ async function toggleNotify() {
     }
     notifyOn = true;
   }
-  save('notify', notifyOn ? 'on' : '');
+  save('notify', notifyOn ? 'on' : 'off');
   renderNotify();
 }
 
 function notify(title, body, tag) {
-  if (!notifyOn || Notification.permission !== 'granted') return;
-  if (!document.hidden && document.hasFocus()) return; // you are already looking at it
+  if (!notifyOn || lookingAtPage()) return; // you are already looking at it
+  if (NOTIFY_IN_APP) {
+    desktopNotify(title, Array.from(body).slice(0, NOTIFY_BODY_MAX).join(''));
+    return;
+  }
+  if (Notification.permission !== 'granted') return;
   try {
     // Same tag replaces the previous one, so a busy chat is not a pile of popups.
     const note = new Notification(title, { body: Array.from(body).slice(0, NOTIFY_BODY_MAX).join(''), tag, icon: '/apple-touch-icon.png' });

@@ -170,8 +170,39 @@ registerSettings('windows', {
   title: 'App para Windows',
   render(box) {
     box.append(settingsHead('App para Windows', 'O CPX Call em janela própria, com atalho de voz que funciona com o jogo aberto.'));
-    if (window.__TAURI__) {
+    const app = window.__TAURI__?.core;
+    if (app) {
       box.append(el('p', 'settings-note', 'Você já está usando o app.'));
+      const autostart = settingsSwitch(false, 'Abrir com o Windows', async (on) => {
+        try {
+          autostart.checked = await app.invoke('set_autostart', { on });
+        } catch (err) {
+          autostart.checked = !on;
+          toast(String(err || 'Não deu para mudar agora.'));
+        }
+      });
+      autostart.disabled = true;
+      const tray = settingsSwitch(load('closeToTray') !== 'off', 'Fechar deixa o app perto do relógio', (on) => {
+        save('closeToTray', on ? '' : 'off');
+        app.invoke('set_close_to_tray', { on }).catch(() => {});
+      });
+      const notes = settingsSwitch(load('notify') !== 'off', 'Avisos do Windows', (on) => save('notify', on ? 'on' : 'off'));
+      const old = el('p', 'settings-note', 'Atualize o app para ter estas opções (aparece um aviso quando sair versão nova).');
+      old.hidden = true;
+      box.append(
+        settingsRow('Abrir com o Windows', 'Ao ligar o PC, o app abre sozinho perto do relógio, sem janela.', autostart),
+        settingsRow('Fechar deixa o app aberto', 'O X esconde o app perto do relógio e a call continua. Para sair de vez: botão direito no ícone › Sair.', tray),
+        settingsRow('Avisos do Windows', 'Mensagem direta, chat, quem entra na sala e quem começa a compartilhar, quando você não está olhando o app.', notes),
+        old,
+      );
+      app.invoke('autostart_status').then((on) => {
+        autostart.checked = on;
+        autostart.disabled = false;
+      }).catch(() => {
+        old.hidden = false; // an app from before 0.5.0
+        tray.disabled = true;
+        notes.disabled = true;
+      });
     } else {
       box.append(settingsRow('Baixar', 'Para Windows 10 e 11. Depois de instalar, ele abre sozinho com o seu perfil.',
         settingsLink('Baixar o app', 'https://github.com/melanolachef/call-app/releases/latest/download/CPX-Call-Windows.exe')));
