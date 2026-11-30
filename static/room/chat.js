@@ -169,14 +169,18 @@ mobile.addEventListener('change', updateUnread);
 
 // Leaving goes back to the lobby, where your rooms are listed.
 function goToLobby() {
+  if (left) return;
   left = true;
+  const wasInVoice = voice.joined && !!voice.ctx;
   leaveVoice();
   stopCamera();
   clearTimeout(reconnectTimer);
   stopShare();
   ws?.close();
   releaseLock?.();
-  location.assign('/');
+  // Let the descending leave chime finish before the page navigates away (#268).
+  if (wasInVoice) setTimeout(() => location.assign('/'), 340);
+  else location.assign('/');
 }
 $('leave').onclick = goToLobby;
 $('home').onclick = (e) => {
