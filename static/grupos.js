@@ -23,7 +23,13 @@ document.body.insertAdjacentHTML('beforeend', `
         <input class="input mono" id="gd-link" readonly aria-label="Link do convite">
         <button type="button" class="btn small primary" id="gd-copy">Convidar</button>
       </div>
-      <h3 class="gd-section">Salas</h3>
+      <h3 class="gd-section">Canais de texto</h3>
+      <ul class="gd-list" id="gd-channels"></ul>
+      <form class="gd-add" id="gd-add-channel">
+        <input class="input" id="gd-channel-name" maxlength="32" placeholder="Nome do canal novo" aria-label="Nome do canal de texto novo" required autocomplete="off">
+        <button class="btn small">Criar canal</button>
+      </form>
+      <h3 class="gd-section">Salas de voz</h3>
       <ul class="gd-list" id="gd-rooms"></ul>
       <form class="gd-add" id="gd-add-room">
         <input class="input" id="gd-room-name" maxlength="32" placeholder="Nome da sala nova" aria-label="Nome da sala nova" required autocomplete="off">
@@ -97,7 +103,26 @@ function renderGroupDialog() {
   $('gd-icon-remove').hidden = !validGroupIcon(g.icone);
   $('gd-sub').textContent = `${g.membros.length} ${g.membros.length === 1 ? 'pessoa' : 'pessoas'}${g.dono ? ' · você é o dono' : ''}`;
   $('gd-link').value = inviteUrl(g.convite);
+  $('gd-add-channel').hidden = !g.dono;
   $('gd-add-room').hidden = !g.dono;
+
+  const channels = groupChannels(g);
+  $('gd-channels').replaceChildren(...channels.map((ch) => {
+    const li = el('li', 'gd-row');
+    li.append(el('span', 'gd-name ellipsis', `# ${ch.nome}`));
+    if (g.dono && ch.id != null) {
+      li.append(gdButton('Renomear', () => {
+        const name = window.prompt('Novo nome do canal de texto:', ch.nome);
+        if (name?.trim()) groupChange('PUT', `${base}/canais/${ch.id}`, { nome: name });
+      }));
+      if (channels.length > 1) {
+        li.append(gdButton('Apagar', () => {
+          if (window.confirm(`Apagar o canal "#${ch.nome}"? As mensagens dele somem para todo mundo.`)) groupChange('DELETE', `${base}/canais/${ch.id}`);
+        }, 'ghost danger'));
+      }
+    }
+    return li;
+  }));
 
   $('gd-rooms').replaceChildren(...g.salas.map((room) => {
     const li = el('li', 'gd-row');
@@ -211,11 +236,25 @@ $('gd-icon-remove').onclick = () => {
   if (gdGroup) groupChange('PUT', `/api/grupos/${gdGroup.id}/icone`, { icone: '' }, 'Ícone removido.');
 };
 $('gd-copy').onclick = () => gdGroup && inviteToGroup(gdGroup);
+$('gd-add-channel').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('gd-channel-name').value;
+  if (await groupChange('POST', `/api/grupos/${gdGroup.id}/canais`, { nome: name }, 'Canal criado.')) $('gd-channel-name').value = '';
+};
 $('gd-add-room').onsubmit = async (e) => {
   e.preventDefault();
   const name = $('gd-room-name').value;
   if (await groupChange('POST', `/api/grupos/${gdGroup.id}/salas`, { nome: name }, 'Sala criada.')) $('gd-room-name').value = '';
 };
+
+function groupChannels(g) {
+  return Array.isArray(g?.canais) && g.canais.length ? g.canais : [{ id: null, nome: 'geral' }];
+}
+
+function pickGroupChannel(g, preferredId) {
+  const list = groupChannels(g);
+  return list.find((c) => c.id === preferredId) ?? list[0];
+}
 
 // ---------- canal de texto do grupo (#223) ----------
 
@@ -326,13 +365,21 @@ const groupChat = (() => {
   form.append(pick, input, send, file);
   root.append(head, list, form);
 
-  let group = null; // { id, nome, dono }
+  let group = null; // { id, nome, dono, canais }
+  let channel = null; // { id, nome }
   let firstId = null;
   let lastId = 0;
   let olderDone = false;
   let loadingOlder = false;
   let polling = null;
-  let generation = 0; // a reply for a group we already left is ignored
+  let generation = 0; // a reply for a group/channel we already left is ignored
+
+  function channelQuery(extra = '') {
+    const parts = [];
+    if (channel?.id != null) parts.push(`canal=${channel.id}`);
+    if (extra) parts.push(extra);
+    return parts.length ? `?${parts.join('&')}` : '';
+  }
 
   function shown() {
     return root.isConnected && root.offsetParent !== null && !document.hidden;
@@ -422,7 +469,7 @@ const groupChat = (() => {
   async function poll() {
     if (!group || !shown()) return;
     const asked = generation;
-    const res = await groupRequest('GET', `/api/grupos/${group.id}/mensagens?depois=${lastId}`);
+    const res = await groupRequest('GET', `/api/grupos/${group.id}/mensagens${channelQuery(`depois=${lastId}`)}`);
     if (asked !== generation || !res.ok) return;
     append(res.data.mensagens ?? []);
   }
@@ -431,7 +478,7 @@ const groupChat = (() => {
     if (!group || olderDone || loadingOlder || firstId === null) return;
     loadingOlder = true;
     const asked = generation;
-    const res = await groupRequest('GET', `/api/grupos/${group.id}/mensagens?antes=${firstId}`);
+    const res = await groupRequest('GET', `/api/grupos/${group.id}/mensagens${channelQuery(`antes=${firstId}`)}`);
     loadingOlder = false;
     if (asked !== generation || !res.ok) return;
     const page = res.data.mensagens ?? [];
@@ -476,16 +523,18 @@ const groupChat = (() => {
     e.preventDefault();
     const text = input.value.trim();
     const to = group;
+    const ch = channel;
     if (!text || !to) return;
     input.value = '';
     sending = sending.then(async () => {
-      const res = await groupRequest('POST', `/api/grupos/${to.id}/mensagens`, { texto: text });
+      const payload = ch?.id != null ? { texto: text, canal: ch.id } : { texto: text };
+      const res = await groupRequest('POST', `/api/grupos/${to.id}/mensagens`, payload);
       if (!res.ok) {
         toast(res.data.error || 'Não deu para mandar. Tente de novo.', 4000);
         if (!input.value) input.value = text;
         return;
       }
-      if (group?.id !== to.id) return; // switched groups meanwhile
+      if (group?.id !== to.id || channel?.id !== ch?.id) return; // switched meanwhile
       list.scrollTop = list.scrollHeight;
       append([res.data]);
       list.scrollTop = list.scrollHeight;
@@ -495,6 +544,7 @@ const groupChat = (() => {
   // Pictures: the button, a paste in the field, or a drop on the chat.
   async function sendImage(blobOrFile) {
     const to = group;
+    const ch = channel;
     if (!to) return;
     let body;
     try {
@@ -506,7 +556,8 @@ const groupChat = (() => {
     sending = sending.then(async () => {
       let res;
       try {
-        res = await fetch(`/api/grupos/${to.id}/imagens`, { method: 'POST', headers: { 'X-Cpx-Aparelho': deviceKey() }, body });
+        const qs = ch?.id != null ? `?canal=${ch.id}` : '';
+        res = await fetch(`/api/grupos/${to.id}/imagens${qs}`, { method: 'POST', headers: { 'X-Cpx-Aparelho': deviceKey() }, body });
       } catch {
         toast('Sem conexão. Tente de novo.', 4000);
         return;
@@ -516,7 +567,7 @@ const groupChat = (() => {
         toast(data.error || 'Não deu para mandar a imagem.', 4000);
         return;
       }
-      if (group?.id !== to.id) return;
+      if (group?.id !== to.id || channel?.id !== ch?.id) return;
       gcImageUrls.set(data.id, Promise.resolve(URL.createObjectURL(body))); // no download of what we just sent
       append([data]);
       list.scrollTop = list.scrollHeight;
@@ -554,16 +605,20 @@ const groupChat = (() => {
       node.append(root);
       list.scrollTop = kept.bottom ? list.scrollHeight : kept.top;
     },
-    // Shows group `g`'s channel (same group: just catches up).
-    async open(g) {
+    // Shows one of group `g`'s text channels (same group & channel: just catches up).
+    async open(g, channelId = null) {
+      const ch = pickGroupChannel(g, channelId ?? (group?.id === g.id ? channel?.id : null));
+      title.textContent = ch.nome;
       where.textContent = g.nome;
-      input.placeholder = "Conversar em #geral";
-      if (group?.id === g.id) {
+      input.placeholder = `Conversar em #${ch.nome}`;
+      if (group?.id === g.id && channel?.id === ch.id) {
         group = g;
+        channel = ch;
         poll();
         return;
       }
       group = g;
+      channel = ch;
       generation += 1;
       firstId = null;
       lastId = 0;
@@ -572,7 +627,7 @@ const groupChat = (() => {
       clearInterval(polling);
       polling = setInterval(poll, GC_POLL_MS);
       const asked = generation;
-      const res = await groupRequest('GET', `/api/grupos/${g.id}/mensagens`);
+      const res = await groupRequest('GET', `/api/grupos/${g.id}/mensagens${channelQuery()}`);
       if (asked !== generation) return;
       if (!res.ok) return empty(res.data.error || 'Não deu para carregar agora.');
       const page = res.data.mensagens ?? [];
@@ -584,12 +639,16 @@ const groupChat = (() => {
     },
     close() {
       group = null;
+      channel = null;
       generation += 1;
       clearInterval(polling);
       polling = null;
     },
     get groupId() {
       return group?.id ?? null;
+    },
+    get channelId() {
+      return channel?.id ?? null;
     },
   };
 })();

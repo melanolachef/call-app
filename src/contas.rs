@@ -148,6 +148,24 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE group_messages ADD COLUMN image BLOB;
     ALTER TABLE group_messages ADD COLUMN image_type TEXT NOT NULL DEFAULT '';
 ",
+    "
+    CREATE TABLE group_channels (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX group_channels_group ON group_channels(group_id, position);
+    INSERT INTO group_channels (group_id, name, position, created_at)
+        SELECT id, 'geral', 0, created_at FROM groups;
+    ALTER TABLE group_messages ADD COLUMN channel_id INTEGER NOT NULL DEFAULT 0;
+    UPDATE group_messages SET channel_id = COALESCE(
+        (SELECT c.id FROM group_channels c WHERE c.group_id = group_messages.group_id ORDER BY c.position, c.id LIMIT 1),
+        0
+    );
+    CREATE INDEX group_messages_channel ON group_messages(group_id, channel_id, id);
+",
 ];
 
 pub struct Google {
