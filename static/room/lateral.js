@@ -150,6 +150,8 @@ async function updateFriendsHud() {
     withAccount ? loadAccountFriends() : null,
   ]);
   if (!presence) return; // offline
+  friendPresence = presence;
+  window.dispatchEvent(new Event('friends-presence-changed'));
   // Code friends and account friends in a call, as one list.
   const online = [
     ...(fromAccount?.amigos ?? []).filter((f) => f.sala).map((f) => ({

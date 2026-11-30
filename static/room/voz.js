@@ -359,15 +359,17 @@ function chime(up) {
   const t = voice.ctx.currentTime;
   const gain = voice.ctx.createGain();
   gain.connect(voice.ctx.destination);
+  // Loud enough to notice over a game (it was 0.05 and easy to miss).
   gain.gain.setValueAtTime(0.0001, t);
-  gain.gain.exponentialRampToValueAtTime(0.05, t + 0.02);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+  gain.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
   const osc = voice.ctx.createOscillator();
+  osc.type = 'triangle'; // fuller than a sine at the same level
   osc.frequency.setValueAtTime(up ? 523 : 659, t);
-  osc.frequency.setValueAtTime(up ? 659 : 523, t + 0.12);
+  osc.frequency.setValueAtTime(up ? 659 : 523, t + 0.14);
   osc.connect(gain);
   osc.start(t);
-  osc.stop(t + 0.32);
+  osc.stop(t + 0.45);
 }
 
 // Short click so you know you muted, even with a fullscreen game in front

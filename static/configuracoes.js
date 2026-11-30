@@ -200,6 +200,13 @@ registerSettings('windows', {
         option.selected = value === (load('overlayCorner') || 'tl');
         corner.append(option);
       }
+      // The joke mode needs the app to resize the overlay (0.6.0+, which answers app_version).
+      app.invoke('app_version').then(() => {
+        const option = el('option', null, 'No meio da tela (zoeira)');
+        option.value = 'mid';
+        option.selected = load('overlayCorner') === 'mid';
+        corner.append(option);
+      }).catch(() => {});
       corner.onchange = () => {
         save('overlayCorner', corner.value === 'tl' ? '' : corner.value);
         overlayChanged();
