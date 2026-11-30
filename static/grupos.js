@@ -23,7 +23,13 @@ document.body.insertAdjacentHTML('beforeend', `
         <input class="input mono" id="gd-link" readonly aria-label="Link do convite">
         <button type="button" class="btn small primary" id="gd-copy">Convidar</button>
       </div>
-      <h3 class="gd-section">Salas</h3>
+      <h3 class="gd-section">Canais de texto</h3>
+      <ul class="gd-list" id="gd-channels"></ul>
+      <form class="gd-add" id="gd-add-channel">
+        <input class="input" id="gd-channel-name" maxlength="32" placeholder="Nome do canal novo" aria-label="Nome do canal de texto novo" required autocomplete="off">
+        <button class="btn small">Criar canal</button>
+      </form>
+      <h3 class="gd-section">Salas de voz</h3>
       <ul class="gd-list" id="gd-rooms"></ul>
       <form class="gd-add" id="gd-add-room">
         <input class="input" id="gd-room-name" maxlength="32" placeholder="Nome da sala nova" aria-label="Nome da sala nova" required autocomplete="off">
@@ -97,7 +103,26 @@ function renderGroupDialog() {
   $('gd-icon-remove').hidden = !validGroupIcon(g.icone);
   $('gd-sub').textContent = `${g.membros.length} ${g.membros.length === 1 ? 'pessoa' : 'pessoas'}${g.dono ? ' · você é o dono' : ''}`;
   $('gd-link').value = inviteUrl(g.convite);
+  $('gd-add-channel').hidden = !g.dono;
   $('gd-add-room').hidden = !g.dono;
+
+  const channels = groupChannels(g);
+  $('gd-channels').replaceChildren(...channels.map((ch) => {
+    const li = el('li', 'gd-row');
+    li.append(el('span', 'gd-name ellipsis', `# ${ch.nome}`));
+    if (g.dono && ch.id != null) {
+      li.append(gdButton('Renomear', () => {
+        const name = window.prompt('Novo nome do canal de texto:', ch.nome);
+        if (name?.trim()) groupChange('PUT', `${base}/canais/${ch.id}`, { nome: name });
+      }));
+      if (channels.length > 1) {
+        li.append(gdButton('Apagar', () => {
+          if (window.confirm(`Apagar o canal "#${ch.nome}"? As mensagens dele somem para todo mundo.`)) groupChange('DELETE', `${base}/canais/${ch.id}`);
+        }, 'ghost danger'));
+      }
+    }
+    return li;
+  }));
 
   $('gd-rooms').replaceChildren(...g.salas.map((room) => {
     const li = el('li', 'gd-row');
@@ -211,11 +236,25 @@ $('gd-icon-remove').onclick = () => {
   if (gdGroup) groupChange('PUT', `/api/grupos/${gdGroup.id}/icone`, { icone: '' }, 'Ícone removido.');
 };
 $('gd-copy').onclick = () => gdGroup && inviteToGroup(gdGroup);
+$('gd-add-channel').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('gd-channel-name').value;
+  if (await groupChange('POST', `/api/grupos/${gdGroup.id}/canais`, { nome: name }, 'Canal criado.')) $('gd-channel-name').value = '';
+};
 $('gd-add-room').onsubmit = async (e) => {
   e.preventDefault();
   const name = $('gd-room-name').value;
   if (await groupChange('POST', `/api/grupos/${gdGroup.id}/salas`, { nome: name }, 'Sala criada.')) $('gd-room-name').value = '';
 };
+
+function groupChannels(g) {
+  return Array.isArray(g?.canais) && g.canais.length ? g.canais : [{ id: null, nome: 'geral' }];
+}
+
+function pickGroupChannel(g, preferredId) {
+  const list = groupChannels(g);
+  return list.find((c) => c.id === preferredId) ?? list[0];
+}
 
 // ---------- canal de texto do grupo (#223) ----------
 
@@ -298,6 +337,35 @@ function gcViewImage(url) {
   view.showModal();
 }
 
+// Built-in emoji categories for the group chat (#259), sharing `emoji-recent`
+// in localStorage with the room chat so recent emojis follow you everywhere.
+const GC_EMOJI_TABS = [
+  { label: 'Rostos', icon: '😀', list: '😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😮‍💨 😌 😔 😪 😴 😷 🤒 🤢 🤮 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 💀 🤡 👻 👽 🤖 💩' },
+  { label: 'Gestos', icon: '👍', list: '👍 👎 👌 🤌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👋 🤚 ✋ 🖖 👏 🙌 🫶 👐 🤲 🤝 🙏 💪 🫡 🤷 🤦 🙋 🙇 👀 🧠 🫠' },
+  { label: 'Corações', icon: '❤️', list: '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❤️‍🔥 💕 💞 💓 💗 💖 💘 💝 💯 💢 💥 💫 💦 💤 🔥 ✨ ⭐ 🌟 ⚡ 🎉 🎊 🎁 🏆 🥇 🥈 🥉' },
+  { label: 'Jogos', icon: '🎮', list: '🎮 🕹️ 👾 🎲 🃏 ♟️ 🎯 🎳 ⚽ 🏀 🏈 ⚾ 🎾 🏐 🏓 🥊 🏎️ 🚗 🚀 ✈️ 🗡️ ⚔️ 🛡️ 🏹 🔫 💣 🧨 🪙 💰 💎 🎧 🎤 🎵 🎶 📺 💻 🖥️ ⌨️ 🖱️ 📱 📸 🍿' },
+  { label: 'Comida', icon: '🍕', list: '🍕 🍔 🍟 🌭 🥪 🌮 🌯 🍝 🍜 🍣 🍱 🥟 🍗 🥩 🥓 🍳 🧀 🥗 🍿 🍩 🍪 🎂 🍰 🍫 🍬 🍭 🍦 🍉 🍓 🍌 🍎 🥑 🌶️ ☕ 🍺 🍻 🥂 🍷 🥃 🧃 🥤 🧉' },
+];
+const GC_ONLY_EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|[\u200d\ufe0f]|\s)+$/u;
+function gcIsJumbo(text) {
+  if (!GC_ONLY_EMOJI.test(text) || !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(text)) return false;
+  const visible = text.replace(/\s/g, '');
+  const count = typeof Intl.Segmenter === 'function' ? [...new Intl.Segmenter().segment(visible)].length : Array.from(visible).length;
+  return count <= 10;
+}
+function gcRecentEmojis() {
+  try {
+    const list = JSON.parse(load('emoji-recent') || '[]');
+    return Array.isArray(list) ? list.filter((e) => typeof e === 'string').slice(0, 18) : [];
+  } catch {
+    return [];
+  }
+}
+function gcRememberEmoji(emoji) {
+  const list = [emoji, ...gcRecentEmojis().filter((e) => e !== emoji)].slice(0, 18);
+  save('emoji-recent', JSON.stringify(list));
+}
+
 // One per page; `mount(node)` puts it where it should show.
 const groupChat = (() => {
   const root = el('section', 'gchat');
@@ -319,20 +387,113 @@ const groupChat = (() => {
   pick.title = 'Mandar uma imagem (ou cole um print com Ctrl+V)';
   pick.setAttribute('aria-label', 'Mandar uma imagem');
   pick.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>'; // fixed markup
+  const emojiBtn = el('button', 'gchat-pick gchat-emoji-btn', '😊');
+  emojiBtn.type = 'button';
+  emojiBtn.title = 'Escolher emoji';
+  emojiBtn.setAttribute('aria-label', 'Escolher emoji');
+  emojiBtn.setAttribute('aria-expanded', 'false');
+  const gifBtn = el('button', 'gchat-pick gchat-gif-btn mono', 'GIF');
+  gifBtn.type = 'button';
+  gifBtn.title = 'Mandar um GIF';
+  gifBtn.setAttribute('aria-label', 'Mandar um GIF');
+  gifBtn.hidden = !gifsEnabled;
+  gifsOn.then((on) => { gifBtn.hidden = !on; });
   const file = el('input');
   file.type = 'file';
   file.accept = 'image/png,image/jpeg,image/webp,image/gif';
   file.hidden = true;
-  form.append(pick, input, send, file);
+  form.append(pick, input, emojiBtn, gifBtn, send, file);
   root.append(head, list, form);
 
-  let group = null; // { id, nome, dono }
+  // Emoji popover anchored over the group chat input (#259).
+  const emojiPop = el('div', 'gchat-emoji-pop card');
+  emojiPop.id = 'gchat-emoji-pop';
+  emojiPop.setAttribute('role', 'group');
+  emojiPop.setAttribute('aria-label', 'Emojis');
+  emojiPop.hidden = true;
+  const emojiTabs = el('div', 'gchat-emoji-tabs');
+  const emojiGrid = el('div', 'gchat-emoji-grid');
+  emojiPop.append(emojiTabs, emojiGrid);
+  document.body.append(emojiPop);
+  let emojiTab = 0;
+
+  function renderEmojiTab(index) {
+    const recent = gcRecentEmojis();
+    emojiTab = index === -1 && !recent.length ? 0 : index;
+    const emojis = emojiTab === -1 ? recent : GC_EMOJI_TABS[emojiTab].list.split(' ');
+    emojiGrid.replaceChildren(...emojis.map((emoji) => {
+      const btn = el('button', 'gchat-emoji-choice', emoji);
+      btn.type = 'button';
+      btn.setAttribute('aria-label', emoji);
+      return btn;
+    }));
+    const tabs = [
+      ...(recent.length ? [{ label: 'Recentes', icon: '🕘', index: -1 }] : []),
+      ...GC_EMOJI_TABS.map((t, i) => ({ ...t, index: i })),
+    ];
+    emojiTabs.replaceChildren(...tabs.map((tab) => {
+      const btn = el('button', 'gchat-emoji-tab', tab.icon);
+      btn.type = 'button';
+      btn.title = tab.label;
+      btn.setAttribute('aria-label', tab.label);
+      btn.setAttribute('aria-pressed', String(tab.index === emojiTab));
+      btn.onclick = () => renderEmojiTab(tab.index);
+      return btn;
+    }));
+  }
+
+  function setEmojiPop(open) {
+    emojiPop.hidden = !open;
+    emojiBtn.setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    renderEmojiTab(gcRecentEmojis().length ? -1 : emojiTab);
+    const rect = emojiBtn.getBoundingClientRect();
+    const width = emojiPop.offsetWidth;
+    const left = Math.min(Math.max(8, rect.right - width), innerWidth - width - 8);
+    emojiPop.style.left = `${left}px`;
+    emojiPop.style.bottom = `${innerHeight - rect.top + 8}px`;
+  }
+
+  emojiGrid.onclick = (e) => {
+    const btn = e.target.closest('.gchat-emoji-choice');
+    if (!btn) return;
+    const emoji = btn.textContent;
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    const value = input.value.slice(0, start) + emoji + input.value.slice(end);
+    if (value.length > input.maxLength) return;
+    input.value = value;
+    const caret = start + emoji.length;
+    input.setSelectionRange(caret, caret);
+    gcRememberEmoji(emoji);
+    if (!matchMedia('(pointer: coarse)').matches) input.focus();
+  };
+  emojiBtn.onclick = () => setEmojiPop(emojiPop.hidden);
+  document.addEventListener('pointerdown', (e) => {
+    if (!emojiPop.hidden && !emojiPop.contains(e.target) && !emojiBtn.contains(e.target)) setEmojiPop(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !emojiPop.hidden) {
+      setEmojiPop(false);
+      input.focus();
+    }
+  });
+
+  let group = null; // { id, nome, dono, canais }
+  let channel = null; // { id, nome }
   let firstId = null;
   let lastId = 0;
   let olderDone = false;
   let loadingOlder = false;
   let polling = null;
-  let generation = 0; // a reply for a group we already left is ignored
+  let generation = 0; // a reply for a group/channel we already left is ignored
+
+  function channelQuery(extra = '') {
+    const parts = [];
+    if (channel?.id != null) parts.push(`canal=${channel.id}`);
+    if (extra) parts.push(extra);
+    return parts.length ? `?${parts.join('&')}` : '';
+  }
 
   function shown() {
     return root.isConnected && root.offsetParent !== null && !document.hidden;
@@ -361,9 +522,19 @@ const groupChat = (() => {
       li.append(face(m), top);
     }
     if (m.texto) {
-      const text = el('p', 'gchat-text');
+      const text = el('p', gcIsJumbo(m.texto) ? 'gchat-text jumbo' : 'gchat-text');
       text.append(linkify(m.texto));
       li.append(text);
+    }
+    if (m.gif && gifUrlOk(m.gif)) {
+      const img = el('img', 'gchat-image gchat-gif');
+      img.src = m.gif;
+      img.alt = 'GIF';
+      img.title = 'Ver grande';
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      img.onclick = () => gcViewImage(m.gif);
+      li.append(img);
     }
     if (m.imagem && group) {
       const img = el('img', 'gchat-image');
@@ -422,7 +593,7 @@ const groupChat = (() => {
   async function poll() {
     if (!group || !shown()) return;
     const asked = generation;
-    const res = await groupRequest('GET', `/api/grupos/${group.id}/mensagens?depois=${lastId}`);
+    const res = await groupRequest('GET', `/api/grupos/${group.id}/mensagens${channelQuery(`depois=${lastId}`)}`);
     if (asked !== generation || !res.ok) return;
     append(res.data.mensagens ?? []);
   }
@@ -431,7 +602,7 @@ const groupChat = (() => {
     if (!group || olderDone || loadingOlder || firstId === null) return;
     loadingOlder = true;
     const asked = generation;
-    const res = await groupRequest('GET', `/api/grupos/${group.id}/mensagens?antes=${firstId}`);
+    const res = await groupRequest('GET', `/api/grupos/${group.id}/mensagens${channelQuery(`antes=${firstId}`)}`);
     loadingOlder = false;
     if (asked !== generation || !res.ok) return;
     const page = res.data.mensagens ?? [];
@@ -476,16 +647,18 @@ const groupChat = (() => {
     e.preventDefault();
     const text = input.value.trim();
     const to = group;
+    const ch = channel;
     if (!text || !to) return;
     input.value = '';
     sending = sending.then(async () => {
-      const res = await groupRequest('POST', `/api/grupos/${to.id}/mensagens`, { texto: text });
+      const payload = ch?.id != null ? { texto: text, canal: ch.id } : { texto: text };
+      const res = await groupRequest('POST', `/api/grupos/${to.id}/mensagens`, payload);
       if (!res.ok) {
         toast(res.data.error || 'Não deu para mandar. Tente de novo.', 4000);
         if (!input.value) input.value = text;
         return;
       }
-      if (group?.id !== to.id) return; // switched groups meanwhile
+      if (group?.id !== to.id || channel?.id !== ch?.id) return; // switched meanwhile
       list.scrollTop = list.scrollHeight;
       append([res.data]);
       list.scrollTop = list.scrollHeight;
@@ -495,6 +668,7 @@ const groupChat = (() => {
   // Pictures: the button, a paste in the field, or a drop on the chat.
   async function sendImage(blobOrFile) {
     const to = group;
+    const ch = channel;
     if (!to) return;
     let body;
     try {
@@ -506,7 +680,8 @@ const groupChat = (() => {
     sending = sending.then(async () => {
       let res;
       try {
-        res = await fetch(`/api/grupos/${to.id}/imagens`, { method: 'POST', headers: { 'X-Cpx-Aparelho': deviceKey() }, body });
+        const qs = ch?.id != null ? `?canal=${ch.id}` : '';
+        res = await fetch(`/api/grupos/${to.id}/imagens${qs}`, { method: 'POST', headers: { 'X-Cpx-Aparelho': deviceKey() }, body });
       } catch {
         toast('Sem conexão. Tente de novo.', 4000);
         return;
@@ -516,12 +691,31 @@ const groupChat = (() => {
         toast(data.error || 'Não deu para mandar a imagem.', 4000);
         return;
       }
-      if (group?.id !== to.id) return;
+      if (group?.id !== to.id || channel?.id !== ch?.id) return;
       gcImageUrls.set(data.id, Promise.resolve(URL.createObjectURL(body))); // no download of what we just sent
       append([data]);
       list.scrollTop = list.scrollHeight;
     });
   }
+  gifBtn.onclick = async () => {
+    setEmojiPop(false);
+    const to = group;
+    const ch = channel;
+    if (!to) return;
+    const url = await openGifPicker('chat');
+    if (!url) return;
+    sending = sending.then(async () => {
+      const payload = ch?.id != null ? { gif: url, canal: ch.id } : { gif: url };
+      const res = await groupRequest('POST', `/api/grupos/${to.id}/mensagens`, payload);
+      if (!res.ok) {
+        toast(res.data.error || 'Não deu para mandar o GIF.', 4000);
+        return;
+      }
+      if (group?.id !== to.id || channel?.id !== ch?.id) return;
+      append([res.data]);
+      list.scrollTop = list.scrollHeight;
+    });
+  };
   pick.onclick = () => file.click();
   file.onchange = () => {
     if (file.files[0]) sendImage(file.files[0]);
@@ -554,16 +748,20 @@ const groupChat = (() => {
       node.append(root);
       list.scrollTop = kept.bottom ? list.scrollHeight : kept.top;
     },
-    // Shows group `g`'s channel (same group: just catches up).
-    async open(g) {
+    // Shows one of group `g`'s text channels (same group & channel: just catches up).
+    async open(g, channelId = null) {
+      const ch = pickGroupChannel(g, channelId ?? (group?.id === g.id ? channel?.id : null));
+      title.textContent = ch.nome;
       where.textContent = g.nome;
-      input.placeholder = "Conversar em #geral";
-      if (group?.id === g.id) {
+      input.placeholder = `Conversar em #${ch.nome}`;
+      if (group?.id === g.id && channel?.id === ch.id) {
         group = g;
+        channel = ch;
         poll();
         return;
       }
       group = g;
+      channel = ch;
       generation += 1;
       firstId = null;
       lastId = 0;
@@ -572,7 +770,7 @@ const groupChat = (() => {
       clearInterval(polling);
       polling = setInterval(poll, GC_POLL_MS);
       const asked = generation;
-      const res = await groupRequest('GET', `/api/grupos/${g.id}/mensagens`);
+      const res = await groupRequest('GET', `/api/grupos/${g.id}/mensagens${channelQuery()}`);
       if (asked !== generation) return;
       if (!res.ok) return empty(res.data.error || 'Não deu para carregar agora.');
       const page = res.data.mensagens ?? [];
@@ -584,12 +782,16 @@ const groupChat = (() => {
     },
     close() {
       group = null;
+      channel = null;
       generation += 1;
       clearInterval(polling);
       polling = null;
     },
     get groupId() {
       return group?.id ?? null;
+    },
+    get channelId() {
+      return channel?.id ?? null;
     },
   };
 })();

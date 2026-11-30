@@ -86,22 +86,26 @@ function shownGroup() {
   return groupOfRoom(roomId)?.group ?? null;
 }
 
-function browse(id) {
+let browseChannel = null; // selected text channel id while browsing a group
+
+function browse(id, channelId = null) {
   const g = groups.find((x) => x.id === id);
   if (!g) return;
   closeMenu();
   if (browsing !== id) {
     browseNow = null;
     browseDetail = null;
+    browseChannel = null;
     $('group-members').replaceChildren();
   }
   browsing = id;
+  browseChannel = pickGroupChannel(g, channelId ?? browseChannel).id;
   document.body.classList.add('browsing');
   document.body.classList.remove('browsing-home');
   document.body.classList.toggle('browsing-other', groupOfRoom(roomId)?.group.id !== id);
   $('home-side').hidden = true;
   groupChat.mount($('group-view'));
-  groupChat.open(g);
+  groupChat.open(g, browseChannel);
   refreshBrowse();
   renderHud();
   refresh();
@@ -208,7 +212,12 @@ setInterval(refreshBrowse, 8_000);
 window.addEventListener('groups-changed', () => {
   if (isBrowsingHome()) renderHomeView();
   else if (isBrowsingGroup() && !groups.some((g) => g.id === browsing)) backToCall(); // left or deleted
-  else if (isBrowsingGroup()) groupChat.open(groups.find((g) => g.id === browsing)); // renamed
+  else if (isBrowsingGroup()) {
+    const g = groups.find((x) => x.id === browsing);
+    browseChannel = pickGroupChannel(g, browseChannel).id;
+    groupChat.open(g, browseChannel);
+    renderSideRooms();
+  }
 });
 window.addEventListener('account-friends-changed', renderHomeView);
 window.addEventListener('friends-changed', renderHomeView);
@@ -246,14 +255,14 @@ function sideRoomPerson(nick) {
   return li;
 }
 
-function sideTextChannel(group) {
-  const on = browsing === group.id;
+function sideTextChannel(group, ch) {
+  const on = browsing === group.id && browseChannel === ch.id;
   const row = el('button', `side-room${on ? ' current' : ''}`);
   row.type = 'button';
-  row.title = 'Chat do grupo';
+  row.title = `Abrir #${ch.nome}`;
   if (on) row.setAttribute('aria-current', 'page');
-  row.append(el('span', 'side-room-hash', '#'), el('span', 'ellipsis', 'geral'));
-  row.onclick = () => browse(group.id);
+  row.append(el('span', 'side-room-hash', '#'), el('span', 'ellipsis', ch.nome));
+  row.onclick = () => browse(group.id, ch.id);
   const li = el('li');
   li.append(row);
   return li;
@@ -276,6 +285,27 @@ function sideVoiceRoom(room) {
     link.onclick = (e) => {
       if (!okToSwitchRoom()) e.preventDefault();
     };
+    // Drop target for dragging a participant into another voice room (#266).
+    const sameGroup = groupOfRoom(roomId)?.group.id === shownGroup()?.id;
+    if (sameGroup && iOwnTheRoom()) {
+      link.classList.add('drop-ready');
+      link.ondragover = (e) => {
+        if (draggingPeerId === null) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        link.classList.add('drop-target');
+      };
+      link.ondragleave = () => link.classList.remove('drop-target');
+      link.ondrop = (e) => {
+        if (draggingPeerId === null) return;
+        e.preventDefault();
+        link.classList.remove('drop-target');
+        const id = draggingPeerId;
+        draggingPeerId = null;
+        document.body.classList.remove('dragging-peer');
+        movePeerToRoom(id, room);
+      };
+    }
   }
   const icon = el('span', 'side-room-hash side-room-voice');
   icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>'; // fixed markup
@@ -296,9 +326,28 @@ function sideVoiceRoom(room) {
 function renderSideRooms() {
   const shown = shownGroup();
   if (!shown) return $('side-rooms').replaceChildren();
+  const textHead = el('li', 'side-cat');
+  textHead.append(el('span', null, 'Texto'));
+  if (shown.dono) {
+    const add = el('button', 'side-cat-add');
+    add.type = 'button';
+    add.title = 'Criar canal de texto';
+    add.setAttribute('aria-label', 'Criar canal de texto');
+    add.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'; // fixed markup
+    add.onclick = async () => {
+      const name = window.prompt('Nome do canal de texto novo:');
+      if (!name?.trim()) return;
+      const res = await groupRequest('POST', `/api/grupos/${shown.id}/canais`, { nome: name.trim() });
+      if (!res.ok) return toast(res.data.error || 'Não deu para criar o canal.', 4000);
+      const newest = res.data.canais?.[res.data.canais.length - 1];
+      putGroup(res.data);
+      if (newest) browse(shown.id, newest.id);
+    };
+    textHead.append(add);
+  }
   $('side-rooms').replaceChildren(
-    el('li', 'side-cat', 'Texto'),
-    sideTextChannel(shown),
+    textHead,
+    ...groupChannels(shown).map((ch) => sideTextChannel(shown, ch)),
     el('li', 'side-cat', 'Salas de voz'),
     ...shown.salas.map(sideVoiceRoom),
   );
@@ -384,7 +433,7 @@ const fromMenu = (run) => () => {
   setMoreMenu(false);
   run();
 };
-$('more-quality').onclick = fromMenu(() => openSettings('transmissao'));
+$('more-quality').onclick = fromMenu(() => openShareDialog());
 $('more-invite').onclick = fromMenu(invite);
 $('more-chat').onclick = fromMenu(() => $('chat-toggle').click());
 $('more-leave').onclick = fromMenu(() => okToLeave() && goToLobby());
