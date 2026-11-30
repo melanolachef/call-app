@@ -65,9 +65,10 @@ novo ou teste no Pop!_OS. O CI compila e testa o app.
 - Windows app: bump the version in `desktop/tauri.conf.json` and
   `desktop/Cargo.toml`, add a `## X.Y.Z` section on top of
   `desktop/NOVIDADES.md` (it becomes the release text, for users, in
-  Portuguese), merge to `main`, then the maintainer pushes a tag
-  `app-vX.Y.Z`; `.github/workflows/app-windows.yml` builds and publishes
-  `CPX-Call-Windows.exe` (the lobby's download link always points to the latest).
+  Portuguese), and merge to `main`. `.github/workflows/app-windows.yml` checks
+  whether `app-vX.Y.Z` already exists; if it's a new version, it builds, creates
+  the tag and publishes `CPX-Call-Windows.exe` + `latest.json` automatically
+  (pushing `app-vX.Y.Z` manually still works too).
 - Code signing: free via SignPath Foundation, wired in the workflow but skipped
   until the repository variables in [docs/APP-WINDOWS.md](docs/APP-WINDOWS.md) exist.
 
