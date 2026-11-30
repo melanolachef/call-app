@@ -356,6 +356,7 @@ function renderVoiceUi() {
 // Two soft synthesized notes: up when someone joins the voice, down on leave.
 function chime(up) {
   if (!voice.ctx) return;
+  if (voice.ctx.state === 'suspended') voice.ctx.resume().catch(() => {});
   const t = voice.ctx.currentTime;
   const gain = voice.ctx.createGain();
   gain.connect(voice.ctx.destination);

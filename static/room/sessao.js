@@ -252,6 +252,7 @@ function onMessage(ev) {
     case 'peer-left': {
       const peer = peers.get(msg.id);
       if (peer?.announced) addSystem(`${displayName(peer)} saiu`);
+      if (peer?.voiceIn && voice.joined) chime(false);
       removePeer(msg.id);
       break;
     }
