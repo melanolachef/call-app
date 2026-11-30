@@ -731,7 +731,10 @@ async function loadPickerGifs(query, more) {
 function pickerChoice(item) {
   const preview = item.preview?.url;
   const url = picker.kind === 'photo' ? preview : item.gif?.url;
-  if (typeof url !== 'string' || !klipyGif(url) || typeof preview !== 'string' || !gifUrlOk(preview)) return null;
+  const urlOk = picker.kind === 'chat'
+    ? typeof url === 'string' && url.length <= 500 && !url.includes('#') && gifUrlOk(url) && url.endsWith('.gif')
+    : typeof url === 'string' && klipyGif(url);
+  if (!urlOk || typeof preview !== 'string' || !gifUrlOk(preview)) return null;
   const button = el('button', 'gif-choice');
   button.type = 'button';
   button.title = item.title || 'GIF';
@@ -749,8 +752,12 @@ function pickerChoice(item) {
 // Resolves with the chosen GIF's URL, or '' if closed.
 function openGifPicker(kind) {
   picker.kind = kind;
-  $('gp-title').textContent = kind === 'photo' ? 'GIF como foto' : 'GIF no banner';
-  $('gp-hint').textContent = kind === 'photo' ? 'Aparece animado no seu perfil, para quem está na sala.' : 'Aparece no topo do seu cartão de perfil.';
+  $('gp-title').textContent = kind === 'photo' ? 'GIF como foto' : kind === 'chat' ? 'Enviar GIF' : 'GIF no banner';
+  $('gp-hint').textContent = kind === 'photo'
+    ? 'Aparece animado no seu perfil, para quem está na sala.'
+    : kind === 'chat'
+      ? 'Escolha um GIF para mandar na conversa do grupo.'
+      : 'Aparece no topo do seu cartão de perfil.';
   $('gp-search').value = '';
   $('gp-grid').classList.toggle('wide', kind === 'banner');
   loadPickerGifs('', false);

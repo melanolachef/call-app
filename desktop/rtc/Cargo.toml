@@ -1,0 +1,22 @@
+[package]
+name = "cpx-rtc"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Envio WebRTC (str0m) para o compartilhamento de tela nativo do CPX Call"
+
+[dependencies]
+# Exact version: str0m changes SDP and BWE APIs across minors (docs/nativo/02-webrtc.md).
+str0m = { version = "=0.26.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+str0m = { version = "=0.26.0", default-features = false, features = ["wincrypto"] }
+
+[target.'cfg(not(windows))'.dependencies]
+str0m = { version = "=0.26.0", default-features = false, features = ["rust-crypto"] }
+
+[dev-dependencies]
+# Used only by the browser interop example (examples/interop.rs).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tungstenite = "0.26"

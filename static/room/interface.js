@@ -103,6 +103,64 @@ function capitalize(text) {
 const personCard = $('person-card');
 let personCardFor = null;
 
+const WAKE_COOLDOWN_MS = 10_000;
+
+function wakePeer(peer) {
+  const now = Date.now();
+  if (peer.lastWokeAt && now - peer.lastWokeAt < WAKE_COOLDOWN_MS) {
+    const wait = Math.ceil((WAKE_COOLDOWN_MS - (now - peer.lastWokeAt)) / 1000);
+    toast(`Calma! Espere ${wait} s para acordar ${displayName(peer)} de novo.`, 3000);
+    return;
+  }
+  peer.lastWokeAt = now;
+  send(peer.id, { wake: true });
+  toast(`Você cutucou ${displayName(peer)} para acordar 🔔`, 3000);
+}
+
+function handleWake(peer) {
+  const now = Date.now();
+  if (peer.lastWokeMeAt && now - peer.lastWokeMeAt < WAKE_COOLDOWN_MS) return;
+  peer.lastWokeMeAt = now;
+  const who = displayName(peer);
+  wakeAlarm();
+  addSystem(`${who} cutucou você para acordar 🔔`);
+  toast(voice.muted ? `${who} está te acordando! Desmute o microfone 🔔` : `${who} está chamando sua atenção 🔔`, 6000);
+  notify(`${who} está te acordando!`, voice.muted ? 'Desmute o microfone na call.' : 'Volte para a call.', `wake-${peer.id}`);
+}
+
+let draggingPeerId = null;
+
+function otherGroupVoiceRooms() {
+  const here = groupOfRoom(roomId);
+  if (!here || !iOwnTheRoom()) return [];
+  return here.group.salas.filter((s) => s.id !== roomId);
+}
+
+function movePeerToRoom(peerId, targetRoom) {
+  const peer = peers.get(peerId);
+  if (!peer || !targetRoom || !iOwnTheRoom()) return;
+  send(peer.id, { move: targetRoom.id });
+  addSystem(`Você moveu ${displayName(peer)} para ${targetRoom.nome}`);
+  toast(`${displayName(peer)} movido para ${targetRoom.nome}`, 3000);
+}
+
+function handleMove(peer, targetRoomId) {
+  // Only the room owner can move participants, and only to another room of the
+  // exact same group (prevents spoofing or open redirects).
+  if (peer.id !== roomOwner || typeof targetRoomId !== 'string' || targetRoomId === roomId) return;
+  const here = groupOfRoom(roomId);
+  const target = here?.group.salas.find((s) => s.id === targetRoomId);
+  if (!target) return;
+  leavingOnPurpose = true;
+  try {
+    if (voice.joined) sessionStorage.setItem('voz-continua', '1');
+    sessionStorage.setItem('movido-por', JSON.stringify({ by: displayName(peer), room: target.nome }));
+  } catch { /* storage blocked */ }
+  stopShare();
+  stopCamera();
+  location.assign(`/room/${target.id}`);
+}
+
 function openPersonCard(person, anchor) {
   personCardFor = person.id;
   paintBanner($('pc-banner'), person.bannerColor, person.bannerImage);
@@ -111,8 +169,25 @@ function openPersonCard(person, anchor) {
   $('pc-status').textContent = person.self ? 'Você' : capitalize(person.status[0]);
   $('pc-status').className = `pc-status ${person.self ? '' : person.status[1]}`;
   $('pc-edit').hidden = !person.self;
+  $('pc-wake').hidden = person.self;
   $('pc-kick').hidden = person.self || !iOwnTheRoom();
   $('pc-report').hidden = person.self;
+  $('pc-wake').onclick = () => {
+    const peer = peers.get(person.id);
+    if (peer) wakePeer(peer);
+    closePersonCard();
+  };
+  const moveTargets = person.self ? [] : otherGroupVoiceRooms();
+  $('pc-move').hidden = !moveTargets.length;
+  $('pc-move-list').replaceChildren(...moveTargets.map((room) => {
+    const btn = el('button', 'btn small ghost', `🔊 ${room.nome}`);
+    btn.type = 'button';
+    btn.onclick = () => {
+      movePeerToRoom(person.id, room);
+      closePersonCard();
+    };
+    return btn;
+  }));
   $('pc-kick').onclick = () => {
     if (!window.confirm(`Tirar ${person.name} da sala? Ele não consegue voltar enquanto a sala existir.`)) return;
     sendAdmin({ kick: person.id });
@@ -185,6 +260,22 @@ function personRow(person) {
   const li = el('li');
   const row = el('div', 'person');
   clickable(row, person);
+  if (!person.self && otherGroupVoiceRooms().length) {
+    row.draggable = true;
+    row.classList.add('draggable');
+    row.title = `Arraste ${person.name} para outra sala de voz do grupo`;
+    row.ondragstart = (e) => {
+      draggingPeerId = person.id;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(person.id));
+      document.body.classList.add('dragging-peer');
+    };
+    row.ondragend = () => {
+      draggingPeerId = null;
+      document.body.classList.remove('dragging-peer');
+      document.querySelectorAll('.drop-target').forEach((n) => n.classList.remove('drop-target'));
+    };
+  }
   const avatar = el('div', 'avatar');
   avatar.setAttribute('aria-hidden', 'true');
   paintAvatar(avatar, person.name, person.id, person.photo);
@@ -448,6 +539,7 @@ function refresh() {
 
   $('share-long').textContent = localTrack ? 'Parar compartilhamento' : 'Compartilhar tela';
   $('share-switch').hidden = !localTrack;
+  $('share-quality').hidden = !localTrack;
   $('share-short').textContent = localTrack ? 'Parar' : 'Compartilhar';
   $('share').classList.toggle('sharing', !!localTrack);
 

@@ -221,6 +221,11 @@ impl Contas {
             params![format!("g-{}", random_hex(8)), id, FIRST_ROOM, t],
         )
         .map_err(db_err)?;
+        tx.execute(
+            "INSERT INTO group_channels (group_id, name, position, created_at) VALUES (?1, ?2, 0, ?3)",
+            params![id, FIRST_ROOM, t],
+        )
+        .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
         Ok(id)
     }
@@ -238,6 +243,23 @@ impl Contas {
             .collect::<Result<Vec<_>, _>>()
             .map_err(db_err)?;
         Ok(rooms)
+    }
+
+    fn channels_json(&self, group: i64) -> Result<Vec<Value>, Problem> {
+        let db = self.db();
+        let mut stmt = db
+            .prepare(
+                "SELECT id, name FROM group_channels WHERE group_id = ?1 ORDER BY position, id",
+            )
+            .map_err(db_err)?;
+        let channels = stmt
+            .query_map(params![group], |r| {
+                Ok(json!({ "id": r.get::<_, i64>(0)?, "nome": r.get::<_, String>(1)? }))
+            })
+            .map_err(db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        Ok(channels)
     }
 
     /// Every group of `member`, with its rooms.
@@ -279,6 +301,7 @@ impl Contas {
                     "convite": invite,
                     "membros": members,
                     "salas": self.rooms_json(id)?,
+                    "canais": self.channels_json(id)?,
                 }))
             })
             .collect()
@@ -331,6 +354,7 @@ impl Contas {
             "dono": owner == member.key,
             "convite": invite,
             "salas": self.rooms_json(group)?,
+            "canais": self.channels_json(group)?,
             "membros": members,
         }))
     }
@@ -661,6 +685,89 @@ impl Contas {
         Ok(())
     }
 
+    /// Creates a text channel in `group` (owner only, up to `ROOMS_MAX`).
+    pub fn add_channel(&self, member: &Member, group: i64, name: &str) -> Result<i64, Problem> {
+        self.owned(member, group)?;
+        let name = clean_name(name).ok_or(Problem::BadName)?;
+        let (count, last): (i64, i64) = self
+            .db()
+            .query_row(
+                "SELECT COUNT(*), COALESCE(MAX(position), 0) FROM group_channels WHERE group_id = ?1",
+                params![group],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(db_err)?;
+        if count >= ROOMS_MAX {
+            return Err(Problem::Limit("Um grupo pode ter até 20 canais de texto."));
+        }
+        let db = self.db();
+        db.execute(
+            "INSERT INTO group_channels (group_id, name, position, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![group, name, last + 1, now()],
+        )
+        .map_err(db_err)?;
+        Ok(db.last_insert_rowid())
+    }
+
+    fn owned_channel(&self, member: &Member, group: i64, channel: i64) -> Result<(), Problem> {
+        self.owned(member, group)?;
+        let belongs: Option<i64> = self
+            .db()
+            .query_row(
+                "SELECT group_id FROM group_channels WHERE id = ?1",
+                params![channel],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_err)?;
+        if belongs == Some(group) {
+            Ok(())
+        } else {
+            Err(Problem::NoGroup)
+        }
+    }
+
+    pub fn rename_channel(
+        &self,
+        member: &Member,
+        group: i64,
+        channel: i64,
+        name: &str,
+    ) -> Result<(), Problem> {
+        self.owned_channel(member, group, channel)?;
+        let name = clean_name(name).ok_or(Problem::BadName)?;
+        self.db()
+            .execute(
+                "UPDATE group_channels SET name = ?1 WHERE id = ?2",
+                params![name, channel],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Deletes a text channel and its messages (not the last one).
+    pub fn delete_channel(&self, member: &Member, group: i64, channel: i64) -> Result<(), Problem> {
+        self.owned_channel(member, group, channel)?;
+        if self.count(
+            "SELECT COUNT(*) FROM group_channels WHERE group_id = ?1",
+            group,
+        )? <= 1
+        {
+            return Err(Problem::Limit(
+                "O grupo precisa de pelo menos um canal de texto.",
+            ));
+        }
+        let db = self.db();
+        db.execute(
+            "DELETE FROM group_messages WHERE group_id = ?1 AND channel_id = ?2",
+            params![group, channel],
+        )
+        .map_err(db_err)?;
+        db.execute("DELETE FROM group_channels WHERE id = ?1", params![channel])
+            .map_err(db_err)?;
+        Ok(())
+    }
+
     /// May this connection enter `room`?
     pub fn access(&self, room: &str, member: Option<&Member>) -> Access {
         let Some(group) = self.room_group(room) else {
@@ -700,6 +807,11 @@ where
         .route(
             "/api/grupos/{id}/salas/{sala}",
             put(rename_room).delete(remove_room),
+        )
+        .route("/api/grupos/{id}/canais", post(add_channel))
+        .route(
+            "/api/grupos/{id}/canais/{canal}",
+            put(rename_channel).delete(remove_channel),
         )
         .route("/api/convites/{codigo}", get(preview).post(accept))
 }
@@ -907,6 +1019,41 @@ async fn remove_room(
     with_member(contas, &headers, |contas, member| {
         contas.delete_room(member, id, &room)?;
         rooms.close(&room);
+        contas.group(member, id)
+    })
+}
+
+async fn add_channel(
+    State(contas): State<ContasState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(body): Json<Named>,
+) -> Response {
+    with_member(contas, &headers, |contas, member| {
+        contas.add_channel(member, id, &body.nome)?;
+        contas.group(member, id)
+    })
+}
+
+async fn rename_channel(
+    State(contas): State<ContasState>,
+    headers: HeaderMap,
+    Path((id, channel)): Path<(i64, i64)>,
+    Json(body): Json<Named>,
+) -> Response {
+    with_member(contas, &headers, |contas, member| {
+        contas.rename_channel(member, id, channel, &body.nome)?;
+        contas.group(member, id)
+    })
+}
+
+async fn remove_channel(
+    State(contas): State<ContasState>,
+    headers: HeaderMap,
+    Path((id, channel)): Path<(i64, i64)>,
+) -> Response {
+    with_member(contas, &headers, |contas, member| {
+        contas.delete_channel(member, id, channel)?;
         contas.group(member, id)
     })
 }

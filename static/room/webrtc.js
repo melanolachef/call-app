@@ -11,7 +11,8 @@ function cleanShareInfo(data) {
 function createPeer(id, initiator) {
   const pc = new RTCPeerConnection({ iceServers });
   const peer = {
-    id, nick: '', photo: '', pc, transceiver: null, audioTransceiver: null, voiceTransceiver: null,
+    id, nick: '', photo: '', pc, nativePc: null, nativeVideo: null,
+    transceiver: null, audioTransceiver: null, voiceTransceiver: null,
     camTransceiver: null, camOn: false, camWantsMe: false, iWantCam: false, camVideo: buildCamVideo(),
     voiceIn: false, voiceMuted: false, voiceAudio: null, voiceAnalyser: null, speaking: false,
     sharing: false, hasAudio: false, iWatch: false, watchesMe: false,
@@ -131,11 +132,65 @@ function attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver
   }
   // The receiver tracks exist from the start; they simply carry nothing until
   // the other side calls replaceTrack() with its screen (and its sound).
-  const tracks = [transceiver.receiver.track];
-  if (audioTransceiver) tracks.push(audioTransceiver.receiver.track);
-  peer.screen.video.srcObject = new MediaStream(tracks);
+  attachScreenStream(peer);
   sendScreenTo(peer); // in case they asked to watch before this was set up
   if (camTransceiver) attachCamera(peer, camTransceiver); // absent with someone on an older version
+}
+
+// Puts either the native H.264 video track (from the Windows app's str0m
+// connection) or the regular browser transceiver track into the peer's screen
+// <video>, always keeping the shared screen audio track attached.
+function attachScreenStream(peer) {
+  const video = peer.nativeVideo || peer.transceiver?.receiver.track || null;
+  const tracks = [];
+  if (video) tracks.push(video);
+  if (peer.audioTransceiver) tracks.push(peer.audioTransceiver.receiver.track);
+  peer.screen.video.srcObject = tracks.length ? new MediaStream(tracks) : null;
+  if (peer.iWatch && tracks.length) peer.screen.video.play().catch(() => {});
+}
+
+function closeNativePc(peer) {
+  if (!peer.nativePc && !peer.nativeVideo) return;
+  const npc = peer.nativePc;
+  peer.nativePc = null;
+  peer.nativeVideo = null;
+  try { npc?.close(); } catch { /* already closed */ }
+  attachScreenStream(peer);
+}
+
+// Native screen sharing (desktop/rtc, docs/nativo/02-webrtc.md): the sharer's
+// Rust app opens an extra sendonly WebRTC connection for its GPU H.264 stream
+// and always sends the offer. This browser only answers and swaps the <video>
+// track; voice, chat and screen audio stay on the main peer connection.
+async function handleNativeSignal(peer, msg) {
+  if (msg.stop) {
+    closeNativePc(peer);
+    refresh();
+    return;
+  }
+  if (msg.description?.type === 'offer') {
+    closeNativePc(peer);
+    const npc = new RTCPeerConnection({ iceServers });
+    peer.nativePc = npc;
+    npc.onicecandidate = (e) => {
+      if (e.candidate && peer.nativePc === npc) send(peer.id, { native: { candidate: e.candidate } });
+    };
+    npc.ontrack = (e) => {
+      if (peer.nativePc !== npc || e.track.kind !== 'video') return;
+      peer.nativeVideo = e.track;
+      attachScreenStream(peer);
+      refresh();
+    };
+    npc.onconnectionstatechange = () => {
+      if (peer.nativePc === npc && npc.connectionState === 'failed') closeNativePc(peer);
+      refresh();
+    };
+    await npc.setRemoteDescription(msg.description);
+    await npc.setLocalDescription();
+    if (peer.nativePc === npc) send(peer.id, { native: { description: npc.localDescription } });
+  } else if (msg.candidate && peer.nativePc) {
+    await peer.nativePc.addIceCandidate(msg.candidate);
+  }
 }
 
 async function handleSignal(peer, data) {
@@ -159,13 +214,18 @@ async function handleSignal(peer, data) {
     }
   } else if (data.candidate) {
     await pc.addIceCandidate(data.candidate);
+  } else if (data.native && typeof data.native === 'object') {
+    await handleNativeSignal(peer, data.native);
   } else if ('sharing' in data) {
     const started = !!data.sharing && !peer.sharing;
     const stopped = !data.sharing && peer.sharing;
     peer.sharing = !!data.sharing;
     peer.hasAudio = peer.sharing && !!data.audio;
     peer.shareInfo = peer.sharing ? cleanShareInfo(data) : null;
-    if (!peer.sharing) peer.iWatch = false; // a new share starts unwatched
+    if (!peer.sharing) {
+      peer.iWatch = false; // a new share starts unwatched
+      closeNativePc(peer);
+    }
     if (started) {
       addSystem(`${displayName(peer)} começou a compartilhar a tela`);
       notify(`${displayName(peer)} começou a compartilhar a tela`, `Sala ${displayRoomName(roomId)}`, `share-${peer.id}`);
@@ -181,6 +241,10 @@ async function handleSignal(peer, data) {
     handleGif(peer, data);
   } else if ('sound' in data) {
     handleSound(peer, data);
+  } else if ('wake' in data) {
+    handleWake(peer);
+  } else if ('move' in data) {
+    handleMove(peer, data.move);
   } else if ('voice' in data) {
     const state = data.voice ?? {};
     const was = peer.voiceIn;

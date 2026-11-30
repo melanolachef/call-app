@@ -85,6 +85,27 @@ fn embedded_image(value: &str, kinds: &[&str], max: usize) -> bool {
     }
 }
 
+/// A GIF picked for chat (`https://<klipy host>/<path>.gif`, no crop fragment).
+pub(super) fn chat_gif_url(value: &str) -> bool {
+    if value.len() > 500 || value.contains('#') {
+        return false;
+    }
+    let Some(rest) = value.strip_prefix("https://") else {
+        return false;
+    };
+    let Some((host, path)) = rest.split_once('/') else {
+        return false;
+    };
+    let host_ok = GIF_HOSTS
+        .iter()
+        .any(|h| host == *h || host.ends_with(&format!(".{h}")));
+    let path_ok = path.ends_with(".gif")
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._~/-".contains(&b));
+    host_ok && path_ok
+}
+
 /// `https://<klipy host>/<path>.gif`, optionally with the page's crop
 /// (`#p=x,y,size`), like profileGif() in static/common.js.
 fn gif_url(value: &str) -> bool {

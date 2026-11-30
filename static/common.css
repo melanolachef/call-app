@@ -390,10 +390,21 @@ a.gd-name:hover { text-decoration: underline; }
 
 /* ---------- canal de texto do grupo e membros (grupos.js, #223) ---------- */
 .gchat { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.gchat-image { display: block; max-width: min(360px, 100%); max-height: 320px; margin-top: 4px; border-radius: var(--r-md); background: var(--raised); cursor: zoom-in; object-fit: contain; }
-.gchat-pick { flex: none; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: var(--r-md); background: transparent; color: var(--muted); cursor: pointer; }
-.gchat-pick:hover { color: var(--text); background: var(--raised); }
+.gchat-image { grid-column: 2; display: block; max-width: min(360px, 100%); max-height: 320px; margin-top: 4px; border-radius: var(--r-md); background: var(--raised); cursor: zoom-in; object-fit: contain; }
+.gchat-pick { flex: none; width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: var(--r-md); background: transparent; color: var(--muted); cursor: pointer; }
+.gchat-pick:hover, .gchat-pick[aria-expanded="true"] { color: var(--text); background: var(--raised); }
 .gchat-pick svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.gchat-emoji-btn { font-size: 18px; line-height: 1; }
+.gchat-gif-btn { width: auto; padding: 0 10px; font-size: 11px; font-weight: 700; letter-spacing: .04em; }
+.gchat-text.jumbo { font-size: 28px; line-height: 1.2; }
+.gchat-emoji-pop { position: fixed; z-index: 30; width: min(320px, calc(100vw - 16px)); padding: 8px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
+.gchat-emoji-pop[hidden] { display: none; }
+.gchat-emoji-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+.gchat-emoji-tab { flex: 1; height: 30px; border: 0; border-radius: var(--r-sm, 6px); background: transparent; font-size: 16px; cursor: pointer; }
+.gchat-emoji-tab:hover, .gchat-emoji-tab[aria-pressed="true"] { background: var(--raised); }
+.gchat-emoji-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 2px; max-height: 220px; overflow-y: auto; }
+.gchat-emoji-choice { height: 34px; border: 0; border-radius: var(--r-sm, 6px); background: transparent; font-size: 20px; line-height: 1; cursor: pointer; }
+.gchat-emoji-choice:hover { background: var(--raised); }
 .gchat-view { inset: 0; margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; padding: 0; border: 0; background: transparent; cursor: zoom-out; }
 .gchat-view[open] { display: flex; align-items: center; justify-content: center; }
 .gchat-view::backdrop { background: rgb(0 0 0 / .8); }

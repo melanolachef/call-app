@@ -200,6 +200,18 @@ function setQuality(patch) {
 
 const qualityBtn = $('quality-btn');
 const qualityPop = $('quality-pop');
+const shareDialog = $('share-dialog');
+let wantShareAudio = load('shareAudio') !== '0';
+let shareDialogPutBack = null;
+const shareQualityLabels = [$('share-quality')]; // live "720p · 30" buttons (dock + preview bar)
+$('share-quality').onclick = openShareDialog;
+
+function renderShareSummary() {
+  const { height, fps, priority } = quality;
+  const parts = [`${height}p`, `${fps} fps`, PRIORITY[priority].label];
+  if (!localTrack) parts.push(wantShareAudio ? 'com som' : 'sem som');
+  $('sd-summary').textContent = parts.join(' · ');
+}
 
 function choiceButton(label, pressed, onclick, title) {
   const button = el('button', 'q-choice', label);
@@ -212,9 +224,12 @@ function choiceButton(label, pressed, onclick, title) {
 
 function renderQualityPicker() {
   const { height, fps, priority } = quality;
-  qualityBtn.querySelector('.q-label').textContent = `${height}p · ${fps}`;
+  const compact = `${height}p · ${fps}`;
+  qualityBtn.querySelector('.q-label').textContent = compact;
   qualityBtn.title = `Qualidade ao compartilhar: ${height}p a ${fps} FPS, prioridade ${PRIORITY[priority].label.toLowerCase()}`;
-  // Hidden popup, unless its controls are on the settings page (ajustes.js).
+  for (const btn of shareQualityLabels) btn.textContent = compact;
+  renderShareSummary();
+  // Hidden popup, unless its controls are borrowed by the share dialog or settings page.
   if (qualityPop.hidden && qualityPop.contains($('q-presets'))) return;
   $('q-presets').replaceChildren(...QUALITY_PRESETS.map((p) => {
     const pressed = p.height === height && p.fps === fps && p.priority === priority;
@@ -234,6 +249,42 @@ function renderQualityPicker() {
   $('q-cost').textContent = `até ${mbps} Mb/s por pessoa assistindo${heavy ? ' · pesa mais no PC e na internet de quem compartilha' : ''}`;
   $('q-cost').classList.toggle('warn', heavy);
 }
+
+// Discord-style share quality panel (#257): opens right when clicking
+// "Compartilhar tela", reusing the same controls as Settings › Transmissão.
+function openShareDialog() {
+  if (shareDialog.open) return;
+  if (typeof closeSettings === 'function' && $('settings')?.open) closeSettings();
+  setQualityPicker(false);
+  const live = !!localTrack;
+  $('sd-title').textContent = live ? 'Qualidade da transmissão' : 'Compartilhar tela';
+  $('sd-audio-row').hidden = live;
+  $('sd-audio').checked = wantShareAudio;
+  $('sd-cancel').hidden = live;
+  $('sd-go').textContent = live ? 'Pronto' : 'Escolher tela e transmitir';
+  const parts = [...qualityPop.children].filter((node) => node.id !== 'q-title');
+  shareDialogPutBack = borrowNodes(parts, $('sd-quality'));
+  renderQualityPicker();
+  shareDialog.showModal();
+  $('sd-go').focus();
+}
+
+shareDialog.addEventListener('close', () => {
+  shareDialogPutBack?.();
+  shareDialogPutBack = null;
+});
+$('sd-close').onclick = $('sd-cancel').onclick = () => shareDialog.close();
+$('sd-audio').onchange = () => {
+  wantShareAudio = $('sd-audio').checked;
+  save('shareAudio', wantShareAudio ? '' : '0');
+  renderShareSummary();
+};
+$('sd-go').onclick = () => {
+  const live = !!localTrack;
+  shareDialog.close();
+  // Keep startShare() synchronous with this click so getDisplayMedia() has user activation.
+  if (!live) startShare();
+};
 
 function setQualityPicker(open) {
   qualityPop.hidden = !open;
@@ -388,6 +439,8 @@ function setWatch(peer, watch) {
     video.volume = soundVolume;
     video.muted = soundMuted;
     video.play().catch(() => {});
+  } else {
+    closeNativePc(peer);
   }
   send(peer.id, { watch });
   refresh(); // also tells everyone else (broadcastWatching)
@@ -411,6 +464,7 @@ function broadcastWatching() {
 function removePeer(id) {
   const peer = peers.get(id);
   if (!peer) return;
+  closeNativePc(peer);
   peer.pc.close();
   peer.voiceAnalyser = dropAnalyser(peer.voiceAnalyser);
   dropVoiceBoost(peer);
@@ -423,7 +477,7 @@ function removePeer(id) {
 
 // ---------- compartilhar / parar / sair ----------
 
-shareBtn.onclick = () => (localTrack ? stopShare() : startShare());
+shareBtn.onclick = () => (localTrack ? stopShare() : openShareDialog());
 
 // What is shared also brings its sound when the browser allows it: a tab, or
 // the whole screen's system audio on Windows. No voice processing (it ruins
@@ -453,6 +507,7 @@ async function getDisplay(options) {
 }
 
 async function captureScreen() {
+  if (!wantShareAudio) return getDisplay({ video: captureConstraints(), audio: false, surfaceSwitching: 'include' });
   try {
     // surfaceSwitching: Chrome/Edge offer "share this tab instead" in their own bar.
     return await getDisplay({ video: captureConstraints(), audio: SHARE_AUDIO, systemAudio: 'include', surfaceSwitching: 'include' });
@@ -493,7 +548,7 @@ async function startShare() {
     return; // usuário cancelou a escolha
   }
   adoptShareTracks(stream);
-  if (!localAudio) toast(NO_SOUND_TIP, 9000);
+  if (wantShareAudio && !localAudio) toast(NO_SOUND_TIP, 9000);
   setPreview(previewOn);
   retuneCamera(); // the camera steps down while you share
   lastShareInfo = JSON.stringify(shareInfo());
@@ -543,7 +598,17 @@ localScreen.volume.remove();
 localScreen.unwatchBtn.textContent = 'Esconder prévia';
 localScreen.watchBtn.onclick = () => setPreview(true);
 // "Trocar tela" in words too, not only the ⇄ in the controls (easy to miss).
-for (const [box, cls] of [[localScreen.watchBtn, 'btn'], [localScreen.unwatchBtn, 'btn small']]) {
+// Keep the hidden-preview banner uncluttered (the dock already has #share-quality);
+// add a small quality pill to the visible-preview header where there is room.
+for (const [box, cls, withQuality] of [[localScreen.watchBtn, 'btn', false], [localScreen.unwatchBtn, 'btn small', true]]) {
+  if (withQuality) {
+    const qual = el('button', `${cls} mono`, `${quality.height}p · ${quality.fps}`);
+    qual.type = 'button';
+    qual.title = 'Mudar resolução, FPS ou prioridade ao vivo';
+    qual.onclick = openShareDialog;
+    shareQualityLabels.push(qual);
+    box.before(qual);
+  }
   const again = el('button', cls, 'Trocar tela');
   again.type = 'button';
   again.title = 'Escolher outra janela ou monitor, sem parar de compartilhar';

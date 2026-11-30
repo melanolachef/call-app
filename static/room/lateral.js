@@ -40,6 +40,9 @@ function carryVoiceIn() {
   try {
     sessionStorage.removeItem('voz-continua');
     sessionStorage.removeItem('entrar-voz');
+    const moved = JSON.parse(sessionStorage.getItem('movido-por') || 'null');
+    sessionStorage.removeItem('movido-por');
+    if (moved?.by && moved?.room) toast(`${moved.by} moveu você para ${moved.room}`, 4500);
   } catch { /* storage blocked: nothing to clean */ }
   if (joinedOnArrival) return;
   joinedOnArrival = true;

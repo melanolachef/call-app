@@ -67,17 +67,17 @@ cargo tauri build      # target/release/bundle/nsis/CPX Call_<versão>_x64-setup
 1. Suba a versão em [desktop/tauri.conf.json](../desktop/tauri.conf.json) e [desktop/Cargo.toml](../desktop/Cargo.toml).
    Escreva as novidades da versão em [desktop/NOVIDADES.md](../desktop/NOVIDADES.md),
    numa seção `## X.Y.Z` no topo: ela vira o texto do release.
-2. Depois do merge na `main`, crie a tag:
-   ```sh
-   git tag -a app-v0.2.0 origin/main -m "CPX Call para Windows 0.2.0"
-   git push origin app-v0.2.0
-   ```
-3. O workflow [app-windows.yml](../.github/workflows/app-windows.yml) compila,
-   assina (quando a assinatura estiver configurada) e publica o release com
-   `CPX-Call-Windows.exe`. O link de download nunca muda.
+2. Faça o merge na `main`.
+3. O workflow [app-windows.yml](../.github/workflows/app-windows.yml) confere a
+   versão: se a tag `app-vX.Y.Z` ainda não existir, ele compila, assina (quando
+   a assinatura estiver configurada), cria a tag e publica o release com
+   `CPX-Call-Windows.exe` e `latest.json`. O link de download nunca muda.
+   Quando um merge na `main` não muda a versão do app, o workflow termina em
+   segundos sem compilar nada.
 
-Rodar o workflow pela aba **Actions** (sem tag) só gera o instalador como
-artefato, para testar antes de publicar.
+Criar e subir uma tag `app-vX.Y.Z` manualmente continua funcionando, caso
+precise republicar. Rodar o workflow pela aba **Actions** (sem tag) só gera o
+instalador como artefato, para testar antes de publicar.
 
 ## Atualização automática
 

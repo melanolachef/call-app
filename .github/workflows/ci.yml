@@ -32,6 +32,12 @@ jobs:
       - run: cargo test --locked
       - name: Sintaxe dos scripts
         run: for f in static/*.js static/room/*.js; do node --check "$f"; done
+      - name: Envio WebRTC nativo (cpx-rtc)
+        working-directory: desktop
+        run: |
+          cargo fmt --check
+          cargo clippy -p cpx-rtc --all-targets --locked -- -D warnings
+          cargo test -p cpx-rtc --locked
 
   app-windows:
     name: App para Windows
@@ -48,5 +54,5 @@ jobs:
         with:
           workspaces: desktop
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked

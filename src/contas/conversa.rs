@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 
 use super::grupos::{db_err, no_member, with_member, Member};
 use super::mensagens::{clean_text, KEEP_SECS};
+use super::perfil::chat_gif_url;
 use super::{now, off, Contas, ContasState, Problem};
 
 /// Messages per page (older ones on scroll), and at most this many new ones
@@ -54,6 +55,8 @@ pub struct GroupMessage {
     pub at: i64,
     /// It carries a picture (`GET .../imagens/{id}`).
     pub image: bool,
+    /// Animated GIF URL from the picker service, if any.
+    pub gif: String,
 }
 
 impl GroupMessage {
@@ -65,6 +68,7 @@ impl GroupMessage {
             "texto": self.text,
             "em": self.at,
             "imagem": self.image,
+            "gif": self.gif,
             "voce": self.member == me,
         })
     }
@@ -99,14 +103,42 @@ impl Contas {
             .ok_or(Problem::NoGroup)
     }
 
-    /// Writes `text` in the group's channel.
-    pub fn send_to_group(
+    /// Resolves `channel` inside `group`, defaulting to the group's first text
+    /// channel when omitted (keeps older clients working on #geral).
+    fn resolve_channel(&self, group: i64, channel: Option<i64>) -> Result<i64, Problem> {
+        let db = self.db();
+        match channel {
+            Some(id) => db
+                .query_row(
+                    "SELECT id FROM group_channels WHERE id = ?1 AND group_id = ?2",
+                    params![id, group],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(db_err)?
+                .ok_or(Problem::NoGroup),
+            None => db
+                .query_row(
+                    "SELECT id FROM group_channels WHERE group_id = ?1 ORDER BY position, id LIMIT 1",
+                    params![group],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(db_err)?
+                .ok_or(Problem::NoGroup),
+        }
+    }
+
+    /// Writes `text` in one of the group's text channels (first channel if `None`).
+    pub fn send_to_group_channel(
         &self,
         member: &Member,
         group: i64,
+        channel: Option<i64>,
         text: &str,
     ) -> Result<(GroupMessage, i64), Problem> {
         let (me, nick) = self.me_in_group(member, group)?;
+        let channel_id = self.resolve_channel(group, channel)?;
         let text = clean_text(text).ok_or(Problem::EmptyMessage)?;
         let at = now();
         let db = self.db();
@@ -116,8 +148,8 @@ impl Contas {
         )
         .map_err(db_err)?;
         db.execute(
-            "INSERT INTO group_messages (group_id, member, nick, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![group, me, nick, text, at],
+            "INSERT INTO group_messages (group_id, channel_id, member, nick, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![group, channel_id, me, nick, text, at],
         )
         .map_err(db_err)?;
         let message = GroupMessage {
@@ -127,18 +159,81 @@ impl Contas {
             text,
             at,
             image: false,
+            gif: String::new(),
         };
         Ok((message, me))
     }
 
-    /// Posts a picture in the group's channel (a message of its own).
-    pub fn send_image_to_group(
+    /// Posts a GIF from the picker service in one of the group's text channels.
+    pub fn send_gif_to_group_channel(
         &self,
         member: &Member,
         group: i64,
+        channel: Option<i64>,
+        gif: &str,
+    ) -> Result<(GroupMessage, i64), Problem> {
+        let (me, nick) = self.me_in_group(member, group)?;
+        let channel_id = self.resolve_channel(group, channel)?;
+        let gif = gif.trim();
+        if !chat_gif_url(gif) {
+            return Err(Problem::BadImage);
+        }
+        let at = now();
+        let db = self.db();
+        db.execute(
+            "DELETE FROM group_messages WHERE created_at < ?1",
+            params![at - KEEP_SECS],
+        )
+        .map_err(db_err)?;
+        db.execute(
+            "INSERT INTO group_messages (group_id, channel_id, member, nick, body, created_at, gif)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6)",
+            params![group, channel_id, me, nick, at, gif],
+        )
+        .map_err(db_err)?;
+        let message = GroupMessage {
+            id: db.last_insert_rowid(),
+            member: me,
+            nick,
+            text: String::new(),
+            at,
+            image: false,
+            gif: gif.to_owned(),
+        };
+        Ok((message, me))
+    }
+
+    #[cfg(test)]
+    pub fn send_gif_to_group(
+        &self,
+        member: &Member,
+        group: i64,
+        gif: &str,
+    ) -> Result<(GroupMessage, i64), Problem> {
+        self.send_gif_to_group_channel(member, group, None, gif)
+    }
+
+    /// Writes `text` in the group's default channel.
+    #[cfg(test)]
+    pub fn send_to_group(
+        &self,
+        member: &Member,
+        group: i64,
+        text: &str,
+    ) -> Result<(GroupMessage, i64), Problem> {
+        self.send_to_group_channel(member, group, None, text)
+    }
+
+    /// Posts a picture in one of the group's text channels (a message of its own).
+    pub fn send_image_to_group_channel(
+        &self,
+        member: &Member,
+        group: i64,
+        channel: Option<i64>,
         bytes: &[u8],
     ) -> Result<(GroupMessage, i64), Problem> {
         let (me, nick) = self.me_in_group(member, group)?;
+        let channel_id = self.resolve_channel(group, channel)?;
         if bytes.len() > IMAGE_MAX {
             return Err(Problem::Limit("A imagem é grande demais (até 512 KB)."));
         }
@@ -164,9 +259,9 @@ impl Contas {
             ));
         }
         db.execute(
-            "INSERT INTO group_messages (group_id, member, nick, body, created_at, image, image_type)
-             VALUES (?1, ?2, ?3, '', ?4, ?5, ?6)",
-            params![group, me, nick, at, bytes, kind],
+            "INSERT INTO group_messages (group_id, channel_id, member, nick, body, created_at, image, image_type)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7)",
+            params![group, channel_id, me, nick, at, bytes, kind],
         )
         .map_err(db_err)?;
         let message = GroupMessage {
@@ -176,8 +271,19 @@ impl Contas {
             text: String::new(),
             at,
             image: true,
+            gif: String::new(),
         };
         Ok((message, me))
+    }
+
+    #[cfg(test)]
+    pub fn send_image_to_group(
+        &self,
+        member: &Member,
+        group: i64,
+        bytes: &[u8],
+    ) -> Result<(GroupMessage, i64), Problem> {
+        self.send_image_to_group_channel(member, group, None, bytes)
     }
 
     /// A picture of the channel and its type; only for members.
@@ -200,29 +306,31 @@ impl Contas {
             .ok_or(Problem::NoImage)
     }
 
-    /// A page of the group's channel, oldest first, and the asker's member id.
-    pub fn group_messages(
+    /// A page of one of the group's text channels, oldest first, and the asker's member id.
+    pub fn group_channel_messages(
         &self,
         member: &Member,
         group: i64,
+        channel: Option<i64>,
         page: Page,
     ) -> Result<(Vec<GroupMessage>, i64), Problem> {
         let (me, _) = self.me_in_group(member, group)?;
+        let channel_id = self.resolve_channel(group, channel)?;
         let since = now() - KEEP_SECS;
         let (sql, mark, limit) = match page {
-            Page::Latest => ("id < ?2 ORDER BY id DESC", i64::MAX, PAGE),
-            Page::Before(id) => ("id < ?2 ORDER BY id DESC", id, PAGE),
-            Page::After(id) => ("id > ?2 ORDER BY id ASC", id, NEWER_MAX),
+            Page::Latest => ("id < ?3 ORDER BY id DESC", i64::MAX, PAGE),
+            Page::Before(id) => ("id < ?3 ORDER BY id DESC", id, PAGE),
+            Page::After(id) => ("id > ?3 ORDER BY id ASC", id, NEWER_MAX),
         };
         let db = self.db();
         let mut stmt = db
             .prepare(&format!(
-                "SELECT id, member, nick, body, created_at, image IS NOT NULL FROM group_messages
-                 WHERE group_id = ?1 AND created_at >= ?3 AND {sql} LIMIT ?4"
+                "SELECT id, member, nick, body, created_at, image IS NOT NULL, gif FROM group_messages
+                 WHERE group_id = ?1 AND channel_id = ?2 AND created_at >= ?4 AND {sql} LIMIT ?5"
             ))
             .map_err(db_err)?;
         let mut list: Vec<GroupMessage> = stmt
-            .query_map(params![group, mark, since, limit], |r| {
+            .query_map(params![group, channel_id, mark, since, limit], |r| {
                 Ok(GroupMessage {
                     id: r.get(0)?,
                     member: r.get(1)?,
@@ -230,6 +338,7 @@ impl Contas {
                     text: r.get(3)?,
                     at: r.get(4)?,
                     image: r.get(5)?,
+                    gif: r.get(6)?,
                 })
             })
             .map_err(db_err)?
@@ -239,6 +348,16 @@ impl Contas {
             list.reverse();
         }
         Ok((list, me))
+    }
+
+    #[cfg(test)]
+    pub fn group_messages(
+        &self,
+        member: &Member,
+        group: i64,
+        page: Page,
+    ) -> Result<(Vec<GroupMessage>, i64), Problem> {
+        self.group_channel_messages(member, group, None, page)
     }
 
     /// Deletes one message: its author or the group's owner.
@@ -286,22 +405,23 @@ where
         .route("/api/grupos/{id}/imagens/{msg}", get(image))
 }
 
+fn query_i64(query: &str, name: &str) -> Option<i64> {
+    query
+        .split('&')
+        .find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
+        .and_then(|v| v.parse::<i64>().ok())
+}
+
 fn page(query: Option<String>) -> Page {
     let query = query.unwrap_or_default();
-    let value = |name: &str| {
-        query
-            .split('&')
-            .find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
-            .and_then(|v| v.parse::<i64>().ok())
-    };
-    match (value("depois"), value("antes")) {
+    match (query_i64(&query, "depois"), query_i64(&query, "antes")) {
         (Some(id), _) => Page::After(id),
         (None, Some(id)) => Page::Before(id),
         (None, None) => Page::Latest,
     }
 }
 
-/// `GET /api/grupos/{id}/mensagens[?antes=<id>|?depois=<id>]` ->
+/// `GET /api/grupos/{id}/mensagens[?canal=<id>&antes=<id>|depois=<id>]` ->
 /// `{"mensagens": [{id, membro, nick, texto, em, voce}]}`, oldest first.
 async fn read(
     State(contas): State<ContasState>,
@@ -309,18 +429,24 @@ async fn read(
     Path(id): Path<i64>,
     RawQuery(query): RawQuery,
 ) -> Response {
+    let channel = query.as_deref().and_then(|q| query_i64(q, "canal"));
     with_member(contas, &headers, |contas, member| {
-        let (list, me) = contas.group_messages(member, id, page(query))?;
+        let (list, me) = contas.group_channel_messages(member, id, channel, page(query))?;
         Ok(json!({ "mensagens": list.iter().map(|m| m.json(me)).collect::<Vec<_>>() }))
     })
 }
 
 #[derive(Deserialize)]
 struct Write {
+    #[serde(default)]
     texto: String,
+    #[serde(default)]
+    gif: String,
+    #[serde(default)]
+    canal: Option<i64>,
 }
 
-/// `POST /api/grupos/{id}/mensagens {"texto"}` -> the message.
+/// `POST /api/grupos/{id}/mensagens {"texto"|"gif", "canal"?}` -> the message.
 async fn write(
     State(contas): State<ContasState>,
     headers: HeaderMap,
@@ -328,21 +454,27 @@ async fn write(
     Json(body): Json<Write>,
 ) -> Response {
     with_member(contas, &headers, |contas, member| {
-        let (message, me) = contas.send_to_group(member, id, &body.texto)?;
+        let (message, me) = if !body.gif.trim().is_empty() {
+            contas.send_gif_to_group_channel(member, id, body.canal, &body.gif)?
+        } else {
+            contas.send_to_group_channel(member, id, body.canal, &body.texto)?
+        };
         Ok(message.json(me))
     })
 }
 
-/// `POST /api/grupos/{id}/imagens` with the picture's bytes as the body
+/// `POST /api/grupos/{id}/imagens[?canal=<id>]` with the picture's bytes as the body
 /// (JPEG, PNG, GIF or WebP, up to 512 KB) -> the new message.
 async fn upload(
     State(contas): State<ContasState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
+    RawQuery(query): RawQuery,
     body: Bytes,
 ) -> Response {
+    let channel = query.as_deref().and_then(|q| query_i64(q, "canal"));
     with_member(contas, &headers, |contas, member| {
-        let (message, me) = contas.send_image_to_group(member, id, &body)?;
+        let (message, me) = contas.send_image_to_group_channel(member, id, channel, &body)?;
         Ok(message.json(me))
     })
 }
@@ -614,5 +746,105 @@ mod tests {
         assert_eq!(page(Some("antes=12".into())), Page::Before(12));
         assert_eq!(page(Some("depois=7".into())), Page::After(7));
         assert_eq!(page(Some("antesx=3".into())), Page::Latest);
+    }
+
+    #[test]
+    fn members_send_and_see_gifs_only_from_the_service() {
+        let contas = memory("http://nada");
+        let ana = device(1);
+        let group = contas.create_group(&ana, "Turma", "Ana").unwrap();
+
+        let ok = "https://static.klipy.com/ii/abc123/funny.gif";
+        let (sent, _) = contas.send_gif_to_group(&ana, group, ok).unwrap();
+        assert_eq!(sent.gif, ok);
+        assert!(sent.text.is_empty());
+        assert!(!sent.image);
+
+        let (list, _) = contas.group_messages(&ana, group, Page::Latest).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].gif, ok);
+
+        for bad in [
+            "http://static.klipy.com/a.gif",
+            "https://evil.example/a.gif",
+            "https://static.klipy.com/a.png",
+            "https://static.klipy.com/a.gif#p=1,2,3",
+        ] {
+            assert_eq!(
+                contas.send_gif_to_group(&ana, group, bad).unwrap_err(),
+                Problem::BadImage
+            );
+        }
+    }
+
+    #[test]
+    fn multiple_text_channels_keep_messages_separate() {
+        let contas = memory("http://nada");
+        let (ana, beto) = (device(1), device(2));
+        let group = contas.create_group(&ana, "Turma", "Ana").unwrap();
+        let invite = contas.group(&ana, group).unwrap()["convite"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        contas.accept_invite(&beto, &invite, "Beto").unwrap();
+
+        // Starts with one default #geral channel.
+        let canais = contas.group(&ana, group).unwrap()["canais"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(canais.len(), 1);
+        let geral = canais[0]["id"].as_i64().unwrap();
+        assert_eq!(canais[0]["nome"], "geral");
+
+        // Only the owner can create, rename or delete text channels.
+        assert_eq!(
+            contas.add_channel(&beto, group, "memes").unwrap_err(),
+            Problem::NotOwner
+        );
+        assert!(matches!(
+            contas.delete_channel(&ana, group, geral),
+            Err(Problem::Limit(_))
+        ));
+
+        let memes = contas.add_channel(&ana, group, "memes").unwrap();
+        contas
+            .rename_channel(&ana, group, memes, "clipes e memes")
+            .unwrap();
+        let updated = contas.group(&ana, group).unwrap();
+        assert_eq!(updated["canais"][1]["nome"], "clipes e memes");
+
+        // Messages stay isolated per channel.
+        contas
+            .send_to_group_channel(&ana, group, Some(geral), "oi geral")
+            .unwrap();
+        contas
+            .send_to_group_channel(&beto, group, Some(memes), "olha esse clipe")
+            .unwrap();
+
+        let (m_geral, _) = contas
+            .group_channel_messages(&ana, group, Some(geral), Page::Latest)
+            .unwrap();
+        let (m_memes, _) = contas
+            .group_channel_messages(&ana, group, Some(memes), Page::Latest)
+            .unwrap();
+        assert_eq!(m_geral.len(), 1);
+        assert_eq!(m_geral[0].text, "oi geral");
+        assert_eq!(m_memes.len(), 1);
+        assert_eq!(m_memes[0].text, "olha esse clipe");
+
+        // Deleting a channel clears only its own messages.
+        contas.delete_channel(&ana, group, memes).unwrap();
+        assert_eq!(
+            contas
+                .group_channel_messages(&ana, group, Some(memes), Page::Latest)
+                .unwrap_err(),
+            Problem::NoGroup
+        );
+        let (still, _) = contas
+            .group_channel_messages(&ana, group, Some(geral), Page::Latest)
+            .unwrap();
+        assert_eq!(still.len(), 1);
+        assert_eq!(still[0].text, "oi geral");
     }
 }
