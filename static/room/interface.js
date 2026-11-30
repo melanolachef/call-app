@@ -448,6 +448,7 @@ function refresh() {
 
   $('share-long').textContent = localTrack ? 'Parar compartilhamento' : 'Compartilhar tela';
   $('share-switch').hidden = !localTrack;
+  $('share-quality').hidden = !localTrack;
   $('share-short').textContent = localTrack ? 'Parar' : 'Compartilhar';
   $('share').classList.toggle('sharing', !!localTrack);
 

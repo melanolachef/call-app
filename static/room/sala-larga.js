@@ -384,7 +384,7 @@ const fromMenu = (run) => () => {
   setMoreMenu(false);
   run();
 };
-$('more-quality').onclick = fromMenu(() => openSettings('transmissao'));
+$('more-quality').onclick = fromMenu(() => openShareDialog());
 $('more-invite').onclick = fromMenu(invite);
 $('more-chat').onclick = fromMenu(() => $('chat-toggle').click());
 $('more-leave').onclick = fromMenu(() => okToLeave() && goToLobby());
