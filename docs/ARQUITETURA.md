@@ -83,12 +83,14 @@ memória** enquanto a pessoa está lá. Com isso:
   dono). Nada é empurrado: a página pergunta o que há de novo a cada 4 s
   enquanto o chat está na tela (`groupChat` em `static/grupos.js`, usado no
   Início e na sala). Fica no limite de pedidos das mensagens, não no da conta.
-- **Ver outro grupo sem sair da call (#223):** na sala larga (≥ 1200 px),
-  clicar noutro grupo na coluna da esquerda não troca de página: o meio mostra
-  o #geral dele, a direita os membros, e a call continua (o quadro "Voz
-  conectada · sala / grupo" e o botão "Ver call" voltam a ela). Entrar numa
-  sala de voz desse grupo troca de sala levando a voz junto. "Online" é quem
-  está numa call em qualquer sala de grupo (`Rooms::present_keys`).
+- **Ver outro grupo ou o Início sem sair da call (#223):** na sala larga (≥ 1200 px),
+  clicar noutro grupo ou no ícone do Início na coluna da esquerda não troca de
+  página: um grupo mostra o #geral e os membros dele, o Início mostra Amigos e
+  Ativo agora (componentes compartilhados em `static/amigos.js`), e a call
+  continua (o quadro "Voz conectada · sala / grupo" e o botão "Ver call" voltam
+  a ela). Entrar numa sala de voz ou na call de um amigo troca de sala levando
+  a voz junto. "Online" é quem está numa call em qualquer sala de grupo
+  (`Rooms::present_keys`).
 
 ## Protocolo
 

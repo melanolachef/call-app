@@ -87,7 +87,9 @@ async function mediaErrorMessage(err, kind) {
   }
 }
 
-// Another group on screen while the call goes on (sala-larga.js, #223).
-let browsing = null; // its id, or null for the call itself
+// Another group (its id) or the home ('home') on screen while the call goes
+// on (sala-larga.js, #223). null = the call itself.
+const BROWSE_HOME = 'home';
+let browsing = null;
 let browseNow = null; // who is in its rooms (/agora)
 let browseDetail = null; // its members
