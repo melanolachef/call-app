@@ -388,6 +388,8 @@ function setWatch(peer, watch) {
     video.volume = soundVolume;
     video.muted = soundMuted;
     video.play().catch(() => {});
+  } else {
+    closeNativePc(peer);
   }
   send(peer.id, { watch });
   refresh(); // also tells everyone else (broadcastWatching)
@@ -411,6 +413,7 @@ function broadcastWatching() {
 function removePeer(id) {
   const peer = peers.get(id);
   if (!peer) return;
+  closeNativePc(peer);
   peer.pc.close();
   peer.voiceAnalyser = dropAnalyser(peer.voiceAnalyser);
   dropVoiceBoost(peer);

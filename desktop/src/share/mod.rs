@@ -14,7 +14,11 @@ mod sharer;
 #[allow(unused_imports)] // the app doesn't start a share yet; the example does
 pub use sharer::Sharer;
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+#[allow(unused_imports)] // wired into the app in the next step
+pub use cpx_rtc::{Frame, ScreenSender, ShareConfig, SignalEvent, Str0mSender};
 
 /// What to encode. The screen is scaled to `width`×`height`.
 #[derive(Clone, Copy, Debug)]
@@ -36,6 +40,19 @@ pub struct AccessUnit {
     pub rtp_time: u64,
     /// From handing the frame to the encoder until it came out.
     pub encode_latency: Duration,
+}
+
+impl AccessUnit {
+    /// Converts this encoded unit into a `cpx_rtc::Frame` ready to fan out
+    /// to every viewer over `str0m`.
+    pub fn into_frame(self, captured: Instant) -> Frame {
+        Frame {
+            data: Arc::from(self.data),
+            keyframe: self.keyframe,
+            captured,
+            rtp_time_90khz: self.rtp_time,
+        }
+    }
 }
 
 /// Counters for the capture example and, later, the page's quality label.

@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "rtc"]
+
 [package]
 name = "cpx-call-desktop"
 version = "0.6.0"
@@ -8,6 +11,7 @@ description = "CPX Call para Windows: a sala do navegador numa janela própria, 
 # Separate from the server crate: `cargo build` at the repository root and the
 # Dockerfile never compile this.
 [dependencies]
+cpx-rtc = { path = "rtc" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-updater = "2"
 # generate_context! hands the plugins config over as serde_json values.
