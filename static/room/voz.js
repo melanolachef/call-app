@@ -372,6 +372,32 @@ function chime(up) {
   osc.stop(t + 0.45);
 }
 
+// Energetic wake-up poke sound (#267): three quick bright chimes to catch the
+// attention of someone muted or tabbed out. Uses a temporary AudioContext if
+// the user hasn't joined voice yet; stays quiet while deafened.
+function wakeAlarm() {
+  if (voice.deafened) return;
+  const ctx = voice.ctx || (typeof AudioContext === 'function' ? new AudioContext() : null);
+  if (!ctx) return;
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  const t = ctx.currentTime;
+  const notes = [[880, 0], [1175, 0.12], [880, 0.24], [1319, 0.36]];
+  for (const [freq, at] of notes) {
+    const gain = ctx.createGain();
+    gain.connect(ctx.destination);
+    gain.gain.setValueAtTime(0.0001, t + at);
+    gain.gain.exponentialRampToValueAtTime(0.28, t + at + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.14);
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, t + at);
+    osc.connect(gain);
+    osc.start(t + at);
+    osc.stop(t + at + 0.15);
+  }
+  if (ctx !== voice.ctx) setTimeout(() => ctx.close().catch(() => {}), 800);
+}
+
 // Short click so you know you muted, even with a fullscreen game in front
 // (Ctrl+Shift+M): falling for mute, rising for unmute, low double for "Fone".
 // Plays even when deafened: it's your own confirmation, not someone's voice.
