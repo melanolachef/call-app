@@ -244,13 +244,7 @@ window.addEventListener('groups-changed', () => {
 
 // ---------- amigos ----------
 
-let friendPresence = {}; // code -> { nick, room, count, secs } | null
-
-// Name shown for a friend: what you called them, else their nick (kept
-// from the last time they were seen), else the code.
-function friendLabel(friend) {
-  return friend.name || formatFriendCode(friend.code);
-}
+// friendPresence and friendLabel live in amigos.js (shared with the room).
 
 function friendItem(friend) {
   const seen = friendPresence[friend.code];

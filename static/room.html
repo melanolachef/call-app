@@ -439,6 +439,7 @@
       .room-rail { grid-area: rail; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 0; overflow-y: auto; background: var(--bg); }
       .room-rail .rail-logo { position: relative; display: flex; width: 46px; height: 46px; border-radius: 12px; }
       .room-rail .rail-logo img { width: 100%; height: 100%; border-radius: 12px; image-rendering: pixelated; }
+      .room-rail .rail-logo.current::before { content: ''; position: absolute; left: -13px; top: 8px; width: 4px; height: 30px; border-radius: 0 3px 3px 0; background: var(--text); }
       .room-rail .rail-sep { width: 28px; height: 2px; border-radius: 1px; background: var(--raised-2); }
       .room-rail .rail-rooms { display: flex; flex-direction: column; gap: 8px; }
       .room-rail .rail-room, .room-rail .rail-btn { position: relative; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: var(--raised); color: var(--text); font-size: 15px; font-weight: 600; text-decoration: none; transition: border-radius .15s, background .15s; }
@@ -517,15 +518,21 @@
     }
 
 
-    /* ---------- outro grupo na tela, a call continua (sala-larga.js, #223) ---------- */
-    .group-view, .group-members { display: none; }
+    /* ---------- outro grupo ou início na tela, a call continua (sala-larga.js, #223) ---------- */
+    .group-view, .group-members, .home-view, .home-now, .home-side { display: none; }
     .side-cat { display: none; }
     @media (min-width: 1200px) {
       body.browsing .app, body.browsing.chat-collapsed .app { grid-template-columns: 72px 248px minmax(0, 1fr) 240px; grid-template-areas: "rail top view members" "rail side view members" "rail side view members"; }
+      body.browsing-home .app, body.browsing-home.chat-collapsed .app { grid-template-columns: 72px 248px minmax(0, 1fr) 380px; grid-template-areas: "rail side view members" "rail side view members" "rail side view members"; }
       body.browsing .stage, body.browsing .dock, body.browsing .chat, body.browsing .chat-unfold { display: none !important; }
       body.browsing .group-view { grid-area: view; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
       body.browsing .group-view .gchat { flex: 1; }
       body.browsing .group-members { grid-area: members; display: block; min-height: 0; overflow-y: auto; padding: 12px 8px; border-left: 1px solid var(--line); background: var(--frame); }
+      body.browsing-home .topbar, body.browsing-home .group-view, body.browsing-home .group-members { display: none !important; }
+      body.browsing-home .side { padding-top: 12px; }
+      body.browsing-home .home-side { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; }
+      body.browsing-home .home-view { grid-area: view; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+      body.browsing-home .home-now { grid-area: members; display: flex; }
       body.browsing .room-link, body.browsing .top-end, body.browsing #lock-btn, body.browsing #heading-meta, body.browsing #heading-timer { display: none !important; }
       body.browsing-other .side-block:has(#people) { display: none; }
       .side-cat { display: block; padding: 12px 8px 4px; font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .02em; }
@@ -888,6 +895,13 @@
         </div>
       </section>
 
+      <div class="home-side" id="home-side" hidden>
+        <label class="panel-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="home-search" placeholder="Buscar amigo" autocomplete="off" aria-label="Buscar amigo"></label>
+        <button type="button" class="panel-nav" id="home-nav-friends" aria-current="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></svg>Amigos<span class="panel-count mono" id="home-friends-count"></span></button>
+        <h3 class="panel-group" id="home-calls-title" hidden>Salas avulsas</h3>
+        <ul class="panel-calls" id="home-calls"></ul>
+      </div>
+
       <div class="voice-panel" id="voice-panel">
         <span class="vp-text"><strong id="vp-title"></strong><span class="mono" id="vp-sub"></span></span>
         <button type="button" class="btn small ghost" id="vp-back" title="Voltar para as telas e câmeras da call" hidden>Ver call</button>
@@ -958,9 +972,26 @@
       </form>
     </aside>
 
-    <!-- Another group on screen, the call going on (sala-larga.js, #223). -->
+    <!-- Another group or the home on screen, the call going on (sala-larga.js, #223). -->
     <section class="group-view" id="group-view" aria-label="Chat do grupo"></section>
     <aside class="group-members" id="group-members" aria-label="Membros do grupo"></aside>
+    <section class="home-view" id="home-view" aria-label="Amigos">
+      <header class="panel-head">
+        <span class="panel-title-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></svg></span>
+        <h1>Amigos</h1>
+        <span class="panel-tabs" role="tablist">
+          <span class="panel-head-sep" aria-hidden="true"></span>
+          <button type="button" class="panel-tab home-tab" role="tab" data-tab="online" aria-selected="true">Online</button>
+          <button type="button" class="panel-tab home-tab" role="tab" data-tab="todos" aria-selected="false">Todos</button>
+          <button type="button" class="panel-tab panel-tab-add home-tab" role="tab" data-tab="adicionar" aria-selected="false">Adicionar amigo</button>
+        </span>
+      </header>
+      <div class="panel-body" id="home-body"></div>
+    </section>
+    <aside class="panel-now home-now" id="home-now" aria-label="Ativo agora">
+      <h2>Ativo agora</h2>
+      <div class="now-rooms" id="home-now-rooms"></div>
+    </aside>
 
     <footer class="dock">
       <div class="controls" id="controls">

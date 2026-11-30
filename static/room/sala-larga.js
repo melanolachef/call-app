@@ -54,8 +54,10 @@ function renderWideSide(people) {
   const inVoice = people.filter((p) => p.voiceIn).length;
   $('vp-title').textContent = voice.joined ? 'Voz conectada' : 'Voz';
   $('vp-title').classList.toggle('online', voice.joined);
-  // Looking at another group: where the call is, and a way back to it.
-  $('vp-sub').textContent = browsing && here ? `${here.room.nome} / ${here.group.nome}` : inVoice ? `${inVoice} na voz` : 'ninguém na voz';
+  // Looking at another group or the home: where the call is, and a way back.
+  $('vp-sub').textContent = browsing
+    ? (here ? `${here.room.nome} / ${here.group.nome}` : displayRoomName(roomId))
+    : inVoice ? `${inVoice} na voz` : 'ninguém na voz';
   $('vp-back').hidden = !browsing;
   $('vp-join').hidden = voice.joined || myId === null;
   $('vp-leave').hidden = !voice.joined;
@@ -63,21 +65,31 @@ function renderWideSide(people) {
   $('more-chat').textContent = chatVisible() ? 'Esconder chat' : 'Mostrar chat';
 }
 
-// ---------- ver um grupo sem sair da call (#223) ----------
+// ---------- ver um grupo ou o início sem sair da call (#223) ----------
 
-// Like switching servers in Discord: the middle shows the group's text
-// channel, its members on the right, and the call goes on (the voice box
-// takes you back to it). Only on wide screens, where the group rail is.
+// Like switching servers or going to Friends in Discord: the middle shows the
+// group's text channel (or Friends) and the right its members (or Active now),
+// while the call goes on (the voice box takes you back to it). Only on wide
+// screens, where the group rail is.
 // (browsing, browseNow, browseDetail: estado.js, since lateral.js draws first)
 
+function isBrowsingHome() {
+  return browsing === BROWSE_HOME;
+}
+function isBrowsingGroup() {
+  return browsing !== null && browsing !== BROWSE_HOME;
+}
+
 function shownGroup() {
-  if (browsing) return groups.find((g) => g.id === browsing) ?? null;
+  if (isBrowsingHome()) return null;
+  if (isBrowsingGroup()) return groups.find((g) => g.id === browsing) ?? null;
   return groupOfRoom(roomId)?.group ?? null;
 }
 
 function browse(id) {
   const g = groups.find((x) => x.id === id);
   if (!g) return;
+  closeMenu();
   if (browsing !== id) {
     browseNow = null;
     browseDetail = null;
@@ -85,7 +97,9 @@ function browse(id) {
   }
   browsing = id;
   document.body.classList.add('browsing');
+  document.body.classList.remove('browsing-home');
   document.body.classList.toggle('browsing-other', groupOfRoom(roomId)?.group.id !== id);
+  $('home-side').hidden = true;
   groupChat.mount($('group-view'));
   groupChat.open(g);
   refreshBrowse();
@@ -93,20 +107,93 @@ function browse(id) {
   refresh();
 }
 
+let homeTab = 'online'; // or 'todos', 'adicionar'
+let homeSearch = '';
+const HOME_OPTS = {
+  currentRoomId: roomId,
+  onBackToCall: backToCall,
+  onSwitchRoom: okToSwitchRoom,
+};
+
+function browseHome() {
+  closeMenu();
+  groupChat.close();
+  browsing = BROWSE_HOME;
+  browseNow = null;
+  browseDetail = null;
+  document.body.classList.add('browsing', 'browsing-other', 'browsing-home');
+  $('home-side').hidden = false;
+  renderHomeView();
+  updateFriendsHud();
+  updateHudCounts();
+  renderHud();
+  refresh();
+}
+
 function backToCall() {
   if (!browsing) return;
+  closeMenu();
   browsing = null;
   browseNow = null;
   browseDetail = null;
-  document.body.classList.remove('browsing', 'browsing-other');
+  document.body.classList.remove('browsing', 'browsing-other', 'browsing-home');
+  $('home-side').hidden = true;
   groupChat.close();
   renderHud();
   refresh();
 }
 
+function renderHomeView() {
+  if (!isBrowsingHome()) return;
+  const people = collectFriends();
+  const calls = collectCalls(people, hudCounts);
+  const online = people.filter((p) => p.state !== 'off').length;
+  $('home-friends-count').textContent = people.length ? `${online}/${people.length}` : '';
+  const needle = homeSearch.trim().toLowerCase();
+  const loose = orderedRooms().filter((r) => !isGroupRoom(r.id) && (!needle || displayRoomName(r.id).toLowerCase().includes(needle)));
+  $('home-calls-title').hidden = !loose.length;
+  $('home-calls').replaceChildren(...loose.map((room) => {
+    const here = room.id === roomId;
+    const link = el(here ? 'button' : 'a', 'panel-call');
+    if (here) {
+      link.type = 'button';
+      link.onclick = backToCall;
+    } else {
+      link.href = `/room/${room.id}`;
+      link.onclick = (e) => {
+        if (!okToSwitchRoom()) e.preventDefault();
+      };
+    }
+    const icon = el('span', 'panel-room-hash');
+    icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>'; // fixed markup
+    const n = hudCounts[room.id];
+    link.append(icon, el('span', 'panel-call-text ellipsis', displayRoomName(room.id)), el('span', `panel-room-count${n ? ' online' : ''}`, n ? `${n} agora` : 'vazia'));
+    const li = el('li');
+    li.append(link);
+    return li;
+  }));
+  document.querySelectorAll('.home-tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === homeTab)));
+  if (document.activeElement !== $('home-search')) $('home-search').value = homeSearch;
+  renderFriendsPanelBody($('home-body'), {
+    people,
+    tab: homeTab,
+    search: homeSearch,
+    onSearch(value) {
+      homeSearch = value;
+      renderHomeView();
+    },
+    onTab(tab) {
+      homeTab = tab;
+      renderHomeView();
+    },
+    opts: HOME_OPTS,
+  });
+  renderActiveNow($('home-now-rooms'), calls, HOME_OPTS);
+}
+
 async function refreshBrowse() {
+  if (!isBrowsingGroup() || document.hidden) return;
   const id = browsing;
-  if (!id || document.hidden) return;
   const [now, detail] = await Promise.all([
     fetchGroupNow(id),
     browseDetail?.id === id ? browseDetail : groupRequest('GET', `/api/grupos/${id}`).then((r) => (r.ok ? r.data : null)),
@@ -119,9 +206,26 @@ async function refreshBrowse() {
 }
 setInterval(refreshBrowse, 8_000);
 window.addEventListener('groups-changed', () => {
-  if (browsing && !groups.some((g) => g.id === browsing)) backToCall(); // left or deleted
-  else if (browsing) groupChat.open(groups.find((g) => g.id === browsing)); // renamed
+  if (isBrowsingHome()) renderHomeView();
+  else if (isBrowsingGroup() && !groups.some((g) => g.id === browsing)) backToCall(); // left or deleted
+  else if (isBrowsingGroup()) groupChat.open(groups.find((g) => g.id === browsing)); // renamed
 });
+window.addEventListener('account-friends-changed', renderHomeView);
+window.addEventListener('friends-changed', renderHomeView);
+window.addEventListener('friends-presence-changed', renderHomeView);
+onAccountChange(renderHomeView);
+document.querySelectorAll('.home-tab').forEach((b) => (b.onclick = () => {
+  homeTab = b.dataset.tab;
+  renderHomeView();
+}));
+$('home-search').oninput = () => {
+  homeSearch = $('home-search').value;
+  renderHomeView();
+};
+$('home-nav-friends').onclick = () => {
+  if (homeTab === 'adicionar') homeTab = 'online';
+  renderHomeView();
+};
 
 // ---------- canais do grupo (#189, #223) ----------
 
@@ -129,7 +233,7 @@ window.addEventListener('groups-changed', () => {
 // voice channels with who is in each (from the server every few seconds).
 // This room's people are the detailed list right below.
 function roomPeople(id) {
-  const now = browsing ? browseNow : groupNow;
+  const now = isBrowsingGroup() ? browseNow : groupNow;
   return (now?.salas?.[id] ?? []).map((p) => p.nick || 'Alguém');
 }
 
@@ -207,11 +311,15 @@ $('vp-back').onclick = backToCall;
 
 // ---------- coluna de grupos ----------
 
-// One button per group (#189). Another group opens on screen without
-// leaving the call (#223); the call's group gets a green dot meanwhile.
+// One button per group (#189). Another group or the home opens on screen
+// without leaving the call (#223); the call's group gets a green dot meanwhile.
 function renderRoomRail() {
   const callGroup = groupOfRoom(roomId)?.group.id;
   const shown = shownGroup()?.id;
+  const onHome = isBrowsingHome();
+  $('rail-home').classList.toggle('current', onHome);
+  if (onHome) $('rail-home').setAttribute('aria-current', 'page');
+  else $('rail-home').removeAttribute('aria-current');
   $('rail-rooms').replaceChildren(...groups.map((g) => {
     const here = g.id === shown;
     const button = el('button', `rail-room${here ? ' current' : ''}${g.id === callGroup && browsing ? ' voice-here' : ''}`);
@@ -228,11 +336,13 @@ function renderRoomRail() {
     if (count > 0) button.append(el('span', 'rail-badge', String(count)));
     return button;
   }));
+  if (onHome) renderHomeView();
 }
 
 $('rail-home').onclick = (e) => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
-  if (okToLeave()) goToLobby();
+  browseHome();
 };
 $('rail-new').onclick = async () => {
   const name = window.prompt('Nome do grupo novo:', '');
