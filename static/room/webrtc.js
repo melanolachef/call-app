@@ -241,6 +241,8 @@ async function handleSignal(peer, data) {
     handleGif(peer, data);
   } else if ('sound' in data) {
     handleSound(peer, data);
+  } else if ('wake' in data) {
+    handleWake(peer);
   } else if ('voice' in data) {
     const state = data.voice ?? {};
     const was = peer.voiceIn;
