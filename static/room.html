@@ -240,6 +240,13 @@
     .pc-slider output { font: 12px var(--mono); color: var(--muted); }
     .pc-slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--text); }
     .pc-audio-actions { display: flex; align-items: center; gap: 12px; }
+    .pc-move { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+    .pc-move-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--faint); }
+    .pc-move-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .person.draggable { cursor: grab; }
+    .person.draggable:active { cursor: grabbing; }
+    body.dragging-peer .side-room.drop-ready { outline: 1px dashed var(--muted); outline-offset: -1px; }
+    .side-room.drop-target { background: color-mix(in srgb, var(--online) 22%, var(--raised)) !important; color: var(--text) !important; outline: 1px solid var(--online) !important; }
     .pc-audio-actions .link { padding: 0; }
     #pc-mute[aria-pressed="true"] { background: var(--danger-bg); color: var(--danger); }
     .pc-note { margin: 0; font-size: 12px; color: var(--faint); }
@@ -1093,6 +1100,10 @@
         <button class="btn small" id="pc-wake" hidden>🔔 Acordar</button>
         <button class="btn small danger" id="pc-kick" hidden>Expulsar da sala</button>
         <button class="btn small ghost" id="pc-report" hidden>Denunciar</button>
+      </div>
+      <div class="pc-move" id="pc-move" hidden>
+        <span class="pc-move-label">Mover para outra call</span>
+        <div class="pc-move-list" id="pc-move-list"></div>
       </div>
       <div class="pc-audio" id="pc-audio" hidden>
         <label class="pc-slider"><span>Volume da voz</span><output id="pc-voice-value">100%</output>

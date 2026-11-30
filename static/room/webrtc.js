@@ -243,6 +243,8 @@ async function handleSignal(peer, data) {
     handleSound(peer, data);
   } else if ('wake' in data) {
     handleWake(peer);
+  } else if ('move' in data) {
+    handleMove(peer, data.move);
   } else if ('voice' in data) {
     const state = data.voice ?? {};
     const was = peer.voiceIn;

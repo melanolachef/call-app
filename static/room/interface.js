@@ -128,6 +128,39 @@ function handleWake(peer) {
   notify(`${who} está te acordando!`, voice.muted ? 'Desmute o microfone na call.' : 'Volte para a call.', `wake-${peer.id}`);
 }
 
+let draggingPeerId = null;
+
+function otherGroupVoiceRooms() {
+  const here = groupOfRoom(roomId);
+  if (!here || !iOwnTheRoom()) return [];
+  return here.group.salas.filter((s) => s.id !== roomId);
+}
+
+function movePeerToRoom(peerId, targetRoom) {
+  const peer = peers.get(peerId);
+  if (!peer || !targetRoom || !iOwnTheRoom()) return;
+  send(peer.id, { move: targetRoom.id });
+  addSystem(`Você moveu ${displayName(peer)} para ${targetRoom.nome}`);
+  toast(`${displayName(peer)} movido para ${targetRoom.nome}`, 3000);
+}
+
+function handleMove(peer, targetRoomId) {
+  // Only the room owner can move participants, and only to another room of the
+  // exact same group (prevents spoofing or open redirects).
+  if (peer.id !== roomOwner || typeof targetRoomId !== 'string' || targetRoomId === roomId) return;
+  const here = groupOfRoom(roomId);
+  const target = here?.group.salas.find((s) => s.id === targetRoomId);
+  if (!target) return;
+  leavingOnPurpose = true;
+  try {
+    if (voice.joined) sessionStorage.setItem('voz-continua', '1');
+    sessionStorage.setItem('movido-por', JSON.stringify({ by: displayName(peer), room: target.nome }));
+  } catch { /* storage blocked */ }
+  stopShare();
+  stopCamera();
+  location.assign(`/room/${target.id}`);
+}
+
 function openPersonCard(person, anchor) {
   personCardFor = person.id;
   paintBanner($('pc-banner'), person.bannerColor, person.bannerImage);
@@ -144,6 +177,17 @@ function openPersonCard(person, anchor) {
     if (peer) wakePeer(peer);
     closePersonCard();
   };
+  const moveTargets = person.self ? [] : otherGroupVoiceRooms();
+  $('pc-move').hidden = !moveTargets.length;
+  $('pc-move-list').replaceChildren(...moveTargets.map((room) => {
+    const btn = el('button', 'btn small ghost', `🔊 ${room.nome}`);
+    btn.type = 'button';
+    btn.onclick = () => {
+      movePeerToRoom(person.id, room);
+      closePersonCard();
+    };
+    return btn;
+  }));
   $('pc-kick').onclick = () => {
     if (!window.confirm(`Tirar ${person.name} da sala? Ele não consegue voltar enquanto a sala existir.`)) return;
     sendAdmin({ kick: person.id });
@@ -216,6 +260,22 @@ function personRow(person) {
   const li = el('li');
   const row = el('div', 'person');
   clickable(row, person);
+  if (!person.self && otherGroupVoiceRooms().length) {
+    row.draggable = true;
+    row.classList.add('draggable');
+    row.title = `Arraste ${person.name} para outra sala de voz do grupo`;
+    row.ondragstart = (e) => {
+      draggingPeerId = person.id;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(person.id));
+      document.body.classList.add('dragging-peer');
+    };
+    row.ondragend = () => {
+      draggingPeerId = null;
+      document.body.classList.remove('dragging-peer');
+      document.querySelectorAll('.drop-target').forEach((n) => n.classList.remove('drop-target'));
+    };
+  }
   const avatar = el('div', 'avatar');
   avatar.setAttribute('aria-hidden', 'true');
   paintAvatar(avatar, person.name, person.id, person.photo);

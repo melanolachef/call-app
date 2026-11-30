@@ -276,6 +276,27 @@ function sideVoiceRoom(room) {
     link.onclick = (e) => {
       if (!okToSwitchRoom()) e.preventDefault();
     };
+    // Drop target for dragging a participant into another voice room (#266).
+    const sameGroup = groupOfRoom(roomId)?.group.id === shownGroup()?.id;
+    if (sameGroup && iOwnTheRoom()) {
+      link.classList.add('drop-ready');
+      link.ondragover = (e) => {
+        if (draggingPeerId === null) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        link.classList.add('drop-target');
+      };
+      link.ondragleave = () => link.classList.remove('drop-target');
+      link.ondrop = (e) => {
+        if (draggingPeerId === null) return;
+        e.preventDefault();
+        link.classList.remove('drop-target');
+        const id = draggingPeerId;
+        draggingPeerId = null;
+        document.body.classList.remove('dragging-peer');
+        movePeerToRoom(id, room);
+      };
+    }
   }
   const icon = el('span', 'side-room-hash side-room-voice');
   icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>'; // fixed markup
