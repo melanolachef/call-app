@@ -74,89 +74,44 @@ novo ou teste no Pop!_OS. O CI compila e testa o app.
 
 ## Estado atual
 
-_Atualizado em 2026-11-28._
+_Atualizado em 2026-11-30._
 
-- **main = development (#225, 27/11).** Além do que já estava no ar (contas
-  1–4, amigos, mensagens diretas, foto/GIF no chat por P2P, dono da sala,
-  Denunciar + 13+, CSP, limites, `/privacidade`, `/termos`, `/apoiar`), entrou
-  de 26 a 27/11: #201–#207 (Sair sem perguntar, celular ouve mesmo mudo,
-  `open_url`, Ctrl+Shift+D, som de compartilhar, chat ajustável, cards do
-  Discord); grupos com a lógica do Discord e ícone (#209:
-  `GET /api/grupos/{id}/agora`, `?nick=` na WebSocket, voz segue ao trocar de
-  sala via `sessionStorage voz-continua`); trocar a tela sem parar a
-  transmissão (#212, #219); app se atualiza sozinho (#213); GIF no perfil
-  (#214); abrir foto/link no app não tira da call (#217); clicar numa sala do
-  grupo já entra na voz (#220); ver outro grupo sem sair da call, chat do
-  grupo e membros na lateral (#224). Deploy no Fly: confirmar se foi feito
-  depois do #225.
-- **App Windows `app-v0.3.0`** publicado em 27/11 (Latest).
-- **PR aberto #226:** novidades da versão no release do app
-  (`desktop/NOVIDADES.md`, passo novo ao subir a versão).
-- **PRs abertos de 28/11 (CI verde, esperando revisão):** #231 escolher as
-  teclas dos atalhos do microfone e do fone (#228; o lado do app precisa do
-  app 0.4.0: comando `set_shortcuts`) · #232 supressão de ruído por IA
-  (#227; RNNoise em WASM num AudioWorklet, `static/ruido/`, padrão, ~1,5% de
-  um núcleo; CSP com `'wasm-unsafe-eval'`) · #233 chat da sala agrupa
-  mensagens da mesma pessoa · #234 mensagens diretas com foto, agrupadas e
-  separadas por dia (#233 e #234 são parte do #229).
-- **#229, o que falta decidir:** lista de amigos (ação "Mensagem" direto na
-  linha, nome verde), dois jeitos de adicionar amigo (código e @usuário) na
-  mesma tela, o diálogo Amigos repetindo a página Amigos, mensagens diretas
-  em janela (modal) em vez de painel como no Discord, e o Início com conta
-  mostrando "Escolher nick" em vez do nick da conta.
+- **Produção (`main`, app Windows `app-v0.6.0`):** tudo até o #254/#255 (contas,
+  amigos, DMs agrupadas, grupos estilo Discord, supressão de ruído IA Leve/Forte,
+  bandeja, autostart, avisos, overlay no jogo + "no meio da tela", soundpad com
+  atalhos, print no chat do grupo, etapa 1 do compartilhamento nativo na GPU em
+  `desktop/src/share/`).
+- **`development` pronto para PR grande na `main` (30/11):**
+  - Release automático do app Windows no merge na `main` (#256, `.github/workflows/app-windows.yml`).
+  - **Etapa 2 do compartilhamento nativo (#262):** novo crate `desktop/rtc` (`cpx-rtc`, `str0m = "=0.26.0"`, `wincrypto` no Windows / `rust-crypto` no Linux, STUN srflx, BWE em mesh, agrupamento de IDR 500 ms, exemplo `interop.rs` testado ao vivo com Chromium em 720p30 H.264) e recepção `{ native: ... }` em `static/room/webrtc.js`.
+  - **Painel de qualidade ao compartilhar tela (#257 / #263):** modal `#share-dialog` estilo Discord ao clicar em Compartilhar tela (presets, resolução, FPS, Fluidez/Nitidez, switch de som da tela) + botão rápido `720p · 30` na barra durante a transmissão.
+  - **GIF e emoji no chat do grupo (#259 / #264):** coluna `gif` em `group_messages`, seletor de emoji com recentes compartilhados, emojis jumbo e botão GIF (`#gif-picker`) no chat do grupo.
+  - **Vários canais de texto no grupo (#258 / #265):** tabela `group_channels` (`#geral` migrado), CRUD para o dono na lateral e no diálogo do grupo, troca de canal sem sair da call.
+  - **Arrastar / mover participante entre salas de voz (#266):** drag-and-drop na lateral + botões no cartão de perfil (só o dono, só para outra sala do mesmo grupo).
+  - **Botão "Acordar" (#267):** toque de alerta (`wakeAlarm`) + aviso/notificação com cooldown de 10 s, respeitando Fone desligado.
+  - **Som de saída da call (#268):** `chime(false)` no `peer-left` para quem estava na voz e pequeno atraso no `goToLobby` para o toque terminar antes de sair da página.
 - **Testar contas localmente:** `DATABASE_PATH=<arquivo>`,
   `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` com qualquer valor e
   `PUBLIC_URL=http://localhost:3000`; criar usuários e sessões direto no
   SQLite (`token_hash` = SHA-256 do token) e mandar o cookie `cpx_sessao`.
 - **Revisão de segurança de 26/11:** 15 problemas; corrigidos #8, #12 e
-  #13. A lista completa ficou na memória do agente no outro computador; o
-  mais grave é a fila cheia expulsar quem recebe em vez de quem inunda
-  (`rooms.rs`).
+  #13. O mais grave restante é a fila cheia expulsar quem recebe em vez de quem
+  inunda (`rooms.rs`).
 - **Produção sem TURN:** falta pôr `TURN_KEY_ID`/`TURN_KEY_API_TOKEN` (já
   seguro depois do #167; criar alerta de gastos na Cloudflare antes).
-- **Falta testar:** app Windows com a CSP, Android/iPhone reais (o #202 só
-  se confirma num iPhone) e "relay" numa rede que bloqueie P2P.
+- **Falta testar:** build completo do `desktop/` com `wincrypto` no Windows (CI),
+  Android/iPhone reais e "relay" numa rede que bloqueie P2P; confirmar deploy no Fly.
 - **Celular compartilhando tela:** o Safari do iOS 27 tem `getDisplayMedia`
   (iPhone já pode pelo site); Android não (precisaria de app nativo). A
   mensagem em `static/room/inicio.js` diz errado "precisa de HTTPS".
 - **Assinatura do instalador:** falta a inscrição na SignPath (o mantenedor faz).
-- **Branch local `feat/compartilhar-nativo`** (só no Windows principal, ainda
-  não enviada, 139 commits atrás da development): protótipo
-  `desktop/examples/captura.rs` de captura + H.264 na
-  GPU (Windows Graphics Capture → processador de vídeo D3D11 → encoder de
-  hardware do Media Foundation). Medido numa RX 5500 XT: 31 FPS em 720p com
-  4,5% de um núcleo, contra 11,9 FPS e 28,8% do Edge fazendo o mesmo.
 
 ## Próximos passos
 
-0. **Agora:** revisar e mergear #226 e #231–#234; gerar o app 0.4.0 (traz
-   `set_shortcuts`); confirmar o deploy; decidir o resto do #229 (acima);
-   corrigir o resto da revisão de segurança (fila/inundação, pong, sala
-   trancada ao reconectar, TURN por conexão, expulsão); #153 (primeira vez)
-   e #154 (operação).
-1. **Fase 1 do app nativo ("o mais Rust possível"):** ao clicar em
-   "Compartilhar tela" dentro do app, o Rust captura e codifica (protótipo
-   acima) e envia com `str0m` (proposta do estudo em docs/nativo) numa conexão extra por pessoa que assiste,
-   sinalizada pelo mesmo WebSocket (a página faz a ponte). Quem assiste não
-   muda. Ajuste pendente: encoder AMF em VBR de baixa latência (CBR enche o
-   vídeo de NAL de preenchimento).
-   Depois: voz em Rust (cpal + Opus), e por fim interface nativa (Slint ou
-   egui + wgpu) no lugar do WebView2.
-   **Linux (#141) vem por esse caminho:** o WebKitGTK do Ubuntu/Pop não tem
-   WebRTC, então o app Tauri não serve lá; o cliente nativo é escrito para
-   Windows e Linux desde o início (parte comum: WebRTC, sinalização, voz,
-   interface; por sistema: captura/encoder e atalhos globais). Estudo de
-   todas as fases em [docs/nativo/](docs/nativo/).
-2. **Segurança / ECA Digital** (discussão em aberto): a ANPD suspendeu o vídeo
-   do Discord no Brasil em ago/2026 porque a plataforma não vê as transmissões.
-   Proposta: fechar o acesso ao grupo (login do Google + lista), moderação pelo
-   dono da sala, botão "Denunciar" com o que quem denuncia viu, termos/idade;
-   registros mínimos só depois de consulta jurídica.
-3. **Soundpad, depois:** botão no celular, atalhos por som no app Windows.
-4. **Clipes no app** (#103, estudo): buffer dos últimos ~30 s já codificados
-   em RAM sobre o pipeline da fase 1, tecla → MP4 pelo Media Foundation.
-   Medir o custo com jogo rodando antes; se pesar, abandonar.
-5. Ideias registradas: canais fixos do servidor iguais para todos (estilo
-   servidor do Discord). Para devs: quadro
-   colaborativo estilo Excalidraw (#127), código no chat (#128), cartões do
-   GitHub (#129) e apontar sobre a tela compartilhada (#130).
+0. **Agora:** abrir o PR de `development` → `main` e validar o CI (incluindo `App para Windows` com `cpx-rtc`/`wincrypto`); fazer deploy no Fly; avançar na **etapa 3 do compartilhamento nativo** (ligar `Sharer` + `Str0mSender` nos comandos Tauri e ponte da página); corrigir o resto da revisão de segurança (fila/inundação, pong, sala trancada ao reconectar, TURN por conexão, expulsão); #153 (primeira vez) e #154 (operação).
+1. **Fase 1 do app nativo ("o mais Rust possível"):** etapa 1 (captura + H.264 na GPU em `desktop/src/share/`) e etapa 2 (`desktop/rtc` com `str0m` + recepção `{ native: ... }` em `webrtc.js`) prontas. Etapa 3: ligar `Sharer` → `Str0mSender` nos comandos Tauri e na página. Depois: som da tela (process loopback WASAPI), voz em Rust (cpal + Opus) e interface nativa (Slint). **Linux (#141)** vem por esse mesmo caminho (`docs/nativo/`).
+2. **Atividade dos amigos (#260):** desenhar conexões opcionais (Spotify via OAuth, LoL / jogos via detecção local no app Windows) respeitando privacidade e servidor leve.
+3. **Segurança / ECA Digital** (discussão em aberto): fechar acesso ao grupo, moderação, denúncia, termos/idade; registros mínimos só depois de consulta jurídica.
+4. **Soundpad, depois:** botão no celular.
+5. **Clipes no app** (#103, estudo): buffer dos últimos ~30 s já codificados em RAM sobre o pipeline da fase 1, tecla → MP4 pelo Media Foundation.
+6. **Ideias para devs:** quadro colaborativo estilo Excalidraw (#127), código no chat (#128), cartões do GitHub (#129) e apontar sobre a tela compartilhada (#130).
