@@ -82,8 +82,10 @@ function renderSide(people, calls) {
   $('panel-signin').hidden = !account || account.signedIn;
 }
 
+let panelChannel = null; // selected text channel id inside panelGroup
+
 // An open group in the side, like a Discord server's channels: its name
-// (opens "Salas e pessoas"), TEXTO › #geral, SALAS DE VOZ with who is in each.
+// (opens "Salas e pessoas"), TEXTO with its channels (#258), SALAS DE VOZ with who is in each.
 function renderGroupSide(g) {
   const head = el('button', 'gs-head');
   head.type = 'button';
@@ -91,9 +93,59 @@ function renderGroupSide(g) {
   head.append(el('span', null, g.nome));
   head.insertAdjacentHTML('beforeend', PANEL_ICONS.chevron); // fixed markup
   head.onclick = () => openGroup(g.id);
-  const text = el('div', 'gs-title', 'Texto');
-  const general = el('div', 'gs-row current');
-  general.append(el('span', 'hash', '#'), el('span', 'name', 'geral'));
+
+  const activeCh = pickGroupChannel(g, panelChannel);
+  panelChannel = activeCh.id;
+
+  const text = el('div', 'gs-title');
+  text.append(el('span', null, 'Texto'));
+  if (g.dono) {
+    const addText = el('button', 'gs-add');
+    addText.type = 'button';
+    addText.title = 'Criar canal de texto';
+    addText.setAttribute('aria-label', 'Criar canal de texto');
+    addText.innerHTML = PANEL_ICONS.plus; // fixed markup
+    addText.onclick = async () => {
+      const name = window.prompt('Nome do canal de texto novo:');
+      if (!name?.trim()) return;
+      const res = await groupRequest('POST', `/api/grupos/${g.id}/canais`, { nome: name.trim() });
+      if (!res.ok) return toast(res.data.error || 'Não deu para criar o canal.', 4000);
+      const newest = res.data.canais?.[res.data.canais.length - 1];
+      if (newest) panelChannel = newest.id;
+      putGroup(res.data);
+    };
+    text.append(addText);
+  }
+  const channels = groupChannels(g).map((ch) => {
+    const wrap = el('div', 'gs-row-wrap');
+    const row = el('button', `gs-row${ch.id === activeCh.id ? ' current' : ''}`);
+    row.type = 'button';
+    if (ch.id === activeCh.id) row.setAttribute('aria-current', 'page');
+    row.append(el('span', 'hash', '#'), el('span', 'name', ch.nome));
+    row.onclick = () => {
+      panelChannel = ch.id;
+      queuePanel();
+    };
+    wrap.append(row);
+    if (g.dono && ch.id != null) {
+      const edit = el('button', 'gs-edit');
+      edit.type = 'button';
+      edit.title = `Renomear #${ch.nome}`;
+      edit.setAttribute('aria-label', `Renomear ${ch.nome}`);
+      edit.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>'; // fixed markup
+      edit.onclick = async (e) => {
+        e.stopPropagation();
+        const name = window.prompt('Novo nome do canal de texto:', ch.nome);
+        if (!name?.trim()) return;
+        const res = await groupRequest('PUT', `/api/grupos/${g.id}/canais/${ch.id}`, { nome: name.trim() });
+        if (!res.ok) return toast(res.data.error || 'Não deu para renomear.', 4000);
+        putGroup(res.data);
+      };
+      wrap.append(edit);
+    }
+    return wrap;
+  });
+
   const voice = el('div', 'gs-title');
   voice.append(el('span', null, 'Salas de voz'));
   if (g.dono) {
@@ -131,7 +183,7 @@ function renderGroupSide(g) {
     }
     return nodes;
   });
-  $('panel-group-side').replaceChildren(head, text, general, voice, ...rooms);
+  $('panel-group-side').replaceChildren(head, text, ...channels, voice, ...rooms);
 }
 
 // ---------- amigos (shared with sala-larga.js in amigos.js) ----------
@@ -252,7 +304,7 @@ function renderGroupsView() {
       $('panel-body').replaceChildren(chat);
     }
     groupChat.mount(chat);
-    groupChat.open(one);
+    groupChat.open(one, panelChannel);
     return;
   }
   const body = [];
@@ -345,7 +397,9 @@ function renderPanel() {
   $('panel-head-note').hidden = !picked;
   $('panel-members-btn').hidden = !picked;
   $('panel-members-btn').setAttribute('aria-pressed', String(showMembers));
-  $('panel-title').textContent = panelView === 'amigos' ? 'Amigos' : picked ? 'geral' : 'Grupos';
+  const activeCh = picked ? pickGroupChannel(picked, panelChannel) : null;
+  if (picked) panelChannel = activeCh.id;
+  $('panel-title').textContent = panelView === 'amigos' ? 'Amigos' : activeCh ? activeCh.nome : 'Grupos';
   if (picked) $('panel-title-icon').replaceChildren(el('span', 'panel-title-hash', '#'));
   else $('panel-title-icon').innerHTML = panelView === 'amigos' ? PANEL_ICONS.friends : PANEL_ICONS.rooms; // fixed markup
   $('panel-tabs').hidden = panelView !== 'amigos';
