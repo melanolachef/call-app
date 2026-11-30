@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 
 use super::grupos::{db_err, no_member, with_member, Member};
 use super::mensagens::{clean_text, KEEP_SECS};
+use super::perfil::chat_gif_url;
 use super::{now, off, Contas, ContasState, Problem};
 
 /// Messages per page (older ones on scroll), and at most this many new ones
@@ -54,6 +55,8 @@ pub struct GroupMessage {
     pub at: i64,
     /// It carries a picture (`GET .../imagens/{id}`).
     pub image: bool,
+    /// Animated GIF URL from the picker service, if any.
+    pub gif: String,
 }
 
 impl GroupMessage {
@@ -65,6 +68,7 @@ impl GroupMessage {
             "texto": self.text,
             "em": self.at,
             "imagem": self.image,
+            "gif": self.gif,
             "voce": self.member == me,
         })
     }
@@ -127,6 +131,44 @@ impl Contas {
             text,
             at,
             image: false,
+            gif: String::new(),
+        };
+        Ok((message, me))
+    }
+
+    /// Posts a GIF from the picker service in the group's channel.
+    pub fn send_gif_to_group(
+        &self,
+        member: &Member,
+        group: i64,
+        gif: &str,
+    ) -> Result<(GroupMessage, i64), Problem> {
+        let (me, nick) = self.me_in_group(member, group)?;
+        let gif = gif.trim();
+        if !chat_gif_url(gif) {
+            return Err(Problem::BadImage);
+        }
+        let at = now();
+        let db = self.db();
+        db.execute(
+            "DELETE FROM group_messages WHERE created_at < ?1",
+            params![at - KEEP_SECS],
+        )
+        .map_err(db_err)?;
+        db.execute(
+            "INSERT INTO group_messages (group_id, member, nick, body, created_at, gif)
+             VALUES (?1, ?2, ?3, '', ?4, ?5)",
+            params![group, me, nick, at, gif],
+        )
+        .map_err(db_err)?;
+        let message = GroupMessage {
+            id: db.last_insert_rowid(),
+            member: me,
+            nick,
+            text: String::new(),
+            at,
+            image: false,
+            gif: gif.to_owned(),
         };
         Ok((message, me))
     }
@@ -176,6 +218,7 @@ impl Contas {
             text: String::new(),
             at,
             image: true,
+            gif: String::new(),
         };
         Ok((message, me))
     }
@@ -217,7 +260,7 @@ impl Contas {
         let db = self.db();
         let mut stmt = db
             .prepare(&format!(
-                "SELECT id, member, nick, body, created_at, image IS NOT NULL FROM group_messages
+                "SELECT id, member, nick, body, created_at, image IS NOT NULL, gif FROM group_messages
                  WHERE group_id = ?1 AND created_at >= ?3 AND {sql} LIMIT ?4"
             ))
             .map_err(db_err)?;
@@ -230,6 +273,7 @@ impl Contas {
                     text: r.get(3)?,
                     at: r.get(4)?,
                     image: r.get(5)?,
+                    gif: r.get(6)?,
                 })
             })
             .map_err(db_err)?
@@ -317,10 +361,13 @@ async fn read(
 
 #[derive(Deserialize)]
 struct Write {
+    #[serde(default)]
     texto: String,
+    #[serde(default)]
+    gif: String,
 }
 
-/// `POST /api/grupos/{id}/mensagens {"texto"}` -> the message.
+/// `POST /api/grupos/{id}/mensagens {"texto"}` or `{"gif"}` -> the message.
 async fn write(
     State(contas): State<ContasState>,
     headers: HeaderMap,
@@ -328,7 +375,11 @@ async fn write(
     Json(body): Json<Write>,
 ) -> Response {
     with_member(contas, &headers, |contas, member| {
-        let (message, me) = contas.send_to_group(member, id, &body.texto)?;
+        let (message, me) = if !body.gif.trim().is_empty() {
+            contas.send_gif_to_group(member, id, &body.gif)?
+        } else {
+            contas.send_to_group(member, id, &body.texto)?
+        };
         Ok(message.json(me))
     })
 }
@@ -614,5 +665,34 @@ mod tests {
         assert_eq!(page(Some("antes=12".into())), Page::Before(12));
         assert_eq!(page(Some("depois=7".into())), Page::After(7));
         assert_eq!(page(Some("antesx=3".into())), Page::Latest);
+    }
+
+    #[test]
+    fn members_send_and_see_gifs_only_from_the_service() {
+        let contas = memory("http://nada");
+        let ana = device(1);
+        let group = contas.create_group(&ana, "Turma", "Ana").unwrap();
+
+        let ok = "https://static.klipy.com/ii/abc123/funny.gif";
+        let (sent, _) = contas.send_gif_to_group(&ana, group, ok).unwrap();
+        assert_eq!(sent.gif, ok);
+        assert!(sent.text.is_empty());
+        assert!(!sent.image);
+
+        let (list, _) = contas.group_messages(&ana, group, Page::Latest).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].gif, ok);
+
+        for bad in [
+            "http://static.klipy.com/a.gif",
+            "https://evil.example/a.gif",
+            "https://static.klipy.com/a.png",
+            "https://static.klipy.com/a.gif#p=1,2,3",
+        ] {
+            assert_eq!(
+                contas.send_gif_to_group(&ana, group, bad).unwrap_err(),
+                Problem::BadImage
+            );
+        }
     }
 }

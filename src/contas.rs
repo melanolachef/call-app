@@ -148,6 +148,9 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE group_messages ADD COLUMN image BLOB;
     ALTER TABLE group_messages ADD COLUMN image_type TEXT NOT NULL DEFAULT '';
 ",
+    "
+    ALTER TABLE group_messages ADD COLUMN gif TEXT NOT NULL DEFAULT '';
+",
 ];
 
 pub struct Google {
