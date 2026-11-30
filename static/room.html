@@ -331,6 +331,7 @@
     .quality-btn { gap: 6px; padding: 0 10px 0 12px; border: 1px solid var(--border); font-size: 13px; }
     .quality-btn svg { width: 14px; height: 14px; color: var(--muted); }
     .quality-btn[aria-expanded="true"] { background: var(--raised); }
+    .share-q-btn { width: auto; padding: 0 10px; font-size: 12px; white-space: nowrap; }
     .quality-pop { position: fixed; z-index: 9; width: min(360px, calc(100vw - 16px)); padding: 12px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
     .quality-pop h2 { margin: 0; font-size: 13px; font-weight: 600; }
     .q-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
@@ -347,6 +348,12 @@
     .q-cost { margin: 0; font-size: 11px; color: var(--muted); }
     .q-cost.warn { color: var(--warn); }
     .quality-pop > .q-note { margin: 0; font-size: 11px; color: var(--faint); }
+    .share-dialog { width: min(440px, calc(100vw - 24px)); }
+    .sd-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .sd-head h2 { margin: 0; font-size: 16px; }
+    .sd-sub { margin: 2px 0 0; font-size: 12px; }
+    .sd-quality { display: flex; flex-direction: column; gap: 10px; }
+    .sd-quality .q-note { margin: 0; font-size: 11px; color: var(--faint); }
 
     .react-pop { position: fixed; z-index: 9; display: grid; grid-template-columns: repeat(6, 40px); gap: 4px; padding: 8px; box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
     .react-choice { width: 40px; height: 40px; border-radius: var(--r-md); background: transparent; font-size: 22px; line-height: 1; }
@@ -1009,6 +1016,7 @@
           <span class="long" id="share-long">Compartilhar tela</span><span class="short" id="share-short">Compartilhar</span>
         </button>
         <button type="button" class="ctl" id="share-switch" title="Trocar a tela compartilhada (outra janela ou monitor), sem parar" aria-label="Trocar a tela compartilhada" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg></button>
+        <button type="button" class="ctl share-q-btn mono" id="share-quality" title="Mudar resolução, FPS ou prioridade ao vivo" hidden></button>
         <button class="ctl quality-btn" id="quality-btn" aria-haspopup="true" aria-expanded="false"><span class="q-label mono"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
         <span class="ctl-sep" aria-hidden="true"></span>
         <button class="ctl" id="invite-bar" title="Copiar o convite da sala">Convidar</button>
@@ -1136,6 +1144,27 @@
       <label class="field"><span class="muted">Volume das vozes</span><input type="range" id="vs-volume" min="0" max="1" step="0.05"></label>
       <button class="btn primary">Pronto</button>
     </form>
+  </dialog>
+
+  <dialog id="share-dialog" class="share-dialog" aria-labelledby="sd-title">
+    <div class="dialog-body">
+      <div class="sd-head">
+        <div>
+          <h2 id="sd-title">Compartilhar tela</h2>
+          <p class="muted sd-sub mono" id="sd-summary"></p>
+        </div>
+        <button type="button" class="icon-btn" id="sd-close" aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="sd-quality" id="sd-quality"></div>
+      <label class="switch-row" id="sd-audio-row">
+        <span>Compartilhar som da tela</span>
+        <input type="checkbox" role="switch" id="sd-audio">
+      </label>
+      <div class="actions">
+        <button type="button" class="btn ghost" id="sd-cancel">Cancelar</button>
+        <button type="button" class="btn primary" id="sd-go">Escolher tela e transmitir</button>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="sound-editor" aria-labelledby="se-title">
