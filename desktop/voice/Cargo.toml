@@ -1,0 +1,9 @@
+[package]
+name = "cpx-voice"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Motor de voz nativo em Rust: jitter buffer adaptativo, mixer multi-peer, VAD, soundpad, supressão de ruído e E/S de áudio"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
