@@ -8,8 +8,10 @@
 //! target, and PLI/FIR keyframe requests are coalesced to at most 1 per 500 ms.
 
 mod bitrate;
+pub mod mesh;
 mod session;
 pub mod stun;
+pub mod turn;
 mod viewer;
 
 use std::collections::BTreeMap;
@@ -20,10 +22,13 @@ use std::time::{Duration, Instant};
 use str0m::crypto::{self, CryptoProvider};
 
 use crate::bitrate::{BitrateController, KeyframeCoalescer};
+use crate::turn::ResolvedTurn;
 use crate::viewer::{Viewer, ViewerParams};
 
 pub use crate::bitrate::KEYFRAME_MIN_GAP;
-pub use crate::session::{FramePusher, ShareSession};
+pub use crate::mesh::{MeshConfig, MeshEvent, MeshRtc, TrackKind, VideoCodec};
+pub use crate::session::{AudioPusher, FramePusher, ShareSession};
+pub use crate::turn::TurnServer;
 
 /// Configuration for a native screen sharing session.
 #[derive(Clone, Debug)]
@@ -34,8 +39,12 @@ pub struct ShareConfig {
     pub min_bitrate: u32,
     /// Maximum bitrate ceiling from the quality box, in bits per second.
     pub max_bitrate: u32,
+    /// Include an Opus stereo 48 kHz sendonly audio track alongside video.
+    pub enable_audio: bool,
     /// STUN server URLs from the room's ICE config (e.g. `stun:stun.l.google.com:19302`).
     pub stun_servers: Vec<String>,
+    /// Optional UDP TURN servers from the room's ICE config.
+    pub turn_servers: Vec<TurnServer>,
     /// Override host IPv4 (useful in tests); `None` auto-discovers the primary LAN IP.
     pub host_ip: Option<Ipv4Addr>,
 }
@@ -46,7 +55,9 @@ impl Default for ShareConfig {
             initial_bitrate: 2_500_000,
             min_bitrate: 400_000,
             max_bitrate: 4_000_000,
+            enable_audio: false,
             stun_servers: vec!["stun:stun.l.google.com:19302".to_owned()],
+            turn_servers: Vec::new(),
             host_ip: None,
         }
     }
@@ -60,6 +71,15 @@ pub struct Frame {
     pub captured: Instant,
     /// Capture timestamp in 90 kHz RTP clock units since sharing started.
     pub rtp_time_90khz: u64,
+}
+
+/// One encoded Opus audio frame (48 kHz, typically 20 ms = 960 RTP ticks).
+#[derive(Clone, Debug)]
+pub struct AudioPacket {
+    pub data: Arc<[u8]>,
+    pub captured: Instant,
+    /// Capture timestamp in 48 kHz RTP clock units since sharing started.
+    pub rtp_time_48khz: u64,
 }
 
 /// Outbound signaling messages and encoder control events.
@@ -97,6 +117,7 @@ pub trait ScreenSender {
     fn accept_answer(&mut self, peer_id: u64, sdp: &str) -> Result<(), String>;
     fn add_remote_candidate(&mut self, peer_id: u64, candidate: &str);
     fn push_frame(&mut self, frame: &Frame);
+    fn push_audio(&mut self, packet: &AudioPacket);
     fn set_bitrate_bounds(&mut self, min_bitrate: u32, max_bitrate: u32);
     fn poll(&mut self, now: Instant) -> (Vec<SignalEvent>, Instant);
 }
@@ -106,6 +127,8 @@ pub struct Str0mSender {
     crypto: Arc<CryptoProvider>,
     host_ip: Ipv4Addr,
     stun_addrs: Vec<SocketAddr>,
+    turn_servers: Vec<ResolvedTurn>,
+    enable_audio: bool,
     initial_bitrate: u32,
     min_bitrate: u32,
     max_bitrate: u32,
@@ -125,6 +148,11 @@ impl Str0mSender {
             .iter()
             .filter_map(|u| stun::resolve_stun_server(u))
             .collect();
+        let turn_servers = config
+            .turn_servers
+            .iter()
+            .filter_map(turn::resolve_turn_server)
+            .collect();
         let bitrate = BitrateController::new(
             config.initial_bitrate,
             config.min_bitrate,
@@ -134,6 +162,8 @@ impl Str0mSender {
             crypto,
             host_ip,
             stun_addrs,
+            turn_servers,
+            enable_audio: config.enable_audio,
             initial_bitrate: config.initial_bitrate,
             min_bitrate: config.min_bitrate,
             max_bitrate: config.max_bitrate,
@@ -172,7 +202,9 @@ impl ScreenSender for Str0mSender {
                 initial_bitrate: self.initial_bitrate,
                 min_bitrate: self.min_bitrate,
                 max_bitrate: self.max_bitrate,
+                enable_audio: self.enable_audio,
                 stun_addrs: &self.stun_addrs,
+                turn_servers: &self.turn_servers,
             },
             now,
         )?;
@@ -227,6 +259,18 @@ impl ScreenSender for Str0mSender {
         for viewer in self.viewers.values_mut() {
             let mut local = Vec::new();
             viewer.push_frame(frame, &mut local);
+            viewer.to_signal_events(local, &mut self.pending_events, &mut need_kf);
+        }
+        if need_kf {
+            self.keyframes.request();
+        }
+    }
+
+    fn push_audio(&mut self, packet: &AudioPacket) {
+        let mut need_kf = false;
+        for viewer in self.viewers.values_mut() {
+            let mut local = Vec::new();
+            viewer.push_audio(packet, &mut local);
             viewer.to_signal_events(local, &mut self.pending_events, &mut need_kf);
         }
         if need_kf {
@@ -454,6 +498,106 @@ mod tests {
             "expected Unsupported when peer has no H.264, got {evs:?}"
         );
         assert_eq!(sender.viewer_count(), 0);
+    }
+
+    #[test]
+    fn delivers_h264_video_and_opus_audio_together() {
+        let now = Instant::now();
+        let mut sender = Str0mSender::new(ShareConfig {
+            enable_audio: true,
+            stun_servers: Vec::new(),
+            host_ip: Some(Ipv4Addr::LOCALHOST),
+            ..ShareConfig::default()
+        });
+        sender.add_viewer(11, now).expect("add viewer");
+        let (events, _) = sender.poll(now);
+        let offer_sdp = events
+            .iter()
+            .find_map(|e| match e {
+                SignalEvent::Offer { peer_id: 11, sdp } => Some(sdp.clone()),
+                _ => None,
+            })
+            .expect("offer emitted");
+        assert!(offer_sdp.contains("m=video"));
+        assert!(offer_sdp.contains("m=audio"));
+        assert!(offer_sdp.contains("opus/48000/2"));
+
+        let crypto = Arc::new(crypto::from_feature_flags());
+        let recv_sock =
+            UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)).unwrap();
+        recv_sock.set_nonblocking(true).unwrap();
+        let recv_addr = recv_sock.local_addr().unwrap();
+        let mut recv_rtc = Rtc::builder().set_crypto_provider(crypto).build(now);
+        recv_rtc
+            .add_local_candidate(Candidate::host(recv_addr, str0m::net::Protocol::Udp).unwrap());
+        drain_recv(&mut recv_rtc, &recv_sock, &mut false, &mut Vec::new());
+
+        let offer = SdpOffer::from_sdp_string(&offer_sdp).unwrap();
+        let answer = recv_rtc.sdp_api().accept_offer(offer).unwrap();
+        drain_recv(&mut recv_rtc, &recv_sock, &mut false, &mut Vec::new());
+        sender.accept_answer(11, &answer.to_sdp_string()).unwrap();
+
+        let mut sender_connected = false;
+        let mut recv_connected = false;
+        let mut received = Vec::new();
+        let mut buf = [0u8; 2048];
+        let mut pushed = false;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let fake_idr: Arc<[u8]> = Arc::from(
+            [
+                0, 0, 0, 1, 0x67, 0x42, 0xE0, 0x1F, 0xDA, 0x05, 0x07, 0xE4, 0, 0, 0, 1, 0x68, 0xCE,
+                0x3C, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x84, 0x00, 0x11, 0x22,
+            ]
+            .as_slice(),
+        );
+        // Valid 3-byte Opus silence TOC frame.
+        let opus_silence: Arc<[u8]> = Arc::from([0xF8u8, 0xFF, 0xFE].as_slice());
+
+        while Instant::now() < deadline && received.len() < 2 {
+            let t = Instant::now();
+            let (evs, _) = sender.poll(t);
+            for ev in evs {
+                if matches!(ev, SignalEvent::Connected { peer_id: 11 }) {
+                    sender_connected = true;
+                }
+            }
+            while let Ok((n, src)) = recv_sock.recv_from(&mut buf) {
+                if let Ok(r) = Receive::new(str0m::net::Protocol::Udp, src, recv_addr, &buf[..n]) {
+                    let _ = recv_rtc.handle_input(Input::Receive(t, r));
+                    drain_recv(
+                        &mut recv_rtc,
+                        &recv_sock,
+                        &mut recv_connected,
+                        &mut received,
+                    );
+                }
+            }
+            let _ = recv_rtc.handle_input(Input::Timeout(t));
+            drain_recv(
+                &mut recv_rtc,
+                &recv_sock,
+                &mut recv_connected,
+                &mut received,
+            );
+
+            if sender_connected && recv_connected && !pushed {
+                sender.push_frame(&Frame {
+                    data: fake_idr.clone(),
+                    keyframe: true,
+                    captured: t,
+                    rtp_time_90khz: 3000,
+                });
+                sender.push_audio(&AudioPacket {
+                    data: opus_silence.clone(),
+                    captured: t,
+                    rtp_time_48khz: 960,
+                });
+                pushed = true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(received.len() >= 2, "expected both video and audio packets");
     }
 
     fn drain_recv(

@@ -11,7 +11,7 @@ function cleanShareInfo(data) {
 function createPeer(id, initiator) {
   const pc = new RTCPeerConnection({ iceServers });
   const peer = {
-    id, nick: '', photo: '', pc, nativePc: null, nativeVideo: null,
+    id, nick: '', photo: '', pc, nativePc: null, nativeVideo: null, nativeAudio: null,
     transceiver: null, audioTransceiver: null, voiceTransceiver: null,
     camTransceiver: null, camOn: false, camWantsMe: false, iWantCam: false, camVideo: buildCamVideo(),
     voiceIn: false, voiceMuted: false, voiceAudio: null, voiceAnalyser: null, speaking: false,
@@ -142,18 +142,20 @@ function attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver
 // <video>, always keeping the shared screen audio track attached.
 function attachScreenStream(peer) {
   const video = peer.nativeVideo || peer.transceiver?.receiver.track || null;
+  const audio = peer.nativeAudio || peer.audioTransceiver?.receiver.track || null;
   const tracks = [];
   if (video) tracks.push(video);
-  if (peer.audioTransceiver) tracks.push(peer.audioTransceiver.receiver.track);
+  if (audio) tracks.push(audio);
   peer.screen.video.srcObject = tracks.length ? new MediaStream(tracks) : null;
   if (peer.iWatch && tracks.length) peer.screen.video.play().catch(() => {});
 }
 
 function closeNativePc(peer) {
-  if (!peer.nativePc && !peer.nativeVideo) return;
+  if (!peer.nativePc && !peer.nativeVideo && !peer.nativeAudio) return;
   const npc = peer.nativePc;
   peer.nativePc = null;
   peer.nativeVideo = null;
+  peer.nativeAudio = null;
   try { npc?.close(); } catch { /* already closed */ }
   attachScreenStream(peer);
 }
@@ -179,8 +181,10 @@ async function handleNativeSignal(peer, msg) {
       }
     };
     npc.ontrack = (e) => {
-      if (peer.nativePc !== npc || e.track.kind !== 'video') return;
-      peer.nativeVideo = e.track;
+      if (peer.nativePc !== npc) return;
+      if (e.track.kind === 'video') peer.nativeVideo = e.track;
+      else if (e.track.kind === 'audio') peer.nativeAudio = e.track;
+      else return;
       attachScreenStream(peer);
       refresh();
     };

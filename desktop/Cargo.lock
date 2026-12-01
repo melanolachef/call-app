@@ -819,6 +819,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpx-core"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "http",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tungstenite",
+ "url",
+]
+
+[[package]]
 name = "cpx-rtc"
 version = "0.1.0"
 dependencies = [

@@ -11,11 +11,14 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::{Frame, ScreenSender, ShareConfig, SignalEvent, Str0mSender};
+use crate::{AudioPacket, Frame, ScreenSender, ShareConfig, SignalEvent, Str0mSender};
 
 /// Maximum non-keyframe frames allowed in flight between the GPU capture
 /// thread and the WebRTC sender thread before newer P-frames are dropped.
 const MAX_QUEUED_FRAMES: usize = 2;
+
+/// Maximum encoded audio packets queued before older ones are skipped.
+const MAX_QUEUED_AUDIO: usize = 8;
 
 /// Poll cap while at least one viewer is active, so non-blocking UDP sockets
 /// read STUN, ICE, TWCC and NACK packets promptly.
@@ -32,7 +35,35 @@ enum SessionInput {
     AddCandidate { peer_id: u64, candidate: String },
     SetBitrateBounds { min_bitrate: u32, max_bitrate: u32 },
     Frame(Frame),
+    Audio(AudioPacket),
     Stop,
+}
+
+/// Non-blocking handle handed to the audio encoder thread to feed Opus frames
+/// into a running [`ShareSession`].
+#[derive(Clone)]
+pub struct AudioPusher {
+    tx: Sender<SessionInput>,
+    queued_audio: Arc<AtomicUsize>,
+    active_viewers: Arc<AtomicUsize>,
+}
+
+impl AudioPusher {
+    /// Enqueues an Opus audio packet without blocking the capture thread.
+    pub fn push(&self, packet: AudioPacket) -> bool {
+        if self.active_viewers.load(Ordering::Relaxed) == 0 {
+            return false;
+        }
+        if self.queued_audio.load(Ordering::Relaxed) >= MAX_QUEUED_AUDIO {
+            return false;
+        }
+        self.queued_audio.fetch_add(1, Ordering::Relaxed);
+        if self.tx.send(SessionInput::Audio(packet)).is_err() {
+            self.queued_audio.fetch_sub(1, Ordering::Relaxed);
+            return false;
+        }
+        true
+    }
 }
 
 /// Non-blocking handle handed to the capture/encoder thread to feed H.264
@@ -69,6 +100,7 @@ impl FramePusher {
 pub struct ShareSession {
     tx: Sender<SessionInput>,
     queued_frames: Arc<AtomicUsize>,
+    queued_audio: Arc<AtomicUsize>,
     active_viewers: Arc<AtomicUsize>,
     thread: Option<JoinHandle<()>>,
 }
@@ -90,18 +122,21 @@ impl ShareSession {
     ) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
         let queued_frames = Arc::new(AtomicUsize::new(0));
+        let queued_audio = Arc::new(AtomicUsize::new(0));
         let active_viewers = Arc::new(AtomicUsize::new(sender.viewer_count()));
         let thread = {
             let queued = queued_frames.clone();
+            let audio_q = queued_audio.clone();
             let viewers = active_viewers.clone();
             std::thread::Builder::new()
                 .name("cpx-rtc-session".to_owned())
-                .spawn(move || run_loop(sender, rx, queued, viewers, on_event))
+                .spawn(move || run_loop(sender, rx, queued, audio_q, viewers, on_event))
                 .map_err(|e| format!("não deu para iniciar o envio WebRTC: {e}"))?
         };
         Ok(Self {
             tx,
             queued_frames,
+            queued_audio,
             active_viewers,
             thread: Some(thread),
         })
@@ -112,6 +147,15 @@ impl ShareSession {
         FramePusher {
             tx: self.tx.clone(),
             queued_frames: self.queued_frames.clone(),
+            active_viewers: self.active_viewers.clone(),
+        }
+    }
+
+    /// Returns a cloneable, non-blocking handle for pushing encoded Opus audio.
+    pub fn audio_pusher(&self) -> AudioPusher {
+        AudioPusher {
+            tx: self.tx.clone(),
+            queued_audio: self.queued_audio.clone(),
             active_viewers: self.active_viewers.clone(),
         }
     }
@@ -163,6 +207,7 @@ fn run_loop<S: ScreenSender>(
     mut sender: S,
     inbox: mpsc::Receiver<SessionInput>,
     queued_frames: Arc<AtomicUsize>,
+    queued_audio: Arc<AtomicUsize>,
     active_viewers: Arc<AtomicUsize>,
     mut on_event: impl FnMut(SignalEvent),
 ) {
@@ -173,6 +218,7 @@ fn run_loop<S: ScreenSender>(
                 &mut sender,
                 input,
                 &queued_frames,
+                &queued_audio,
                 &active_viewers,
                 &mut on_event,
             ) {
@@ -203,6 +249,7 @@ fn run_loop<S: ScreenSender>(
                     &mut sender,
                     input,
                     &queued_frames,
+                    &queued_audio,
                     &active_viewers,
                     &mut on_event,
                 ) {
@@ -220,6 +267,7 @@ fn handle_input<S: ScreenSender>(
     sender: &mut S,
     input: SessionInput,
     queued_frames: &AtomicUsize,
+    queued_audio: &AtomicUsize,
     active_viewers: &AtomicUsize,
     on_event: &mut impl FnMut(SignalEvent),
 ) -> bool {
@@ -260,6 +308,11 @@ fn handle_input<S: ScreenSender>(
         SessionInput::Frame(frame) => {
             queued_frames.fetch_sub(1, Ordering::Relaxed);
             sender.push_frame(&frame);
+            false
+        }
+        SessionInput::Audio(packet) => {
+            queued_audio.fetch_sub(1, Ordering::Relaxed);
+            sender.push_audio(&packet);
             false
         }
         SessionInput::Stop => true,
@@ -381,6 +434,7 @@ mod tests {
                 max_bitrate: 4_000_000,
                 stun_servers: Vec::new(),
                 host_ip: Some(Ipv4Addr::LOCALHOST),
+                ..ShareConfig::default()
             },
             move |ev| {
                 let _ = ev_tx.send(ev);

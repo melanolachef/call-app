@@ -690,6 +690,20 @@ function nativeStunServers() {
   return urls;
 }
 
+function nativeTurnServers() {
+  const turns = [];
+  for (const server of iceServers) {
+    if (!server?.username || !server?.credential) continue;
+    const list = Array.isArray(server?.urls) ? server.urls : server?.urls ? [server.urls] : [];
+    for (const u of list) {
+      if (typeof u === 'string' && u.startsWith('turn:') && !u.includes('transport=tcp')) {
+        turns.push({ url: u, username: server.username, credential: server.credential });
+      }
+    }
+  }
+  return turns;
+}
+
 function nativeShareOptions() {
   const caps = currentCaps();
   const maxBitrate = qualityBitrate(caps.maxHeight, caps.fps);
@@ -701,6 +715,7 @@ function nativeShareOptions() {
     minBitrate,
     maxBitrate,
     stunServers: nativeStunServers(),
+    turnServers: nativeTurnServers(),
   };
 }
 

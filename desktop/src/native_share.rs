@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(windows)]
 use std::time::Instant;
 
-use cpx_rtc::SignalEvent;
 #[cfg(windows)]
 use cpx_rtc::{ShareConfig, ShareSession};
+use cpx_rtc::{SignalEvent, TurnServer};
 use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 
 #[cfg(windows)]
@@ -64,6 +64,7 @@ struct ShareOptions {
     min_bitrate: u32,
     max_bitrate: u32,
     stun_servers: Vec<String>,
+    turn_servers: Vec<TurnServer>,
 }
 
 fn parse_options(value: &serde_json::Value) -> ShareOptions {
@@ -89,6 +90,22 @@ fn parse_options(value: &serde_json::Value) -> ShareOptions {
                 .collect()
         })
         .unwrap_or_default();
+    let turn_servers = value
+        .get("turnServers")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| {
+                    Some(TurnServer {
+                        url: v.get("url")?.as_str()?.to_owned(),
+                        username: v.get("username")?.as_str()?.to_owned(),
+                        credential: v.get("credential")?.as_str()?.to_owned(),
+                    })
+                })
+                .take(4)
+                .collect()
+        })
+        .unwrap_or_default();
     ShareOptions {
         height,
         fps,
@@ -96,6 +113,7 @@ fn parse_options(value: &serde_json::Value) -> ShareOptions {
         min_bitrate,
         max_bitrate,
         stun_servers,
+        turn_servers,
     }
 }
 
@@ -205,7 +223,9 @@ fn start_windows<R: Runtime>(
             initial_bitrate: opts.bitrate,
             min_bitrate: opts.min_bitrate,
             max_bitrate: opts.max_bitrate,
+            enable_audio: false,
             stun_servers: opts.stun_servers,
+            turn_servers: opts.turn_servers,
             host_ip: None,
         },
         move |event| match event {

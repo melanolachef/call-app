@@ -12,12 +12,13 @@ use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpPendingOffer};
 use str0m::crypto::CryptoProvider;
 use str0m::format::Codec;
-use str0m::media::{Direction, MediaKind, MediaTime, Mid, Pt};
+use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid, Pt};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcError};
 
 use crate::stun::{self, TransactionId};
-use crate::{Frame, SignalEvent};
+use crate::turn::{ResolvedTurn, TurnClient, TurnEvent};
+use crate::{AudioPacket, Frame, SignalEvent};
 
 /// Events emitted by a single `Viewer` up to `Str0mSender`.
 #[derive(Debug)]
@@ -34,9 +35,12 @@ pub(crate) struct Viewer {
     socket: UdpSocket,
     local_addr: SocketAddr,
     mid: Mid,
+    audio_mid: Option<Mid>,
     pending: Option<SdpPendingOffer>,
     /// Negotiated H.264 payload type once the browser's answer arrives.
     h264_pt: Option<Pt>,
+    /// Negotiated Opus payload type when screen audio is enabled.
+    opus_pt: Option<Pt>,
     pub connected: bool,
     /// Until a viewer receives its first IDR keyframe, P-frames are skipped so
     /// the decoder never starts on a broken reference picture.
@@ -47,6 +51,8 @@ pub(crate) struct Viewer {
     /// In-flight STUN Binding Request for srflx discovery.
     stun_tx: Option<TransactionId>,
     srflx_found: bool,
+    /// Optional UDP TURN allocation client for relayed connectivity behind NAT.
+    turn: Option<TurnClient>,
 }
 
 pub(crate) struct ViewerParams<'a> {
@@ -55,7 +61,9 @@ pub(crate) struct ViewerParams<'a> {
     pub initial_bitrate: u32,
     pub min_bitrate: u32,
     pub max_bitrate: u32,
+    pub enable_audio: bool,
     pub stun_addrs: &'a [SocketAddr],
+    pub turn_servers: &'a [ResolvedTurn],
 }
 
 impl Viewer {
@@ -70,7 +78,9 @@ impl Viewer {
             initial_bitrate,
             min_bitrate,
             max_bitrate,
+            enable_audio,
             stun_addrs,
+            turn_servers,
         } = params;
         let socket = UdpSocket::bind(SocketAddr::new(IpAddr::V4(host_ip), 0))?;
         socket.set_nonblocking(true)?;
@@ -80,6 +90,9 @@ impl Viewer {
             .set_crypto_provider(crypto)
             .clear_codecs()
             .enable_bwe(Some(Bitrate::bps(initial_bitrate as u64)));
+        if enable_audio {
+            config = config.enable_opus(true, false);
+        }
         // Constrained Baseline (42e01f) and Baseline (42001f) with packetization-mode=1
         // and level-asymmetry-allowed=1: accepted by Chrome, Edge, Safari and Firefox
         // (when OpenH264 is present).
@@ -95,20 +108,32 @@ impl Viewer {
             .map_err(|e| std::io::Error::other(format!("host candidate: {e}")))?;
         rtc.add_local_candidate(host_cand);
 
+        let turn = if !host_ip.is_loopback() {
+            turn_servers
+                .first()
+                .cloned()
+                .map(|resolved| TurnClient::new(peer_id, resolved, now))
+        } else {
+            None
+        };
+
         let mut viewer = Self {
             peer_id,
             rtc,
             socket,
             local_addr,
             mid: Mid::new(),
+            audio_mid: None,
             pending: None,
             h264_pt: None,
+            opus_pt: None,
             connected: false,
             needs_keyframe: true,
             estimate_bps: None,
             next_timeout: now,
             stun_tx: None,
             srflx_found: false,
+            turn,
         };
         // Drain after add_local_candidate before the next mutation.
         let mut ignored = Vec::new();
@@ -121,14 +146,17 @@ impl Viewer {
         );
         viewer.drain(&mut ignored);
 
-        // Create the sendonly video m-line and SDP offer.
-        let (mid, sdp, pending) = {
+        // Create the sendonly video (and optional screen audio) m-lines and SDP offer.
+        let (mid, audio_mid, sdp, pending) = {
             let mut api = viewer.rtc.sdp_api();
             let mid = api.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+            let audio_mid = enable_audio
+                .then(|| api.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None));
             let (offer, pending) = api.apply().expect("adding media produces an offer");
-            (mid, offer.to_sdp_string(), pending)
+            (mid, audio_mid, offer.to_sdp_string(), pending)
         };
         viewer.mid = mid;
+        viewer.audio_mid = audio_mid;
         viewer.pending = Some(pending);
         viewer.drain(&mut ignored);
 
@@ -142,6 +170,9 @@ impl Viewer {
             }
             viewer.stun_tx = Some(tx);
         }
+
+        // Kick off initial TURN Allocate request if configured.
+        viewer.flush_turn(now);
 
         Ok((viewer, sdp))
     }
@@ -185,6 +216,13 @@ impl Viewer {
                 .map(|p| p.pt())
         });
         self.h264_pt = pt;
+        self.opus_pt = self.audio_mid.and_then(|amid| {
+            self.rtc.writer(amid).and_then(|w| {
+                w.payload_params()
+                    .find(|p| p.spec().codec == Codec::Opus)
+                    .map(|p| p.pt())
+            })
+        });
         Ok(pt.is_some())
     }
 
@@ -233,8 +271,32 @@ impl Viewer {
         wrote
     }
 
+    /// Pushes one encoded Opus audio frame (48 kHz) when screen audio is active.
+    pub fn push_audio(&mut self, packet: &AudioPacket, events: &mut Vec<ViewerEvent>) -> bool {
+        if !self.connected {
+            return false;
+        }
+        let (Some(amid), Some(pt)) = (self.audio_mid, self.opus_pt) else {
+            return false;
+        };
+        let Some(writer) = self.rtc.writer(amid) else {
+            return false;
+        };
+        let wrote = writer
+            .write(
+                pt,
+                packet.captured,
+                MediaTime::new(packet.rtp_time_48khz, Frequency::FORTY_EIGHT_KHZ),
+                packet.data.clone(),
+            )
+            .is_ok();
+        self.drain(events);
+        wrote
+    }
+
     /// Reads all queued UDP packets and advances timeouts if due.
     pub fn poll(&mut self, now: Instant, buf: &mut [u8], events: &mut Vec<ViewerEvent>) {
+        self.flush_turn(now);
         loop {
             match self.socket.recv_from(buf) {
                 Ok((n, source)) => {
@@ -247,6 +309,34 @@ impl Viewer {
                                 self.add_srflx_candidate(mapped, events);
                                 continue;
                             }
+                        }
+                    }
+                    // Intercept TURN control responses and relayed Data Indications.
+                    if let Some(turn) = self.turn.as_mut() {
+                        match turn.handle_packet(source, pkt, now) {
+                            TurnEvent::Allocated(relayed) => {
+                                self.flush_turn(now);
+                                self.add_relayed_candidate(relayed, events);
+                                continue;
+                            }
+                            TurnEvent::Data { peer, data } => {
+                                if let Some(relayed) =
+                                    self.turn.as_ref().and_then(|t| t.relayed_addr())
+                                {
+                                    if let Ok(recv) =
+                                        Receive::new(Protocol::Udp, peer, relayed, &data)
+                                    {
+                                        let _ = self.rtc.handle_input(Input::Receive(now, recv));
+                                        self.drain(events);
+                                    }
+                                }
+                                continue;
+                            }
+                            TurnEvent::Handled => {
+                                self.flush_turn(now);
+                                continue;
+                            }
+                            TurnEvent::Ignored => {}
                         }
                     }
                     if let Ok(recv) = Receive::new(Protocol::Udp, source, self.local_addr, pkt) {
@@ -265,6 +355,31 @@ impl Viewer {
         if now >= self.next_timeout {
             let _ = self.rtc.handle_input(Input::Timeout(now));
             self.drain(events);
+        }
+        self.flush_turn(now);
+    }
+
+    fn flush_turn(&mut self, now: Instant) {
+        let Some(turn) = self.turn.as_mut() else {
+            return;
+        };
+        let server = turn.server_addr();
+        for pkt in turn.poll(now) {
+            let _ = self.socket.send_to(&pkt, server);
+        }
+    }
+
+    fn add_relayed_candidate(&mut self, relayed: SocketAddr, events: &mut Vec<ViewerEvent>) {
+        let Ok(cand) = Candidate::relayed(relayed, self.local_addr, Protocol::Udp) else {
+            return;
+        };
+        let sdp_line = cand.to_sdp_string();
+        if self.rtc.add_local_candidate(cand).is_some() {
+            self.drain(events);
+            events.push(ViewerEvent::LocalCandidate {
+                candidate: sdp_line,
+                sdp_mid: self.mid.to_string(),
+            });
         }
     }
 
@@ -289,7 +404,21 @@ impl Viewer {
         loop {
             match self.rtc.poll_output() {
                 Ok(Output::Transmit(t)) => {
-                    let _ = self.socket.send_to(&t.contents, t.destination);
+                    let relayed = self.turn.as_ref().and_then(|c| c.relayed_addr());
+                    if relayed == Some(t.source) {
+                        let now = Instant::now();
+                        if let Some(turn) = self.turn.as_mut() {
+                            let server = turn.server_addr();
+                            if let Some(wrapped) = turn.wrap_send(t.destination, &t.contents, now) {
+                                for ctrl in turn.poll(now) {
+                                    let _ = self.socket.send_to(&ctrl, server);
+                                }
+                                let _ = self.socket.send_to(&wrapped, server);
+                            }
+                        }
+                    } else {
+                        let _ = self.socket.send_to(&t.contents, t.destination);
+                    }
                 }
                 Ok(Output::Timeout(t)) => {
                     self.next_timeout = t;

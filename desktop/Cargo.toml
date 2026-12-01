@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "rtc"]
+members = [".", "rtc", "core"]
 
 [package]
 name = "cpx-call-desktop"
