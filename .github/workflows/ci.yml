@@ -32,12 +32,13 @@ jobs:
       - run: cargo test --locked
       - name: Sintaxe dos scripts
         run: for f in static/*.js static/room/*.js; do node --check "$f"; done
-      - name: Envio WebRTC nativo (cpx-rtc)
+      - name: Crates nativos em Rust (cpx-rtc, cpx-core, cpx-voice, cpx-app)
         working-directory: desktop
         run: |
+          sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
           cargo fmt --check
-          cargo clippy -p cpx-rtc --all-targets --locked -- -D warnings
-          cargo test -p cpx-rtc --locked
+          cargo clippy -p cpx-rtc -p cpx-core -p cpx-voice -p cpx-app --all-targets --locked -- -D warnings
+          cargo test -p cpx-rtc -p cpx-core -p cpx-voice -p cpx-app --locked
 
   app-windows:
     name: App para Windows

@@ -1,5 +1,8 @@
-//! Lightweight pure-Rust voice preprocessing (80 Hz high-pass filter,
-//! adaptive noise gate, and automatic gain limiter) for low-CPU gaming calls.
+//! Pure-Rust voice preprocessing: 80 Hz high-pass filter, neural noise
+//! suppression via `nnnoiseless` (RNNoise in pure Rust, 48 kHz), adaptive
+//! gate for Strong mode, and gentle automatic gain control.
+
+use nnnoiseless::DenoiseState;
 
 use crate::jitter::SAMPLE_RATE;
 
@@ -14,11 +17,12 @@ pub enum NoiseMode {
 /// Stateful voice preprocessor running in-place on 48 kHz mono float32 frames.
 pub struct VoiceProcessor {
     mode: NoiseMode,
+    rnnoise: Box<DenoiseState<'static>>,
     // 1st-order high-pass filter (~80 Hz) removes desk rumble and DC offset.
     hp_alpha: f32,
     hp_prev_in: f32,
     hp_prev_out: f32,
-    // Smooth gate envelope + adaptive noise floor tracker.
+    // Smooth gate envelope + adaptive noise floor tracker (Strong mode).
     noise_floor: f32,
     gate_gain: f32,
     // Gentle AGC gain.
@@ -37,6 +41,7 @@ impl VoiceProcessor {
         let dt = 1.0 / SAMPLE_RATE as f32;
         Self {
             mode,
+            rnnoise: DenoiseState::new(),
             hp_alpha: rc / (rc + dt),
             hp_prev_in: 0.0,
             hp_prev_out: 0.0,
@@ -50,7 +55,7 @@ impl VoiceProcessor {
         self.mode = mode;
     }
 
-    /// Processes a 20 ms mono frame in-place.
+    /// Processes a 20 ms mono frame (960 samples = 2 × 480 RNNoise frames) in-place.
     pub fn process(&mut self, samples: &mut [f32]) {
         // 1. Always strip DC offset and sub-80 Hz rumble.
         for s in samples.iter_mut() {
@@ -64,14 +69,29 @@ impl VoiceProcessor {
             return;
         }
 
-        let rms = crate::mixer::frame_rms(samples);
-        let (ratio, floor_atten) = match self.mode {
-            NoiseMode::Light => (2.4, 0.08),
-            NoiseMode::Strong => (3.8, 0.02),
-            NoiseMode::Off => (1.0, 1.0),
-        };
+        // 2. Run pure-Rust RNNoise in 480-sample (10 ms) chunks.
+        //    RNNoise operates on 16-bit PCM scale [-32768, 32767].
+        let mut chunk_in = [0.0f32; DenoiseState::FRAME_SIZE];
+        let mut chunk_out = [0.0f32; DenoiseState::FRAME_SIZE];
+        for chunk in samples.as_chunks_mut::<{ DenoiseState::FRAME_SIZE }>().0 {
+            for (dst, &src) in chunk_in.iter_mut().zip(chunk.iter()) {
+                *dst = src * 32767.0;
+            }
+            let _vad_prob = self.rnnoise.process_frame(&mut chunk_out, &chunk_in);
+            for (dst, &src) in chunk.iter_mut().zip(chunk_out.iter()) {
+                *dst = (src / 32767.0).clamp(-0.98, 0.98);
+            }
+        }
 
-        // Track stationary background noise (fans, hum) slowly upwards, fast downwards.
+        if self.mode == NoiseMode::Light {
+            return;
+        }
+
+        // 3. Strong mode adds an adaptive gate + gentle AGC on top of RNNoise.
+        let rms = crate::mixer::frame_rms(samples);
+        let ratio = 3.5;
+        let floor_atten = 0.02;
+
         if rms < self.noise_floor {
             self.noise_floor = self.noise_floor * 0.9 + rms * 0.1;
         } else if rms < self.noise_floor * ratio {
@@ -85,9 +105,8 @@ impl VoiceProcessor {
             floor_atten
         };
 
-        // Gentle AGC toward ~ -18 dBFS (~0.125 RMS) only when speaking.
         if target_gate > 0.5 && rms > 0.01 {
-            let desired = (0.125 / rms).clamp(0.5, 3.0);
+            let desired = (0.125 / rms).clamp(0.5, 2.5);
             self.agc_gain = self.agc_gain * 0.92 + desired * 0.08;
         }
 

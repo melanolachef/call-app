@@ -9,6 +9,7 @@
 
 mod bitrate;
 pub mod mesh;
+pub mod native_recv;
 mod session;
 pub mod stun;
 pub mod turn;
@@ -27,6 +28,7 @@ use crate::viewer::{Viewer, ViewerParams};
 
 pub use crate::bitrate::KEYFRAME_MIN_GAP;
 pub use crate::mesh::{MeshConfig, MeshEvent, MeshRtc, TrackKind, VideoCodec};
+pub use crate::native_recv::{NativeReceiver, NativeRecvEvent};
 pub use crate::session::{AudioPusher, FramePusher, ShareSession};
 pub use crate::turn::TurnServer;
 
