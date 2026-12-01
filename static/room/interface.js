@@ -364,7 +364,7 @@ function personTile(person) {
 
 // The word under a face on phones.
 function shortStatus(person) {
-  const live = person.self ? !!localTrack : person.status[1] === 'live';
+  const live = person.self ? isSharing() : person.status[1] === 'live';
   if (live) return ['na tela', 'live'];
   if (person.voiceIn) return person.voiceMuted ? ['mudo', ''] : ['na voz', ''];
   if (!person.self && person.status[0] !== 'na sala') return person.status;
@@ -430,12 +430,12 @@ function shareHint(info) {
 
 // Names of the screens someone watches, "você" for yours.
 function watchedNames(ids) {
-  return ids.map((id) => (id === myId ? (localTrack ? 'você' : null) : peers.get(id)?.sharing ? displayName(peers.get(id)) : null)).filter(Boolean);
+  return ids.map((id) => (id === myId ? (isSharing() ? 'você' : null) : peers.get(id)?.sharing ? displayName(peers.get(id)) : null)).filter(Boolean);
 }
 
 // Yours, in the people list: what you are doing for the room right now.
 function myStatus(list) {
-  if (localTrack) return ['compartilhando', 'live'];
+  if (isSharing()) return ['compartilhando', 'live'];
   const watched = list.filter((p) => p.iWatch && p.sharing).map(displayName);
   if (watched.length) return [`assistindo ${watched.join(', ')}`, 'online'];
   return voice.joined ? ['na voz', 'online'] : ['na sala', ''];
@@ -484,14 +484,28 @@ function refresh() {
   observeTiles();
 
   const viewers = list.filter((p) => p.watchesMe).length;
+  const viewersText = viewers === 0 ? 'ninguém assistindo' : viewers === 1 ? '1 pessoa assistindo' : `${viewers} pessoas assistindo`;
+  const nativeHint = [
+    viewersText,
+    nativeShare.encoder ? `GPU · ${nativeShare.encoder}` : 'na placa de vídeo',
+    nativeShare.height ? `${nativeShare.height}p · ${quality.fps} fps` : `${quality.height}p · ${quality.fps} fps`,
+    'sem som',
+  ].join(' · ');
+  const browserHint = `${viewersText} · ${localAudio ? 'com som' : 'sem som'}${currentCaps().fps < quality.fps || currentCaps().maxHeight < quality.height ? ` · ${currentCaps().maxHeight}p ${currentCaps().fps} FPS (ajuste automático)` : ''}`;
+  const showPreview = !!localTrack && previewOn;
+  localScreen.watchBtn.hidden = nativeShare.active;
+  for (const btn of localSwitchBtns) btn.hidden = nativeShare.active;
   showScreen(localScreen, {
-    visible: !!localTrack,
-    watching: previewOn,
+    visible: isSharing(),
+    watching: showPreview,
     label: 'Sua tela',
-    hint: `${viewers === 0 ? 'ninguém assistindo' : viewers === 1 ? '1 pessoa assistindo' : `${viewers} pessoas assistindo`} · ${localAudio ? 'com som' : 'sem som'}${currentCaps().fps < quality.fps || currentCaps().maxHeight < quality.height ? ` · ${currentCaps().maxHeight}p ${currentCaps().fps} FPS (ajuste automático)` : ''}`,
-    waitingText: 'Sua tela está indo para quem clicar em Assistir. A prévia fica escondida para poupar o PC.',
+    hint: nativeShare.active ? nativeHint : browserHint,
+    waitingText: nativeShare.active
+      ? 'Tela principal sendo codificada na placa de vídeo (modo nativo).'
+      : 'Sua tela está indo para quem clicar em Assistir. A prévia fica escondida para poupar o PC.',
+    waitingHint: nativeShare.active ? nativeHint : '',
     viewers: list.filter((p) => p.watchesMe).map(personOf),
-    canUnwatch: previewOn,
+    canUnwatch: showPreview,
   });
   for (const peer of list) {
     const name = displayName(peer);
@@ -512,7 +526,7 @@ function refresh() {
     peer.screen.video.volume = soundVolume * personAudio(peer).screen;
     peer.screen.video.muted = !peer.iWatch || soundMuted;
   }
-  const shown = (localTrack ? 1 : 0) + list.filter((p) => p.sharing).length;
+  const shown = (isSharing() ? 1 : 0) + list.filter((p) => p.sharing).length;
   $('empty').hidden = shown > 0;
   $('content').classList.toggle('has-screens', shown > 0);
   layoutTiles(); // after the cards and the screens are in place
@@ -523,7 +537,7 @@ function refresh() {
 
   paintAvatar($('me-avatar'), myNick, myId, myPhoto);
   $('me-nick').textContent = myNick;
-  $('me-status').textContent = localTrack ? 'Compartilhando'
+  $('me-status').textContent = isSharing() ? 'Compartilhando'
     : !voice.joined ? 'Na sala'
       : voice.deafened ? 'Na voz · sem som' : voice.muted ? 'Na voz · mudo' : 'Na voz';
   $('me-status').className = me.status[1] === 'live' ? 'live' : voice.joined ? 'online' : '';
@@ -537,11 +551,11 @@ function refresh() {
   renderWideSide(people);
   renderRoomLock();
 
-  $('share-long').textContent = localTrack ? 'Parar compartilhamento' : 'Compartilhar tela';
+  $('share-long').textContent = isSharing() ? 'Parar compartilhamento' : 'Compartilhar tela';
   $('share-switch').hidden = !localTrack;
-  $('share-quality').hidden = !localTrack;
-  $('share-short').textContent = localTrack ? 'Parar' : 'Compartilhar';
-  $('share').classList.toggle('sharing', !!localTrack);
+  $('share-quality').hidden = !isSharing();
+  $('share-short').textContent = isSharing() ? 'Parar' : 'Compartilhar';
+  $('share').classList.toggle('sharing', isSharing());
 
 }
 
@@ -550,9 +564,11 @@ function refresh() {
 // every 2 s and only for screens being watched (nothing runs otherwise).
 setInterval(async () => {
   for (const peer of peers.values()) {
-    if (!peer.iWatch || !peer.sharing || !peer.transceiver) continue;
+    if (!peer.iWatch || !peer.sharing) continue;
+    const receiver = peer.nativePc?.getReceivers?.().find((r) => r.track?.kind === 'video') || peer.transceiver?.receiver;
+    if (!receiver) continue;
     let quality = '';
-    (await peer.transceiver.receiver.getStats()).forEach((s) => {
+    (await receiver.getStats()).forEach((s) => {
       if (s.type === 'inbound-rtp' && s.frameHeight) quality = `${s.frameHeight}p · ${Math.round(s.framesPerSecond || 0)} fps`;
     });
     if (quality !== peer.quality) {

@@ -74,22 +74,14 @@ novo ou teste no Pop!_OS. O CI compila e testa o app.
 
 ## Estado atual
 
-_Atualizado em 2026-11-30._
+_Atualizado em 2026-12-01._
 
-- **Produção (`main`, app Windows `app-v0.6.0`):** tudo até o #254/#255 (contas,
-  amigos, DMs agrupadas, grupos estilo Discord, supressão de ruído IA Leve/Forte,
-  bandeja, autostart, avisos, overlay no jogo + "no meio da tela", soundpad com
-  atalhos, print no chat do grupo, etapa 1 do compartilhamento nativo na GPU em
-  `desktop/src/share/`).
-- **`development` pronto para PR grande na `main` (30/11):**
-  - Release automático do app Windows no merge na `main` (#256, `.github/workflows/app-windows.yml`).
-  - **Etapa 2 do compartilhamento nativo (#262):** novo crate `desktop/rtc` (`cpx-rtc`, `str0m = "=0.26.0"`, `wincrypto` no Windows / `rust-crypto` no Linux, STUN srflx, BWE em mesh, agrupamento de IDR 500 ms, exemplo `interop.rs` testado ao vivo com Chromium em 720p30 H.264) e recepção `{ native: ... }` em `static/room/webrtc.js`.
-  - **Painel de qualidade ao compartilhar tela (#257 / #263):** modal `#share-dialog` estilo Discord ao clicar em Compartilhar tela (presets, resolução, FPS, Fluidez/Nitidez, switch de som da tela) + botão rápido `720p · 30` na barra durante a transmissão.
-  - **GIF e emoji no chat do grupo (#259 / #264):** coluna `gif` em `group_messages`, seletor de emoji com recentes compartilhados, emojis jumbo e botão GIF (`#gif-picker`) no chat do grupo.
-  - **Vários canais de texto no grupo (#258 / #265):** tabela `group_channels` (`#geral` migrado), CRUD para o dono na lateral e no diálogo do grupo, troca de canal sem sair da call.
-  - **Arrastar / mover participante entre salas de voz (#266):** drag-and-drop na lateral + botões no cartão de perfil (só o dono, só para outra sala do mesmo grupo).
-  - **Botão "Acordar" (#267):** toque de alerta (`wakeAlarm`) + aviso/notificação com cooldown de 10 s, respeitando Fone desligado.
-  - **Som de saída da call (#268):** `chime(false)` no `peer-left` para quem estava na voz e pequeno atraso no `goToLobby` para o toque terminar antes de sair da página.
+- **Produção (`main`, PR #270 mergeado em 30/11, app Windows `app-v0.6.0`):** tudo até o pacote de 30/11 (contas, amigos, DMs agrupadas, grupos estilo Discord com vários canais de texto + GIF/emoji + mover participante entre salas de voz, botão Acordar, som de saída, painel de qualidade estilo Discord, supressão de ruído IA Leve/Forte, bandeja, autostart, avisos, overlay no jogo + "no meio da tela", soundpad com atalhos, release automático do app Windows, etapa 1 em `desktop/src/share/` e etapa 2 em `desktop/rtc` + `{ native: ... }` em `webrtc.js`).
+- **Branch `feat/nativo-compartilhar` (01/12) — Etapa 3 do compartilhamento nativo:**
+  - `cpx-rtc` (`desktop/rtc/src/session.rs`): novo `ShareSession` + `FramePusher` em thread dedicada (comandos sem bloqueio, fila limitada para P-frames preservando keyframes, zero overhead quando ninguém assiste, 13 testes passando).
+  - `desktop/` (`desktop/src/native_share.rs`, `desktop/src/share/sharer.rs`, `desktop/src/share/mod.rs`, `desktop/src/main.rs`, `desktop/src/tray.rs`, `desktop/build.rs`, `desktop/capabilities/remote.json`): 8 comandos Tauri (`native_share_available`, `native_share_start`, `native_share_stop`, `native_share_update_quality`, `native_share_add_viewer`, `native_share_remove_viewer`, `native_share_answer`, `native_share_candidate`), `SharerControl` cloneable para PLI/BWE direto em Rust sem cruzar a WebView, ajuste proporcional à resolução do monitor (`fit_dimensions`, sem upscaling, dimensões pares), troca de qualidade ao vivo preservando os viewers conectados e limpeza ao sair pela bandeja.
+  - Página (`static/room/`, `static/room.html`, `static/configuracoes.js`, `static/lobby.js`): ponte completa do emissor nativo (toggle beta no `#share-dialog` e em Configurações › App para Windows, suporte a `answer`/ICE bidirecional com tag `role`, aviso para Firefox sem OpenH264, métricas de recepção lendo `nativePc`, e `isSharing()` unificado).
+  - Testado no Linux com `cargo fmt`/`clippy`/`test` (88 testes do servidor + 13 do `cpx-rtc`), `node --check` em todos os scripts e teste ponta a ponta no Chromium real com 2 participantes (`#share-dialog`, vídeo ao vivo sobre `{ native: ... }`, troca de qualidade ao vivo, Configurações e parada limpa). Falta validar o build completo do `desktop/` no Windows (CI) e captura real de GPU no PC Windows.
 - **Testar contas localmente:** `DATABASE_PATH=<arquivo>`,
   `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` com qualquer valor e
   `PUBLIC_URL=http://localhost:3000`; criar usuários e sessões direto no
@@ -99,8 +91,9 @@ _Atualizado em 2026-11-30._
   inunda (`rooms.rs`).
 - **Produção sem TURN:** falta pôr `TURN_KEY_ID`/`TURN_KEY_API_TOKEN` (já
   seguro depois do #167; criar alerta de gastos na Cloudflare antes).
-- **Falta testar:** build completo do `desktop/` com `wincrypto` no Windows (CI),
-  Android/iPhone reais e "relay" numa rede que bloqueie P2P; confirmar deploy no Fly.
+- **Falta testar:** build completo do `desktop/` no Windows (CI) e teste real com
+  GPU/jogo na branch `feat/nativo-compartilhar`, Android/iPhone reais e "relay"
+  numa rede que bloqueie P2P; confirmar deploy no Fly.
 - **Celular compartilhando tela:** o Safari do iOS 27 tem `getDisplayMedia`
   (iPhone já pode pelo site); Android não (precisaria de app nativo). A
   mensagem em `static/room/inicio.js` diz errado "precisa de HTTPS".
@@ -108,8 +101,8 @@ _Atualizado em 2026-11-30._
 
 ## Próximos passos
 
-0. **Agora:** abrir o PR de `development` → `main` e validar o CI (incluindo `App para Windows` com `cpx-rtc`/`wincrypto`); fazer deploy no Fly; avançar na **etapa 3 do compartilhamento nativo** (ligar `Sharer` + `Str0mSender` nos comandos Tauri e ponte da página); corrigir o resto da revisão de segurança (fila/inundação, pong, sala trancada ao reconectar, TURN por conexão, expulsão); #153 (primeira vez) e #154 (operação).
-1. **Fase 1 do app nativo ("o mais Rust possível"):** etapa 1 (captura + H.264 na GPU em `desktop/src/share/`) e etapa 2 (`desktop/rtc` com `str0m` + recepção `{ native: ... }` em `webrtc.js`) prontas. Etapa 3: ligar `Sharer` → `Str0mSender` nos comandos Tauri e na página. Depois: som da tela (process loopback WASAPI), voz em Rust (cpal + Opus) e interface nativa (Slint). **Linux (#141)** vem por esse mesmo caminho (`docs/nativo/`).
+0. **Agora:** abrir PR da `feat/nativo-compartilhar` → `development` para validar o build/clippy/testes do `desktop/` no Windows (CI), testar captura GPU real no Windows com jogo aberto (e preparar `app-v0.7.0` quando validado); avançar para **som da tela nativo (WASAPI process loopback)** e escolha de monitor/janela; corrigir o resto da revisão de segurança (fila/inundação, pong, sala trancada ao reconectar, TURN por conexão, expulsão); confirmar deploy no Fly; #153 (primeira vez) e #154 (operação).
+1. **Fase 1 do app nativo ("o mais Rust possível"):** etapas 1 (`desktop/src/share/`), 2 (`desktop/rtc` + `{ native: ... }`) e 3 (`ShareSession` + comandos Tauri + ponte na página em `feat/nativo-compartilhar`) prontas. Próximo: som da tela (process loopback WASAPI), escolha de monitor/janela, voz em Rust (cpal + Opus) e interface nativa (Slint). **Linux (#141)** vem por esse mesmo caminho (`docs/nativo/`).
 2. **Atividade dos amigos (#260):** desenhar conexões opcionais (Spotify via OAuth, LoL / jogos via detecção local no app Windows) respeitando privacidade e servidor leve.
 3. **Segurança / ECA Digital** (discussão em aberto): fechar acesso ao grupo, moderação, denúncia, termos/idade; registros mínimos só depois de consulta jurídica.
 4. **Soundpad, depois:** botão no celular.

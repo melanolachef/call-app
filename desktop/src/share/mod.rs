@@ -1,8 +1,8 @@
-//! Native screen sharing, step 1 of phase 1 (docs/nativo/README.md): capture
-//! and encode on the GPU, outside the WebView. A `Sharer` runs on its own
-//! thread and hands out H.264 access units (Annex B, no filler) through a
-//! callback; the WebRTC side (str0m, next step) sends them to the viewers.
-//! Not wired into the app yet: `examples/captura.rs` drives it.
+//! Native screen sharing, phase 1 (docs/nativo/README.md): capture and encode
+//! on the GPU, outside the WebView. A `Sharer` runs on its own thread and hands
+//! out H.264 access units (Annex B, no filler) through a callback; `cpx_rtc`
+//! (`ShareSession` / `Str0mSender`) sends them to viewers over WebRTC, and
+//! `crate::native_share` wires both to Tauri commands.
 
 pub mod h264;
 
@@ -11,16 +11,19 @@ mod gpu;
 #[cfg(windows)]
 mod sharer;
 #[cfg(windows)]
-#[allow(unused_imports)] // the app doesn't start a share yet; the example does
-pub use sharer::Sharer;
+#[allow(unused_imports)] // examples/captura.rs doesn't use SharerControl
+pub use sharer::{Sharer, SharerControl};
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-#[allow(unused_imports)] // wired into the app in the next step
-pub use cpx_rtc::{Frame, ScreenSender, ShareConfig, SignalEvent, Str0mSender};
+#[allow(unused_imports)] // re-exported for callers; examples/captura.rs doesn't use cpx_rtc
+pub use cpx_rtc::{
+    Frame, FramePusher, ScreenSender, ShareConfig, ShareSession, SignalEvent, Str0mSender,
+};
 
-/// What to encode. The screen is scaled to `width`×`height`.
+/// What to encode. The screen is scaled to `width`×`height`; when `width` is
+/// 0, `Sharer` fits the monitor's aspect ratio to `height` without upscaling.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     pub width: u32,
@@ -81,14 +84,37 @@ pub fn rtp_time(time_100ns: i64) -> u64 {
     (time_100ns.max(0) as u64) * 9 / 1000
 }
 
+/// Fits a captured monitor (`src_w` × `src_h`) to `target_h` while keeping the
+/// monitor's aspect ratio, never upscaling past native height, and rounding
+/// both dimensions to even numbers (required by NV12 / H.264).
+pub fn fit_dimensions(src_w: u32, src_h: u32, target_h: u32) -> (u32, u32) {
+    if src_w < 2 || src_h < 2 {
+        return (1280, 720);
+    }
+    let out_h = (target_h.clamp(240, 2160).min(src_h) / 2 * 2).max(2);
+    let scaled_w = ((src_w as u64 * out_h as u64 + (src_h as u64 / 2)) / src_h as u64) as u32;
+    let out_w = (scaled_w.clamp(2, 3840) / 2 * 2).max(2);
+    (out_w, out_h)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::rtp_time;
+    use super::{fit_dimensions, rtp_time};
 
     #[test]
     fn converts_media_foundation_time_to_rtp_clock() {
         assert_eq!(rtp_time(10_000_000), 90_000); // 1 s
         assert_eq!(rtp_time(333_333), 2_999); // one frame at 30 fps
         assert_eq!(rtp_time(-5), 0);
+    }
+
+    #[test]
+    fn fits_monitor_dimensions_with_even_aspect_ratio() {
+        assert_eq!(fit_dimensions(1920, 1080, 720), (1280, 720));
+        assert_eq!(fit_dimensions(1920, 1080, 480), (852, 480));
+        // Never upscales past native monitor height.
+        assert_eq!(fit_dimensions(1920, 1080, 1440), (1920, 1080));
+        // Preserves ultrawide 21:9 ratio with even width.
+        assert_eq!(fit_dimensions(2560, 1080, 720), (1706, 720));
     }
 }

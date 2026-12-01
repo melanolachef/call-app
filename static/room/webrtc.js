@@ -68,7 +68,7 @@ function createPeer(id, initiator) {
 
   send(id, profileMsg());
   sendBannerImage(id);
-  if (localTrack) send(id, shareInfo());
+  if (isSharing()) send(id, shareInfo());
   const watching = myWatching();
   if (watching.length) send(id, { watching });
   if (voice.joined) send(id, { voice: voiceState() });
@@ -160,8 +160,9 @@ function closeNativePc(peer) {
 
 // Native screen sharing (desktop/rtc, docs/nativo/02-webrtc.md): the sharer's
 // Rust app opens an extra sendonly WebRTC connection for its GPU H.264 stream
-// and always sends the offer. This browser only answers and swaps the <video>
-// track; voice, chat and screen audio stay on the main peer connection.
+// and always sends the offer. The viewer's browser answers and swaps the
+// <video> track; the sharer's page forwards answers and viewer ICE candidates
+// back into Rust (`nativeShareAnswer` / `nativeShareCandidate`).
 async function handleNativeSignal(peer, msg) {
   if (msg.stop) {
     closeNativePc(peer);
@@ -173,7 +174,9 @@ async function handleNativeSignal(peer, msg) {
     const npc = new RTCPeerConnection({ iceServers });
     peer.nativePc = npc;
     npc.onicecandidate = (e) => {
-      if (e.candidate && peer.nativePc === npc) send(peer.id, { native: { candidate: e.candidate } });
+      if (e.candidate && peer.nativePc === npc) {
+        send(peer.id, { native: { candidate: e.candidate, role: 'viewer' } });
+      }
     };
     npc.ontrack = (e) => {
       if (peer.nativePc !== npc || e.track.kind !== 'video') return;
@@ -188,8 +191,19 @@ async function handleNativeSignal(peer, msg) {
     await npc.setRemoteDescription(msg.description);
     await npc.setLocalDescription();
     if (peer.nativePc === npc) send(peer.id, { native: { description: npc.localDescription } });
-  } else if (msg.candidate && peer.nativePc) {
-    await peer.nativePc.addIceCandidate(msg.candidate);
+  } else if (msg.description?.type === 'answer') {
+    if (typeof nativeShareAnswer === 'function') nativeShareAnswer(peer.id, msg.description.sdp);
+  } else if (msg.candidate) {
+    const line = typeof msg.candidate === 'string' ? msg.candidate : msg.candidate.candidate;
+    // Tagging candidates with role ('sender' / 'viewer') disambiguates when
+    // two peers share natively simultaneously; untagged ones from older
+    // clients are routed conservatively to whichever side is active.
+    if (msg.role !== 'viewer' && peer.nativePc) {
+      await peer.nativePc.addIceCandidate(msg.candidate).catch(() => {});
+    }
+    if (msg.role !== 'sender' && typeof nativeShareCandidate === 'function' && line) {
+      nativeShareCandidate(peer.id, line);
+    }
   }
 }
 
@@ -278,8 +292,9 @@ async function handleSignal(peer, data) {
   } else if ('watch' in data) {
     // Ignore a request that crossed with us stopping the share.
     const viewersBefore = viewerCount();
-    peer.watchesMe = !!data.watch && !!localTrack;
-    sendScreenTo(peer);
+    peer.watchesMe = !!data.watch && isSharing();
+    if (nativeShare.active) syncNativeViewer(peer);
+    else sendScreenTo(peer);
     // Crossing 3 viewers changes the Jogo budget for everyone watching.
     if ((viewersBefore >= 3) !== (viewerCount() >= 3)) retune();
     else refresh();

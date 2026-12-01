@@ -8,6 +8,7 @@
 //! target, and PLI/FIR keyframe requests are coalesced to at most 1 per 500 ms.
 
 mod bitrate;
+mod session;
 pub mod stun;
 mod viewer;
 
@@ -22,6 +23,7 @@ use crate::bitrate::{BitrateController, KeyframeCoalescer};
 use crate::viewer::{Viewer, ViewerParams};
 
 pub use crate::bitrate::KEYFRAME_MIN_GAP;
+pub use crate::session::{FramePusher, ShareSession};
 
 /// Configuration for a native screen sharing session.
 #[derive(Clone, Debug)]
@@ -91,6 +93,7 @@ pub enum SignalEvent {
 pub trait ScreenSender {
     fn add_viewer(&mut self, peer_id: u64, now: Instant) -> std::io::Result<()>;
     fn remove_viewer(&mut self, peer_id: u64);
+    fn viewer_count(&self) -> usize;
     fn accept_answer(&mut self, peer_id: u64, sdp: &str) -> Result<(), String>;
     fn add_remote_candidate(&mut self, peer_id: u64, candidate: &str);
     fn push_frame(&mut self, frame: &Frame);
@@ -181,6 +184,10 @@ impl ScreenSender for Str0mSender {
 
     fn remove_viewer(&mut self, peer_id: u64) {
         self.viewers.remove(&peer_id);
+    }
+
+    fn viewer_count(&self) -> usize {
+        self.viewers.len()
     }
 
     fn accept_answer(&mut self, peer_id: u64, sdp: &str) -> Result<(), String> {

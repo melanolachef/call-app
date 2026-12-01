@@ -10,7 +10,7 @@ function renderPeopleGroups(people) {
   const items = [];
   const groupHead = (text) => el('li', 'people-group', text);
   const live = [];
-  if (localTrack) live.push({ label: 'Sua tela', state: viewersOfMine(), peer: null });
+  if (isSharing()) live.push({ label: 'Sua tela', state: viewersOfMine(), peer: null });
   for (const peer of [...peers.values()].sort((a, b) => a.id - b.id)) {
     if (peer.sharing) live.push({ label: `Tela de ${displayName(peer)}`, state: peer.iWatch ? 'assistindo' : 'assistir', peer });
   }

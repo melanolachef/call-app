@@ -17,14 +17,14 @@ function hudRooms() {
 let leavingOnPurpose = false;
 
 function inCall() {
-  return voice.joined || !!localTrack || !!cam.track;
+  return voice.joined || isSharing() || !!cam.track;
 }
 
 // Another room of the same group is like another voice channel in Discord:
 // no question (unless you share your screen, which would stop), and you come
 // back into the voice there by yourself.
 function okToSwitchRoom() {
-  if (localTrack && !window.confirm('Você está compartilhando a tela. Trocar de sala vai parar a transmissão. Trocar mesmo assim?')) return false;
+  if (isSharing() && !window.confirm('Você está compartilhando a tela. Trocar de sala vai parar a transmissão. Trocar mesmo assim?')) return false;
   leavingOnPurpose = true;
   try {
     if (voice.joined) sessionStorage.setItem('voz-continua', '1');
@@ -51,7 +51,7 @@ function carryVoiceIn() {
 
 function okToLeave() {
   if (inCall()) {
-    const why = localTrack ? 'Você está compartilhando a tela.' : 'Você está na call.';
+    const why = isSharing() ? 'Você está compartilhando a tela.' : 'Você está na call.';
     if (!window.confirm(`${why} Sair desta sala mesmo assim?`)) return false;
   }
   leavingOnPurpose = true;
