@@ -6,12 +6,12 @@ license = "MIT"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
-getrandom = "0.3"
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+getrandom = "0.4"
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
