@@ -2,7 +2,9 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    net::IpAddr,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 use serde_json::{json, Value};
@@ -14,10 +16,21 @@ pub const DEFAULT_MAX_PEERS: usize = 12;
 
 /// Rooms open at once on the whole server.
 pub const DEFAULT_MAX_ROOMS: usize = 1000;
-/// Messages waiting for one participant. A browser reads them right away; a
-/// connection that lets this many pile up isn't reading and gets dropped,
-/// so a stuck client can't grow the server's memory without limit.
+/// Messages waiting for one participant.
 pub const QUEUE: usize = 256;
+/// How long a participant who was already in a room may reconnect after a brief
+/// drop even if the owner locked the room in the meantime.
+const RECONNECT_GRACE: Duration = Duration::from_secs(60);
+
+/// Outcome of relaying a peer-to-peer message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relay {
+    Delivered,
+    Missing,
+    /// The recipient's queue is full: the message was dropped without kicking
+    /// the recipient, so the sender can be penalized if it is flooding.
+    TargetFull,
+}
 
 /// Sends text messages to one participant's WebSocket task.
 pub type Tx = mpsc::Sender<String>;
@@ -44,7 +57,12 @@ struct Room {
     /// The nick each participant of a group room gave on entering (#198), so
     /// the group shows who is in each room. Memory only, like everything here.
     nicks: HashMap<u32, String>,
+    /// Each participant's IP while in this room (memory only, never logged).
+    ips: HashMap<u32, IpAddr>,
     kicked: HashSet<String>,
+    kicked_ips: HashSet<IpAddr>,
+    /// Participants who left normally may briefly reconnect to a locked room.
+    reconnect_until: HashMap<String, Instant>,
 }
 
 /// All rooms, shared between connections. Cloning only clones the `Arc`.
@@ -117,12 +135,18 @@ impl Rooms {
 
     /// Like `join`, with the browser's owner key for this room (its hash):
     /// whoever opens the room owns it, and gets it back on reconnecting.
+    #[cfg(test)]
     pub fn join_as(&self, room_id: &str, tx: Tx, key: Option<String>) -> Join {
-        self.enter(room_id, tx, key, None, None)
+        self.enter(room_id, tx, key, None, None, None)
+    }
+
+    pub fn join_as_from(&self, room_id: &str, tx: Tx, key: Option<String>, ip: IpAddr) -> Join {
+        self.enter(room_id, tx, key, None, None, Some(ip))
     }
 
     /// A group room (#189): `key` is the member's, and the group's owner
     /// always owns the room, whoever opened it.
+    #[cfg(test)]
     pub fn join_group(
         &self,
         room_id: &str,
@@ -131,7 +155,19 @@ impl Rooms {
         owner: String,
         nick: Option<String>,
     ) -> Join {
-        self.enter(room_id, tx, Some(key), Some(owner), nick)
+        self.enter(room_id, tx, Some(key), Some(owner), nick, None)
+    }
+
+    pub fn join_group_from(
+        &self,
+        room_id: &str,
+        tx: Tx,
+        key: String,
+        owner: String,
+        nick: Option<String>,
+        ip: IpAddr,
+    ) -> Join {
+        self.enter(room_id, tx, Some(key), Some(owner), nick, Some(ip))
     }
 
     fn enter(
@@ -141,7 +177,9 @@ impl Rooms {
         key: Option<String>,
         fixed: Option<String>,
         nick: Option<String>,
+        ip: Option<IpAddr>,
     ) -> Join {
+        let now = Instant::now();
         let (id, others, count, owner_now) = {
             let mut rooms = self.lock();
             if !rooms.contains_key(room_id) && rooms.len() >= self.max_rooms {
@@ -150,20 +188,31 @@ impl Rooms {
                 return Join::ServerFull;
             }
             let room = rooms.entry(room_id.to_owned()).or_default();
+            room.reconnect_until.retain(|_, until| *until > now);
             if fixed.is_some() {
                 room.owner_key = fixed;
             } else if room.peers.is_empty() {
                 room.owner_key = key.clone(); // opened it: owns it
             }
             let is_owner = key.is_some() && key == room.owner_key;
-            if key.as_ref().is_some_and(|k| room.kicked.contains(k)) {
+            let kicked_by_key = key.as_ref().is_some_and(|k| room.kicked.contains(k));
+            let kicked_by_ip = !is_owner && ip.is_some_and(|addr| room.kicked_ips.contains(&addr));
+            if kicked_by_key || kicked_by_ip {
                 drop(rooms);
                 return Join::Kicked;
             }
             if room.locked && !is_owner {
-                drop(rooms);
-                println!("[sala {}] entrada recusada: sala trancada", short(room_id));
-                return Join::Locked;
+                let reconnecting = key.as_ref().is_some_and(|k| {
+                    room.keys.values().any(|existing| existing == k)
+                        || room.reconnect_until.remove(k).is_some()
+                });
+                if !reconnecting {
+                    drop(rooms);
+                    println!("[sala {}] entrada recusada: sala trancada", short(room_id));
+                    return Join::Locked;
+                }
+            } else if let Some(k) = key.as_ref() {
+                room.reconnect_until.remove(k);
             }
             if room.peers.len() >= self.max_peers {
                 drop(rooms);
@@ -183,6 +232,9 @@ impl Rooms {
             }
             if let Some(nick) = nick {
                 room.nicks.insert(id, nick);
+            }
+            if let Some(addr) = ip {
+                room.ips.insert(id, addr);
             }
             let owner_now = is_owner && room.owner != Some(id);
             if is_owner {
@@ -246,8 +298,13 @@ impl Rooms {
                     let Some(tx) = room.peers.remove(&target) else {
                         return false;
                     };
+                    room.nicks.remove(&target);
                     if let Some(key) = room.keys.remove(&target) {
+                        room.reconnect_until.remove(&key);
                         room.kicked.insert(key);
+                    }
+                    if let Some(addr) = room.ips.remove(&target) {
+                        room.kicked_ips.insert(addr);
                     }
                     Some((target, tx))
                 }
@@ -303,12 +360,14 @@ impl Rooms {
                 .filter_map(|id| {
                     room.keys.remove(id);
                     room.nicks.remove(id);
+                    room.ips.remove(id);
                     if room.owner == Some(*id) {
                         room.owner = None;
                     }
                     room.peers.remove(id)
                 })
                 .collect();
+            room.reconnect_until.remove(key);
             let everyone: Vec<(u32, Tx)> = room
                 .peers
                 .iter()
@@ -361,59 +420,58 @@ impl Rooms {
     }
 
     /// Delivers `data` from `from` to participant `to` of the same room.
-    /// Unknown recipients are ignored.
-    pub fn relay(&self, room_id: &str, from: u32, to: u32, data: Value) {
+    /// Unknown recipients are ignored. A full queue drops the message and
+    /// reports `Relay::TargetFull` without kicking the recipient, so a flooder
+    /// can't knock another participant out of the room.
+    pub fn relay(&self, room_id: &str, from: u32, to: u32, data: Value) -> Relay {
         let target = self
             .lock()
             .get(room_id)
             .and_then(|room| room.peers.get(&to))
             .cloned();
-        if let Some(tx) = target {
-            let msg = json!({ "type": "signal", "from": from, "data": data });
-            self.deliver(room_id, to, &tx, msg.to_string());
+        let Some(tx) = target else {
+            return Relay::Missing;
+        };
+        let msg = json!({ "type": "signal", "from": from, "data": data }).to_string();
+        match tx.try_send(msg) {
+            Ok(()) => Relay::Delivered,
+            Err(mpsc::error::TrySendError::Full(_)) => Relay::TargetFull,
+            Err(mpsc::error::TrySendError::Closed(_)) => Relay::Missing,
         }
     }
 
-    /// Queues `msg` for one participant. A full queue means it stopped
-    /// reading: it leaves the room, which closes its connection (its task
-    /// sees the queue end) and tells the others.
-    fn deliver(&self, room_id: &str, id: u32, tx: &Tx, msg: String) {
-        if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(msg) {
-            let removed = self
-                .lock()
-                .get_mut(room_id)
-                .and_then(|room| room.peers.remove(&id))
-                .is_some();
-            if removed {
-                println!(
-                    "[sala {}] participante {id} não lia as mensagens: desconectado",
-                    short(room_id)
-                );
-            }
-        }
-    }
-
-    fn broadcast(&self, room_id: &str, peers: &[(u32, Tx)], msg: &Value) {
+    fn broadcast(&self, _room_id: &str, peers: &[(u32, Tx)], msg: &Value) {
         let msg = msg.to_string();
-        for (id, tx) in peers {
-            // A closed channel just means that participant is leaving right now.
-            self.deliver(room_id, *id, tx, msg.clone());
+        for (_, tx) in peers {
+            // A full or closed channel is skipped; unresponsive clients are
+            // closed by their own WebSocket ping/pong timeout.
+            let _ = tx.try_send(msg.clone());
         }
     }
 
     /// Removes a participant, tells the others and deletes the room once empty.
     pub fn leave(&self, room_id: &str, id: u32) {
+        let now = Instant::now();
         let remaining: Vec<(u32, Tx)> = {
             let mut rooms = self.lock();
             let Some(room) = rooms.get_mut(room_id) else {
                 return;
             };
-            room.peers.remove(&id);
-            room.keys.remove(&id);
+            let was_present = room.peers.remove(&id).is_some();
+            let key = room.keys.remove(&id);
             room.nicks.remove(&id);
+            room.ips.remove(&id);
             let owner_left = room.owner == Some(id);
             if owner_left {
                 room.owner = None;
+            }
+            if was_present {
+                if let Some(key) = key {
+                    if !room.kicked.contains(&key) {
+                        room.reconnect_until.retain(|_, until| *until > now);
+                        room.reconnect_until.insert(key, now + RECONNECT_GRACE);
+                    }
+                }
             }
             let remaining = room
                 .peers
@@ -594,20 +652,27 @@ mod tests {
     }
 
     #[test]
-    fn a_participant_that_stops_reading_is_dropped() {
+    fn flooding_a_target_never_kicks_the_victim() {
         let rooms = Rooms::default();
         let (tx1, _stuck) = peer(); // never read
         let (tx2, mut rx2) = peer();
         rooms.join("r", tx1);
         rooms.join("r", tx2);
+        // Peer 1 already has `peer-joined` in its queue, so the remaining
+        // QUEUE - 1 messages fit and the next one reports TargetFull.
+        let mut saw_full = false;
         for _ in 0..=QUEUE {
-            rooms.relay("r", 2, 1, json!("spam"));
+            if rooms.relay("r", 2, 1, json!("spam")) == Relay::TargetFull {
+                saw_full = true;
+            }
         }
-        assert_eq!(rooms.counts(&["r"]), vec![("r", 1)]);
-        assert!(
-            rx2.try_recv().is_err(),
-            "the other participant is untouched"
+        assert!(saw_full, "relay reports TargetFull once the queue fills");
+        assert_eq!(
+            rooms.counts(&["r"]),
+            vec![("r", 2)],
+            "the victim stays in the room instead of being kicked"
         );
+        assert!(rx2.try_recv().is_err());
     }
 
     fn key(name: &str) -> Option<String> {
@@ -692,6 +757,47 @@ mod tests {
             ),
             "owner on another tab"
         );
+    }
+
+    #[test]
+    fn locked_room_lets_existing_member_reconnect_briefly() {
+        let rooms = Rooms::default();
+        let (a, _ra) = peer();
+        let (b, _rb) = peer();
+        rooms.join_as("r", a, key("dono"));
+        rooms.join_as("r", b, key("amigo"));
+        rooms.admin("r", 1, Admin::Lock(true));
+        // Friend's socket drops and reconnects right away: allowed back in.
+        rooms.leave("r", 2);
+        assert!(matches!(
+            rooms.join_as("r", peer().0, key("amigo")),
+            Join::Joined { .. }
+        ));
+        // Strangers are still turned away.
+        assert_eq!(rooms.join_as("r", peer().0, key("estranho")), Join::Locked);
+    }
+
+    #[test]
+    fn kicked_participant_cannot_bypass_by_changing_key() {
+        let rooms = Rooms::default();
+        let ip: IpAddr = "203.0.113.9".parse().unwrap();
+        let owner_ip: IpAddr = "203.0.113.1".parse().unwrap();
+        let (a, _ra) = peer();
+        let (b, _rb) = peer();
+        rooms.join_as_from("r", a, key("dono"), owner_ip);
+        rooms.join_as_from("r", b, key("chato"), ip);
+        assert!(rooms.admin("r", 1, Admin::Kick(2)));
+        // Changing ?dono= or dropping it from the same IP is still blocked.
+        assert_eq!(
+            rooms.join_as_from("r", peer().0, key("chave-nova"), ip),
+            Join::Kicked
+        );
+        assert_eq!(rooms.join_as_from("r", peer().0, None, ip), Join::Kicked);
+        // The owner on the same IP (e.g. local tests or shared Wi-Fi) is never locked out.
+        assert!(matches!(
+            rooms.join_as_from("r", peer().0, key("dono"), ip),
+            Join::Joined { .. }
+        ));
     }
 
     #[test]

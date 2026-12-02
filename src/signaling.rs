@@ -1,6 +1,6 @@
 //! WebSocket endpoint: puts each connection in a room and relays its messages.
 
-use std::time::Duration;
+use std::{collections::HashMap, net::IpAddr, sync::Arc, time::Duration};
 
 use axum::{
     extract::{
@@ -13,14 +13,12 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use std::sync::Arc;
-
 use crate::contas::grupos::Access;
 use crate::contas::Contas;
-use crate::ice::Ice;
+use crate::ice::{stun_servers, Ice};
 use crate::limits::{too_many, Bucket, ClientIp, Connection, Kind, Limits};
 use crate::presence::Presence;
-use crate::rooms::{queue, valid_room_id, Admin, Join, Rooms, Rx};
+use crate::rooms::{queue, valid_room_id, Admin, Join, Relay, Rooms, Rx};
 use sha2::{Digest, Sha256};
 
 /// Large enough for any SDP offer/answer, small enough to bound memory.
@@ -28,14 +26,20 @@ const MAX_MESSAGE_SIZE: usize = 64 * 1024;
 /// Proxies (Fly.io's included) drop WebSockets that stay silent; a quiet room
 /// sends nothing for minutes. A ping keeps it alive (browsers answer on their own).
 const PING_EVERY: Duration = Duration::from_secs(25);
+/// Unanswered pings before closing a silent/half-open WebSocket (~50 s).
+const MAX_MISSED_PONGS: u8 = 2;
 /// Messages per second one connection may send, and the burst allowed (a
 /// newcomer negotiates with everyone in the room at once).
 const MSG_RATE: f64 = 50.0;
 const MSG_BURST: f64 = 600.0;
+/// Per-recipient rate and burst (below `rooms::QUEUE`), so one sender can't
+/// flood a single victim's queue even within its overall budget.
+const PER_TARGET_RATE: f64 = 25.0;
+const PER_TARGET_BURST: f64 = 120.0;
 /// Bytes per second one connection may send, and the burst.
 const BYTE_RATE: f64 = 256.0 * 1024.0;
 const BYTE_BURST: f64 = 2.0 * 1024.0 * 1024.0;
-/// Messages over the limit before the connection is closed.
+/// Messages over the limit (or dropped into a full target queue) before closing.
 const MAX_DROPPED: u32 = 200;
 
 /// "Deliver `data` to participant `to`": offer, answer, ICE candidate,
@@ -150,10 +154,12 @@ pub async fn ws_handler(
     let account = contas.and_then(|c| c.account_id(&headers).map(|id| (c, id)));
     let key = owner_key(query.as_deref());
     let nick = nick_param(query.as_deref());
+    let allow_turn = limits.allow(Kind::Turn, ip);
     ws.max_message_size(MAX_MESSAGE_SIZE)
         .on_upgrade(move |socket| {
             handle_socket(
-                socket, room_id, rooms, presence, ice, slot, account, key, access, nick,
+                socket, room_id, rooms, presence, ice, slot, account, key, access, nick, ip,
+                allow_turn,
             )
         })
 }
@@ -170,11 +176,13 @@ async fn handle_socket(
     key: Option<String>,
     access: Access,
     nick: Option<String>,
+    ip: IpAddr,
+    allow_turn: bool,
 ) {
     let (tx, rx) = queue();
     let joined = match access {
-        Access::Open => rooms.join_as(&room_id, tx, key),
-        Access::Member { key, owner } => rooms.join_group(&room_id, tx, key, owner, nick),
+        Access::Open => rooms.join_as_from(&room_id, tx, key, ip),
+        Access::Member { key, owner } => rooms.join_group_from(&room_id, tx, key, owner, nick, ip),
         Access::Denied => {
             let _ = socket.send(text(&json!({ "type": "forbidden" }))).await;
             let _ = socket.send(Message::Close(None)).await;
@@ -202,9 +210,13 @@ async fn handle_socket(
         }
         Join::Joined { id, others } => {
             // An error only means the connection dropped; either way we leave.
-            // TURN credentials only reach people inside a room (#150): the
-            // HTTP endpoint gives STUN only, so a script can't just ask for them.
-            let servers = ice.servers().await;
+            // TURN credentials only reach people inside a room (#150), and
+            // rapid reconnects fall back to STUN past the per-IP TURN budget.
+            let servers = if allow_turn {
+                ice.servers().await
+            } else {
+                stun_servers()
+            };
             let _ = run(
                 &mut socket,
                 &rooms,
@@ -245,13 +257,16 @@ async fn run(
 
     let mut messages = Bucket::new(MSG_RATE, MSG_BURST);
     let mut bytes = Bucket::new(BYTE_RATE, BYTE_BURST);
+    let mut per_target: HashMap<u32, Bucket> = HashMap::new();
     let mut dropped = 0u32;
+    let mut missed_pongs = 0u8;
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await; // the first tick is immediate
     loop {
         tokio::select! {
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Text(msg))) => {
+                    missed_pongs = 0;
                     // Over the limit: dropped; far over it: disconnected.
                     if !messages.take(1.0) || !bytes.take(msg.len() as f64) {
                         dropped += 1;
@@ -263,7 +278,21 @@ async fn run(
                     }
                     // Malformed messages are ignored rather than closing the socket.
                     if let Ok(msg) = serde_json::from_str::<ClientMsg>(msg.as_str()) {
-                        rooms.relay(room_id, id, msg.to, msg.data);
+                        if per_target.len() > 64 {
+                            per_target.clear();
+                        }
+                        let target_bucket = per_target
+                            .entry(msg.to)
+                            .or_insert_with(|| Bucket::new(PER_TARGET_RATE, PER_TARGET_BURST));
+                        if !target_bucket.take(1.0)
+                            || rooms.relay(room_id, id, msg.to, msg.data) == Relay::TargetFull
+                        {
+                            dropped += 1;
+                            if dropped > MAX_DROPPED {
+                                println!("[limite] participante {id} inundava outro participante: desconectado");
+                                return Ok(());
+                            }
+                        }
                     } else if let Ok(msg) = serde_json::from_str::<AdminMsg>(msg.as_str()) {
                         let action = match msg.admin {
                             AdminCmd::Kick(target) => Admin::Kick(target),
@@ -289,14 +318,23 @@ async fn run(
                 }
                 Some(Ok(Message::Close(_))) | None => return Ok(()),
                 Some(Err(err)) => return Err(err),
-                Some(Ok(_)) => {} // binary/ping/pong
+                Some(Ok(_)) => {
+                    missed_pongs = 0; // binary/ping/pong confirms the peer is alive
+                }
             },
             queued = rx.recv() => match queued {
                 Some(msg) => socket.send(Message::Text(msg.into())).await?,
-                // Dropped by the room (it stopped reading its queue).
+                // Dropped by the room (kicked or room closed).
                 None => return Ok(()),
             },
-            _ = ping.tick() => socket.send(Message::Ping(Default::default())).await?,
+            _ = ping.tick() => {
+                if missed_pongs >= MAX_MISSED_PONGS {
+                    println!("[sala] participante {id} não respondeu ao ping: desconectado");
+                    return Ok(());
+                }
+                missed_pongs += 1;
+                socket.send(Message::Ping(Default::default())).await?;
+            }
         }
     }
 }
@@ -333,16 +371,23 @@ pub async fn presence_handler(
         // Direct messages arrive here while the page is open (#180).
         let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(64);
         let listener = contas.listen(user, tx);
+        let mut missed_pongs = 0u8;
         let mut ping = tokio::time::interval(PING_EVERY);
         ping.tick().await;
         loop {
             tokio::select! {
                 incoming = socket.recv() => match incoming {
                     Some(Ok(Message::Close(_)) | Err(_)) | None => break,
-                    Some(Ok(_)) => {} // nothing to say; pongs land here too
+                    Some(Ok(_)) => missed_pongs = 0, // pongs land here too
                 },
                 Some(msg) = rx.recv() => if socket.send(Message::Text(msg.into())).await.is_err() { break },
-                _ = ping.tick() => if socket.send(Message::Ping(Default::default())).await.is_err() { break },
+                _ = ping.tick() => {
+                    if missed_pongs >= MAX_MISSED_PONGS {
+                        break;
+                    }
+                    missed_pongs += 1;
+                    if socket.send(Message::Ping(Default::default())).await.is_err() { break }
+                }
             }
         }
         contas.stop_listening(user, listener);
