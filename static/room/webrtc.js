@@ -1,5 +1,11 @@
 // ---------- WebRTC ----------
 
+const MAX_AUTO_ICE_RETRIES = 3;
+const AUTO_RETRY_DELAYS_MS = [1000, 3000, 7000];
+const DISCONNECTED_RETRY_MS = 4000;
+const CONNECTING_RETRY_MS = 8000;
+const MAX_PENDING_CANDIDATES = 128;
+
 // Only what we show, validated: "720p · 30 fps · Jogo".
 function cleanShareInfo(data) {
   const height = Number.isInteger(data.height) && data.height > 0 && data.height <= 4320 ? data.height : null;
@@ -8,23 +14,74 @@ function cleanShareInfo(data) {
   return { height, fps, mode };
 }
 
+function clearAutoRetry(peer) {
+  clearTimeout(peer.retryTimer);
+  peer.retryTimer = null;
+}
+
+function scheduleAutoRetry(peer, delayMs) {
+  if (peer.retryTimer || peer.retrying || peer.autoRetries >= MAX_AUTO_ICE_RETRIES) return;
+  peer.retryTimer = setTimeout(() => {
+    peer.retryTimer = null;
+    if (peers.get(peer.id) !== peer || peer.pc.signalingState === 'closed') return;
+    if (peer.pc.connectionState === 'connected') return;
+    peer.autoRetries += 1;
+    retryConnection(peer);
+  }, delayMs);
+}
+
+// Holds local ICE candidates emitted while setLocalDescription() is running so
+// the SDP always arrives on the WebSocket before its own candidates; otherwise
+// the fastest host/srflx candidates hit addIceCandidate() before remoteDescription
+// is set and get dropped.
+async function sendLocalDescription(peer, desc) {
+  peer.holdingLocalCandidates = true;
+  peer.heldLocalCandidates = [];
+  try {
+    if (desc) await peer.pc.setLocalDescription(desc);
+    else await peer.pc.setLocalDescription();
+    send(peer.id, { description: peer.pc.localDescription });
+  } finally {
+    peer.holdingLocalCandidates = false;
+    const queued = peer.heldLocalCandidates;
+    peer.heldLocalCandidates = [];
+    for (const candidate of queued) send(peer.id, { candidate });
+  }
+}
+
+async function drainCandidates(peer) {
+  const queued = peer.pendingCandidates.splice(0);
+  for (const candidate of queued) {
+    if (peer.pc.signalingState === 'closed') return;
+    await peer.pc.addIceCandidate(candidate).catch((err) => console.warn(`ICE ${peer.id}:`, err));
+  }
+}
+
 function createPeer(id, initiator) {
   const pc = new RTCPeerConnection({ iceServers });
   const peer = {
-    id, nick: '', photo: '', pc, nativePc: null, nativeVideo: null,
+    id, nick: '', photo: '', pc, nativePc: null, nativeVideo: null, nativeAudio: null,
     transceiver: null, audioTransceiver: null, voiceTransceiver: null,
     camTransceiver: null, camOn: false, camWantsMe: false, iWantCam: false, camVideo: buildCamVideo(),
     voiceIn: false, voiceMuted: false, voiceAudio: null, voiceAnalyser: null, speaking: false,
     sharing: false, hasAudio: false, iWatch: false, watchesMe: false,
     announced: initiator, // people already here when we joined don't get an "entrou" line
     hwH264: false,
+    pendingCandidates: [],
+    pendingNativeCandidates: [],
+    holdingLocalCandidates: false,
+    heldLocalCandidates: [],
+    autoRetries: 0,
+    retryTimer: null,
+    retryUiTimer: null,
+    lastRestartAt: 0,
     queue: Promise.resolve(),
     screen: buildScreen(),
   };
   peer.profileKnown = new Promise((resolve) => (peer.resolveProfile = resolve));
   peer.screen.watchBtn.onclick = () => setWatch(peer, true);
   peer.screen.unwatchBtn.onclick = () => setWatch(peer, false);
-  peer.screen.retryBtn.onclick = () => retryConnection(peer);
+  peer.screen.retryBtn.onclick = () => retryConnection(peer, true);
   peer.screen.soundBtn.onclick = () => setSoundMuted(!soundMuted);
   peer.screen.volume.oninput = () => setVolume(Number(peer.screen.volume.value));
   peer.screen.volume.setAttribute('aria-label', 'Volume');
@@ -32,13 +89,29 @@ function createPeer(id, initiator) {
   attachFileChannel(peer); // photos in the chat (fotos.js), before any offer
 
   pc.onicecandidate = (e) => {
-    if (e.candidate) send(id, { candidate: e.candidate });
+    if (!e.candidate) return;
+    if (peer.holdingLocalCandidates) peer.heldLocalCandidates.push(e.candidate);
+    else send(id, { candidate: e.candidate });
   };
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState !== 'failed') peer.retrying = false;
-    if (pc.connectionState === 'connected') { // encodings exist now
+    const state = pc.connectionState;
+    if (state === 'connected') { // encodings exist now
+      clearAutoRetry(peer);
+      clearTimeout(peer.retryUiTimer);
+      peer.retrying = false;
+      peer.autoRetries = 0;
       tuneSender(peer);
       tuneCamSender(peer);
+    } else if (state === 'failed') {
+      clearAutoRetry(peer);
+      peer.retrying = false;
+      const delay = AUTO_RETRY_DELAYS_MS[peer.autoRetries] ?? AUTO_RETRY_DELAYS_MS.at(-1);
+      scheduleAutoRetry(peer, delay);
+    } else if (state === 'disconnected') {
+      clearAutoRetry(peer);
+      scheduleAutoRetry(peer, DISCONNECTED_RETRY_MS);
+    } else if (state === 'connecting') {
+      scheduleAutoRetry(peer, CONNECTING_RETRY_MS);
     }
     refresh();
   };
@@ -61,14 +134,13 @@ function createPeer(id, initiator) {
       await Promise.race([peer.profileKnown, new Promise((r) => setTimeout(r, 3000))]);
       preferCodecs(transceiver, peer);
       preferCodecs(camTransceiver, peer);
-      await pc.setLocalDescription(); // creates the offer implicitly
-      send(id, { description: pc.localDescription });
+      await sendLocalDescription(peer); // creates the offer implicitly, SDP before candidates
     });
   }
 
   send(id, profileMsg());
   sendBannerImage(id);
-  if (localTrack) send(id, shareInfo());
+  if (isSharing()) send(id, shareInfo());
   const watching = myWatching();
   if (watching.length) send(id, { watching });
   if (voice.joined) send(id, { voice: voiceState() });
@@ -123,9 +195,10 @@ function attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver
   peer.voiceTransceiver = voiceTransceiver ?? null;
   if (voiceTransceiver) {
     // Voices play through one hidden <audio> per person (Chrome also needs the
-    // element playing for Web Audio to see a remote stream).
+    // element playing for Web Audio to see a remote stream). Start muted without
+    // autoplay so people outside voice never trigger mobile audio playback.
     peer.voiceAudio ??= document.body.appendChild(el('audio'));
-    peer.voiceAudio.autoplay = true;
+    peer.voiceAudio.muted = true;
     peer.voiceAudio.srcObject = new MediaStream([voiceTransceiver.receiver.track]);
     sendVoiceTo(peer);
     applyVoiceOutput();
@@ -142,26 +215,30 @@ function attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver
 // <video>, always keeping the shared screen audio track attached.
 function attachScreenStream(peer) {
   const video = peer.nativeVideo || peer.transceiver?.receiver.track || null;
+  const audio = peer.nativeAudio || peer.audioTransceiver?.receiver.track || null;
   const tracks = [];
   if (video) tracks.push(video);
-  if (peer.audioTransceiver) tracks.push(peer.audioTransceiver.receiver.track);
+  if (audio) tracks.push(audio);
   peer.screen.video.srcObject = tracks.length ? new MediaStream(tracks) : null;
   if (peer.iWatch && tracks.length) peer.screen.video.play().catch(() => {});
 }
 
 function closeNativePc(peer) {
-  if (!peer.nativePc && !peer.nativeVideo) return;
+  peer.pendingNativeCandidates = [];
+  if (!peer.nativePc && !peer.nativeVideo && !peer.nativeAudio) return;
   const npc = peer.nativePc;
   peer.nativePc = null;
   peer.nativeVideo = null;
+  peer.nativeAudio = null;
   try { npc?.close(); } catch { /* already closed */ }
   attachScreenStream(peer);
 }
 
 // Native screen sharing (desktop/rtc, docs/nativo/02-webrtc.md): the sharer's
 // Rust app opens an extra sendonly WebRTC connection for its GPU H.264 stream
-// and always sends the offer. This browser only answers and swaps the <video>
-// track; voice, chat and screen audio stay on the main peer connection.
+// and always sends the offer. The viewer's browser answers and swaps the
+// <video> track; the sharer's page forwards answers and viewer ICE candidates
+// back into Rust (`nativeShareAnswer` / `nativeShareCandidate`).
 async function handleNativeSignal(peer, msg) {
   if (msg.stop) {
     closeNativePc(peer);
@@ -169,15 +246,22 @@ async function handleNativeSignal(peer, msg) {
     return;
   }
   if (msg.description?.type === 'offer') {
+    const early = peer.pendingNativeCandidates.splice(0);
     closeNativePc(peer);
     const npc = new RTCPeerConnection({ iceServers });
     peer.nativePc = npc;
+    let holding = true;
+    const held = [];
     npc.onicecandidate = (e) => {
-      if (e.candidate && peer.nativePc === npc) send(peer.id, { native: { candidate: e.candidate } });
+      if (!e.candidate || peer.nativePc !== npc) return;
+      if (holding) held.push(e.candidate);
+      else send(peer.id, { native: { candidate: e.candidate, role: 'viewer' } });
     };
     npc.ontrack = (e) => {
-      if (peer.nativePc !== npc || e.track.kind !== 'video') return;
-      peer.nativeVideo = e.track;
+      if (peer.nativePc !== npc) return;
+      if (e.track.kind === 'video') peer.nativeVideo = e.track;
+      else if (e.track.kind === 'audio') peer.nativeAudio = e.track;
+      else return;
       attachScreenStream(peer);
       refresh();
     };
@@ -186,10 +270,36 @@ async function handleNativeSignal(peer, msg) {
       refresh();
     };
     await npc.setRemoteDescription(msg.description);
-    await npc.setLocalDescription();
-    if (peer.nativePc === npc) send(peer.id, { native: { description: npc.localDescription } });
-  } else if (msg.candidate && peer.nativePc) {
-    await peer.nativePc.addIceCandidate(msg.candidate);
+    try {
+      await npc.setLocalDescription();
+      if (peer.nativePc === npc) send(peer.id, { native: { description: npc.localDescription } });
+    } finally {
+      holding = false;
+      if (peer.nativePc === npc) {
+        for (const candidate of held) send(peer.id, { native: { candidate, role: 'viewer' } });
+      }
+    }
+    for (const candidate of early) {
+      if (peer.nativePc !== npc) break;
+      await npc.addIceCandidate(candidate).catch((err) => console.warn(`native ICE ${peer.id}:`, err));
+    }
+  } else if (msg.description?.type === 'answer') {
+    if (typeof nativeShareAnswer === 'function') nativeShareAnswer(peer.id, msg.description.sdp);
+  } else if (msg.candidate) {
+    const line = typeof msg.candidate === 'string' ? msg.candidate : msg.candidate.candidate;
+    // Tagging candidates with role ('sender' / 'viewer') disambiguates when
+    // two peers share natively simultaneously; untagged ones from older
+    // clients are routed conservatively to whichever side is active.
+    if (msg.role !== 'viewer') {
+      if (peer.nativePc?.remoteDescription) {
+        await peer.nativePc.addIceCandidate(msg.candidate).catch(() => {});
+      } else if (peer.pendingNativeCandidates.length < MAX_PENDING_CANDIDATES) {
+        peer.pendingNativeCandidates.push(msg.candidate);
+      }
+    }
+    if (msg.role !== 'sender' && typeof nativeShareCandidate === 'function' && line) {
+      nativeShareCandidate(peer.id, line);
+    }
   }
 }
 
@@ -208,12 +318,25 @@ async function handleSignal(peer, data) {
       }
       preferCodecs(transceiver, peer); // their profile arrived before the offer
       if (camTransceiver) preferCodecs(camTransceiver, peer);
-      await pc.setLocalDescription(); // creates the answer implicitly
-      send(peer.id, { description: pc.localDescription });
-      attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver, camTransceiver);
+      await sendLocalDescription(peer); // creates the answer implicitly, SDP before candidates
+      if (!peer.transceiver) {
+        attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver, camTransceiver);
+      }
+    }
+    await drainCandidates(peer);
+    if (pc.connectionState === 'connected' && peer.retrying) {
+      clearAutoRetry(peer);
+      clearTimeout(peer.retryUiTimer);
+      peer.retrying = false;
+      peer.autoRetries = 0;
+      refresh();
     }
   } else if (data.candidate) {
-    await pc.addIceCandidate(data.candidate);
+    if (!pc.remoteDescription || pc.signalingState === 'have-local-offer') {
+      if (peer.pendingCandidates.length < MAX_PENDING_CANDIDATES) peer.pendingCandidates.push(data.candidate);
+    } else {
+      await pc.addIceCandidate(data.candidate);
+    }
   } else if (data.native && typeof data.native === 'object') {
     await handleNativeSignal(peer, data.native);
   } else if ('sharing' in data) {
@@ -278,8 +401,9 @@ async function handleSignal(peer, data) {
   } else if ('watch' in data) {
     // Ignore a request that crossed with us stopping the share.
     const viewersBefore = viewerCount();
-    peer.watchesMe = !!data.watch && !!localTrack;
-    sendScreenTo(peer);
+    peer.watchesMe = !!data.watch && isSharing();
+    if (nativeShare.active) syncNativeViewer(peer);
+    else sendScreenTo(peer);
     // Crossing 3 viewers changes the Jogo budget for everyone watching.
     if ((viewersBefore >= 3) !== (viewerCount() >= 3)) retune();
     else refresh();

@@ -73,9 +73,10 @@ function viewerCount() {
   return [...peers.values()].filter((p) => p.watchesMe).length;
 }
 
-// With 3+ people watching (one encode each), it starts one step down.
+// With 3+ people watching in the browser (one encode each), it starts one step down.
+// Native GPU sharing encodes once for everyone, so viewer count doesn't step it down.
 function currentCaps() {
-  const extra = viewerCount() >= 3 ? 1 : 0;
+  const extra = !nativeShare.active && viewerCount() >= 3 ? 1 : 0;
   return levelCaps(Math.min(LEVEL_COUNT - 1, adaptLevel + extra));
 }
 
@@ -83,11 +84,12 @@ function currentCaps() {
 // Sent with every change (mode, automatic step down, 3+ viewers).
 function shareInfo() {
   const caps = currentCaps();
-  return { sharing: true, audio: !!localAudio, mode: shareMode, height: caps.maxHeight, fps: caps.fps };
+  const height = nativeShare.active && nativeShare.height ? nativeShare.height : caps.maxHeight;
+  return { sharing: true, audio: !!localAudio, mode: shareMode, height, fps: caps.fps };
 }
 let lastShareInfo = '';
 function broadcastShareInfo() {
-  if (!localTrack) return;
+  if (!isSharing()) return;
   const info = JSON.stringify(shareInfo());
   if (info === lastShareInfo) return;
   lastShareInfo = info;
@@ -95,6 +97,12 @@ function broadcastShareInfo() {
 }
 
 function retune() {
+  if (nativeShare.active) {
+    updateNativeShareQuality();
+    broadcastShareInfo();
+    refresh();
+    return;
+  }
   if (!localTrack) return;
   broadcastShareInfo();
   localTrack.applyConstraints(captureConstraints())
@@ -185,7 +193,10 @@ function setQuality(patch) {
   drops = 0;
   strikes = 0;
   calm = 0;
-  if (localTrack) {
+  if (nativeShare.active) {
+    updateNativeShareQuality();
+    broadcastShareInfo();
+  } else if (localTrack) {
     localTrack.contentHint = PRIORITY[quality.priority].hint;
     localTrack.applyConstraints(captureConstraints())
       .catch(() => { /* capture caps are best effort; the encoder caps still apply */ })
@@ -202,15 +213,38 @@ const qualityBtn = $('quality-btn');
 const qualityPop = $('quality-pop');
 const shareDialog = $('share-dialog');
 let wantShareAudio = load('shareAudio') !== '0';
+let wantNativeShare = load('nativeShare') === 'on';
 let shareDialogPutBack = null;
 const shareQualityLabels = [$('share-quality')]; // live "720p · 30" buttons (dock + preview bar)
 $('share-quality').onclick = openShareDialog;
 
+function useNativeShareNow() {
+  return nativeShare.supported && wantNativeShare;
+}
+
 function renderShareSummary() {
   const { height, fps, priority } = quality;
   const parts = [`${height}p`, `${fps} fps`, PRIORITY[priority].label];
-  if (!localTrack) parts.push(wantShareAudio ? 'com som' : 'sem som');
+  if (nativeShare.active) {
+    parts.push('na GPU');
+  } else if (!isSharing()) {
+    if (useNativeShareNow()) parts.push('na GPU', 'sem som');
+    else parts.push(wantShareAudio ? 'com som' : 'sem som');
+  }
   $('sd-summary').textContent = parts.join(' · ');
+}
+
+function renderShareDialogMode() {
+  const live = isSharing();
+  const nativeSelected = !live && useNativeShareNow();
+  $('sd-native-row').hidden = live || !nativeShare.supported;
+  $('sd-native').checked = wantNativeShare;
+  $('sd-audio-row').hidden = live || nativeSelected;
+  $('sd-audio').checked = wantShareAudio;
+  $('sd-go').textContent = live
+    ? 'Pronto'
+    : nativeSelected ? 'Transmitir tela principal' : 'Escolher tela e transmitir';
+  renderShareSummary();
 }
 
 function choiceButton(label, pressed, onclick, title) {
@@ -256,12 +290,10 @@ function openShareDialog() {
   if (shareDialog.open) return;
   if (typeof closeSettings === 'function' && $('settings')?.open) closeSettings();
   setQualityPicker(false);
-  const live = !!localTrack;
+  const live = isSharing();
   $('sd-title').textContent = live ? 'Qualidade da transmissão' : 'Compartilhar tela';
-  $('sd-audio-row').hidden = live;
-  $('sd-audio').checked = wantShareAudio;
   $('sd-cancel').hidden = live;
-  $('sd-go').textContent = live ? 'Pronto' : 'Escolher tela e transmitir';
+  renderShareDialogMode();
   const parts = [...qualityPop.children].filter((node) => node.id !== 'q-title');
   shareDialogPutBack = borrowNodes(parts, $('sd-quality'));
   renderQualityPicker();
@@ -274,16 +306,28 @@ shareDialog.addEventListener('close', () => {
   shareDialogPutBack = null;
 });
 $('sd-close').onclick = $('sd-cancel').onclick = () => shareDialog.close();
+$('sd-native').onchange = () => {
+  wantNativeShare = $('sd-native').checked;
+  save('nativeShare', wantNativeShare ? 'on' : '');
+  renderShareDialogMode();
+};
+window.addEventListener('native-share-pref-changed', () => {
+  wantNativeShare = load('nativeShare') === 'on';
+  if (shareDialog.open) renderShareDialogMode();
+});
 $('sd-audio').onchange = () => {
   wantShareAudio = $('sd-audio').checked;
   save('shareAudio', wantShareAudio ? '' : '0');
   renderShareSummary();
 };
 $('sd-go').onclick = () => {
-  const live = !!localTrack;
+  const live = isSharing();
   shareDialog.close();
   // Keep startShare() synchronous with this click so getDisplayMedia() has user activation.
-  if (!live) startShare();
+  if (!live) {
+    if (useNativeShareNow()) startNativeShare();
+    else startShare();
+  }
 };
 
 function setQualityPicker(open) {
@@ -312,11 +356,15 @@ renderQualityPicker();
 // "Tentar de novo": an ICE restart (new offer with fresh ICE credentials).
 // Only the participant with the higher number sends it, so both sides
 // clicking at once can't produce two colliding offers; the other one asks.
-function retryConnection(peer) {
+function retryConnection(peer, manual = false) {
+  if (manual) peer.autoRetries = 0;
+  clearAutoRetry(peer);
+  clearTimeout(peer.retryUiTimer);
   peer.retrying = true;
   refresh();
-  setTimeout(() => {
-    if (peer.pc.connectionState === 'failed') {
+  peer.retryUiTimer = setTimeout(() => {
+    peer.retryUiTimer = null;
+    if (peers.get(peer.id) === peer && peer.pc.connectionState !== 'connected') {
       peer.retrying = false; // give the button back if nothing changed
       refresh();
     }
@@ -326,9 +374,13 @@ function retryConnection(peer) {
 }
 
 function restartIce(peer) {
+  if (peer.pc.signalingState === 'closed') return;
+  const now = Date.now();
+  if (now - (peer.lastRestartAt || 0) < 2500) return;
+  peer.lastRestartAt = now;
   enqueue(peer, async () => {
-    await peer.pc.setLocalDescription(await peer.pc.createOffer({ iceRestart: true }));
-    send(peer.id, { description: peer.pc.localDescription });
+    if (peer.pc.signalingState === 'closed') return;
+    await sendLocalDescription(peer, await peer.pc.createOffer({ iceRestart: true }));
   });
 }
 
@@ -464,6 +516,12 @@ function broadcastWatching() {
 function removePeer(id) {
   const peer = peers.get(id);
   if (!peer) return;
+  clearAutoRetry(peer);
+  clearTimeout(peer.retryUiTimer);
+  if (nativeShare.viewers.delete(id)) {
+    window.__TAURI__?.core?.invoke('native_share_remove_viewer', { peer: id }).catch(() => {});
+  }
+  nativeShare.unsupported.delete(id);
   closeNativePc(peer);
   peer.pc.close();
   peer.voiceAnalyser = dropAnalyser(peer.voiceAnalyser);
@@ -477,7 +535,7 @@ function removePeer(id) {
 
 // ---------- compartilhar / parar / sair ----------
 
-shareBtn.onclick = () => (localTrack ? stopShare() : openShareDialog());
+shareBtn.onclick = () => (isSharing() ? stopShare() : openShareDialog());
 
 // What is shared also brings its sound when the browser allows it: a tab, or
 // the whole screen's system audio on Windows. No voice processing (it ruins
@@ -600,6 +658,7 @@ localScreen.watchBtn.onclick = () => setPreview(true);
 // "Trocar tela" in words too, not only the ⇄ in the controls (easy to miss).
 // Keep the hidden-preview banner uncluttered (the dock already has #share-quality);
 // add a small quality pill to the visible-preview header where there is room.
+const localSwitchBtns = [];
 for (const [box, cls, withQuality] of [[localScreen.watchBtn, 'btn', false], [localScreen.unwatchBtn, 'btn small', true]]) {
   if (withQuality) {
     const qual = el('button', `${cls} mono`, `${quality.height}p · ${quality.fps}`);
@@ -613,6 +672,7 @@ for (const [box, cls, withQuality] of [[localScreen.watchBtn, 'btn', false], [lo
   again.type = 'button';
   again.title = 'Escolher outra janela ou monitor, sem parar de compartilhar';
   again.onclick = switchShare;
+  localSwitchBtns.push(again);
   box.before(again);
 }
 localScreen.unwatchBtn.onclick = () => setPreview(false);
@@ -624,7 +684,191 @@ function setPreview(on) {
   refresh();
 }
 
+// ---------- compartilhamento nativo na GPU (app Windows, desktop/src/native_share.rs) ----------
+
+const nativeDesktop = window.__TAURI__?.core ?? null;
+let startingNativeShare = false;
+
+function nativeStunServers() {
+  const urls = [];
+  for (const server of iceServers) {
+    const list = Array.isArray(server?.urls) ? server.urls : server?.urls ? [server.urls] : [];
+    for (const u of list) {
+      if (typeof u === 'string' && u.startsWith('stun:')) urls.push(u);
+    }
+  }
+  return urls;
+}
+
+function nativeTurnServers() {
+  const turns = [];
+  for (const server of iceServers) {
+    if (!server?.username || !server?.credential) continue;
+    const list = Array.isArray(server?.urls) ? server.urls : server?.urls ? [server.urls] : [];
+    for (const u of list) {
+      if (typeof u === 'string' && u.startsWith('turn:') && !u.includes('transport=tcp')) {
+        turns.push({ url: u, username: server.username, credential: server.credential });
+      }
+    }
+  }
+  return turns;
+}
+
+function nativeShareOptions() {
+  const caps = currentCaps();
+  const maxBitrate = qualityBitrate(caps.maxHeight, caps.fps);
+  const minBitrate = Math.min(400_000, Math.round(maxBitrate / 3));
+  return {
+    height: caps.maxHeight,
+    fps: caps.fps,
+    bitrate: maxBitrate,
+    minBitrate,
+    maxBitrate,
+    stunServers: nativeStunServers(),
+    turnServers: nativeTurnServers(),
+  };
+}
+
+function handleNativeShareEvent(ev) {
+  if (!ev || !nativeShare.active || ev.sessionId !== nativeShare.sessionId) return;
+  const peerId = ev.peerId;
+  switch (ev.kind) {
+    case 'offer':
+      if (typeof ev.sdp === 'string') {
+        send(peerId, { native: { description: { type: 'offer', sdp: ev.sdp } } });
+      }
+      break;
+    case 'candidate':
+      if (ev.candidate) {
+        send(peerId, { native: { candidate: ev.candidate, role: 'sender' } });
+      }
+      break;
+    case 'connected':
+      nativeShare.unsupported.delete(peerId);
+      refresh();
+      break;
+    case 'disconnected':
+      nativeShare.viewers.delete(peerId);
+      refresh();
+      break;
+    case 'unsupported': {
+      nativeShare.viewers.delete(peerId);
+      nativeShare.unsupported.add(peerId);
+      send(peerId, { native: { stop: true } });
+      const peer = peers.get(peerId);
+      const who = peer ? displayName(peer) : `Participante ${peerId}`;
+      toast(`${who} não aceita H.264 nativo (ex.: Firefox sem OpenH264). Desligue a captura nativa para compartilhar com essa pessoa.`, 8000);
+      refresh();
+      break;
+    }
+  }
+}
+
+function syncNativeViewer(peer) {
+  if (!nativeShare.active || !nativeDesktop) return;
+  if (peer.watchesMe) {
+    if (!nativeShare.viewers.has(peer.id)) {
+      nativeShare.viewers.add(peer.id);
+      nativeDesktop.invoke('native_share_add_viewer', { peer: peer.id }).catch((err) => {
+        console.warn('native add viewer', err);
+        nativeShare.viewers.delete(peer.id);
+      });
+    }
+  } else if (nativeShare.viewers.delete(peer.id)) {
+    nativeDesktop.invoke('native_share_remove_viewer', { peer: peer.id }).catch(() => {});
+    send(peer.id, { native: { stop: true } });
+  }
+}
+
+function nativeShareAnswer(peerId, sdp) {
+  if (!nativeShare.active || !nativeDesktop || !nativeShare.viewers.has(peerId) || typeof sdp !== 'string') return;
+  nativeDesktop.invoke('native_share_answer', { peer: peerId, sdp }).catch((err) => console.warn('native answer', err));
+}
+
+function nativeShareCandidate(peerId, candidate) {
+  if (!nativeShare.active || !nativeDesktop || !nativeShare.viewers.has(peerId) || typeof candidate !== 'string') return;
+  nativeDesktop.invoke('native_share_candidate', { peer: peerId, candidate }).catch(() => {});
+}
+
+async function startNativeShare() {
+  if (!nativeShare.supported || !nativeDesktop || isSharing() || startingNativeShare) return;
+  startingNativeShare = true;
+  try {
+    const info = await nativeDesktop.invoke('native_share_start', { options: nativeShareOptions() });
+    nativeShare.active = true;
+    nativeShare.sessionId = info?.sessionId || 0;
+    nativeShare.encoder = info?.encoder || '';
+    nativeShare.width = info?.width || 0;
+    nativeShare.height = info?.height || 0;
+    nativeShare.viewers.clear();
+    nativeShare.unsupported.clear();
+    retuneCamera();
+    lastShareInfo = JSON.stringify(shareInfo());
+    peers.forEach((peer) => send(peer.id, shareInfo()));
+    refresh();
+  } catch (err) {
+    toast(`Não deu para usar a captura na placa de vídeo (${err}). Você pode desligar a opção e usar a captura normal.`, 7000);
+  } finally {
+    startingNativeShare = false;
+  }
+}
+
+async function updateNativeShareQuality() {
+  if (!nativeShare.active || !nativeDesktop) return;
+  try {
+    const info = await nativeDesktop.invoke('native_share_update_quality', { options: nativeShareOptions() });
+    if (!nativeShare.active) return;
+    if (info?.encoder) nativeShare.encoder = info.encoder;
+    if (info?.width) nativeShare.width = info.width;
+    if (info?.height) nativeShare.height = info.height;
+    broadcastShareInfo();
+    refresh();
+  } catch (err) {
+    console.warn('native quality', err);
+    toast(`Não deu para mudar a qualidade na captura nativa (${err}).`, 5000);
+  }
+}
+
+function stopNativeShare() {
+  if (!nativeShare.active) return;
+  const viewers = [...nativeShare.viewers];
+  nativeShare.active = false;
+  nativeShare.sessionId = 0;
+  nativeShare.encoder = '';
+  nativeShare.width = 0;
+  nativeShare.height = 0;
+  nativeShare.viewers.clear();
+  nativeShare.unsupported.clear();
+  nativeDesktop?.invoke('native_share_stop').catch(() => {});
+  retuneCamera();
+  peers.forEach((peer) => {
+    peer.watchesMe = false;
+    if (viewers.includes(peer.id)) send(peer.id, { native: { stop: true } });
+    send(peer.id, { sharing: false });
+  });
+  refresh();
+}
+
+if (nativeDesktop) {
+  window.cpxDesktop = Object.assign(window.cpxDesktop || {}, {
+    nativeShareEvent: handleNativeShareEvent,
+  });
+  nativeDesktop.invoke('native_share_available').then((ok) => {
+    if (!ok) return;
+    nativeShare.supported = true;
+    if (myId !== null) shareBtn.disabled = false;
+    if (shareDialog.open) renderShareDialogMode();
+  }).catch(() => {}); // app older than native sharing support
+  window.addEventListener('pagehide', () => {
+    if (nativeShare.active) nativeDesktop.invoke('native_share_stop').catch(() => {});
+  });
+}
+
 function stopShare() {
+  if (nativeShare.active) {
+    stopNativeShare();
+    return;
+  }
   if (!localTrack) return;
   adaptLevel = 0;
   drops = 0;

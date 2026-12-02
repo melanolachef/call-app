@@ -67,7 +67,7 @@ for (const emoji of SHEET_REACTIONS) {
 }
 
 $('dock-hangup').innerHTML = ICONS.hangup; // fixed markup
-$('dock-hangup').onclick = goToLobby; // hanging up leaves the room
+$('dock-hangup').onclick = leaveVoice;
 $('cv-btn').onclick = () => (voice.joined ? micClick() : joinVoice());
 
 // ---------- telas: carrossel com "1 / 2" e pontinhos ----------

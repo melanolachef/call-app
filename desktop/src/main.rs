@@ -20,10 +20,11 @@
 mod autostart;
 mod keys;
 mod links;
+mod native_share;
 mod notify;
 mod overlay;
-// Native screen sharing, step 1 (capture + GPU encoder); not wired into the
-// page yet, only examples/captura.rs drives it.
+// Native screen sharing capture + GPU encoder (some Stats/h264 items are only
+// used by examples/captura.rs).
 #[allow(dead_code)]
 mod share;
 mod titlebar;
@@ -73,6 +74,7 @@ fn main() {
     }
     builder
         .manage(update::Pending::default())
+        .manage(native_share::NativeShare::default())
         .invoke_handler(tauri::generate_handler![
             set_ptt_key,
             set_shortcuts,
@@ -86,7 +88,15 @@ fn main() {
             titlebar::window_control,
             links::open_url,
             update::update_status,
-            update::install_update
+            update::install_update,
+            native_share::native_share_available,
+            native_share::native_share_start,
+            native_share::native_share_stop,
+            native_share::native_share_update_quality,
+            native_share::native_share_add_viewer,
+            native_share::native_share_remove_viewer,
+            native_share::native_share_answer,
+            native_share::native_share_candidate
         ])
         .on_window_event(tray::on_window_event)
         .setup(|app| {

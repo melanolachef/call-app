@@ -20,6 +20,18 @@ let myNick = load('nick');
 let myPhoto = validPhoto(load('photo'));
 let localTrack = null; // our screen's video track while sharing
 let localAudio = null; // its sound (tab or system audio), when the browser gave one
+// Native GPU screen sharing in the Windows desktop app (desktop/src/native_share.rs).
+const nativeShare = {
+  supported: false,
+  active: false,
+  sessionId: 0,
+  encoder: '',
+  width: 0,
+  height: 0,
+  viewers: new Set(),
+  unsupported: new Set(),
+};
+const isSharing = () => !!localTrack || nativeShare.active;
 let roomFull = false;
 let serverBusy = false;
 // Room owner (#151): who it is (participant id), whether it's locked, and why

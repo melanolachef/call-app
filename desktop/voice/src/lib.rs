@@ -1,0 +1,19 @@
+//! `cpx-voice`: native Rust voice processing engine for CPX Call.
+//!
+//! Full-duplex voice pipeline: PulseAudio/PipeWire (Linux) or WASAPI (Windows)
+//! audio I/O, pure-Rust RNNoise (`nnnoiseless`), pure-Rust Opus (`mousiki`),
+//! adaptive jitter buffer, multi-peer mixer with VAD and soundpad.
+
+pub mod codec;
+pub mod engine;
+pub mod io;
+pub mod jitter;
+pub mod mixer;
+pub mod noise;
+
+pub use codec::{OpusVoiceDecoder, OpusVoiceEncoder};
+pub use engine::{VoiceEngine, VoiceEvent};
+pub use io::{open_default_input, open_default_output, AudioInput, AudioOutput, NullAudio};
+pub use jitter::{JitterBuffer, PlayoutAction, FRAME_RTP_TICKS, FRAME_SAMPLES, SAMPLE_RATE};
+pub use mixer::{frame_rms, AudioMixer, SoundpadMixer, Vad};
+pub use noise::{NoiseMode, VoiceProcessor};

@@ -35,9 +35,36 @@ enum Command {
     Stop,
 }
 
+/// Cloneable handle to send live encoder commands (keyframe, bitrate) from the
+/// WebRTC thread while [`Sharer`] stays owned by the session manager.
+#[derive(Clone)]
+pub struct SharerControl {
+    commands: Sender<Command>,
+}
+
+impl SharerControl {
+    /// Asks for an IDR soon (at most one per KEYFRAME_MIN_GAP).
+    pub fn request_keyframe(&self) {
+        let _ = self.commands.send(Command::Keyframe);
+    }
+
+    pub fn set_bitrate(&self, bps: u32) {
+        let _ = self.commands.send(Command::Bitrate(bps));
+    }
+}
+
+/// Info returned once the capture and GPU encoder finish starting.
+struct ReadyInfo {
+    encoder: String,
+    width: u32,
+    height: u32,
+}
+
 /// A running share. Dropping it stops the capture too.
 pub struct Sharer {
     commands: Sender<Command>,
+    encoder_name: String,
+    dimensions: (u32, u32),
     thread: Option<JoinHandle<Result<Stats, String>>>,
 }
 
@@ -56,8 +83,10 @@ impl Sharer {
             .spawn(move || run(config, inbox, ready_tx, on_unit))
             .map_err(|e| e.to_string())?;
         match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Sharer {
+            Ok(Ok(info)) => Ok(Sharer {
                 commands,
+                encoder_name: info.encoder,
+                dimensions: (info.width, info.height),
                 thread: Some(thread),
             }),
             Ok(Err(err)) => {
@@ -71,6 +100,23 @@ impl Sharer {
                 .err()
                 .unwrap_or_else(|| "a captura parou".to_owned())),
         }
+    }
+
+    /// Cloneable handle for sending keyframe/bitrate commands from another thread.
+    pub fn control(&self) -> SharerControl {
+        SharerControl {
+            commands: self.commands.clone(),
+        }
+    }
+
+    /// Friendly name of the selected hardware encoder (e.g. "AMD H.264").
+    pub fn encoder_name(&self) -> &str {
+        &self.encoder_name
+    }
+
+    /// Actual encoded `(width, height)` after fitting to the monitor.
+    pub fn dimensions(&self) -> (u32, u32) {
+        self.dimensions
     }
 
     /// Asks for an IDR soon (at most one per KEYFRAME_MIN_GAP).
@@ -104,9 +150,9 @@ impl Drop for Sharer {
 }
 
 fn run(
-    config: Config,
+    mut config: Config,
     inbox: Receiver<Command>,
-    ready: Sender<Result<(), String>>,
+    ready: Sender<Result<ReadyInfo, String>>,
     mut on_unit: impl FnMut(AccessUnit),
 ) -> Result<Stats, String> {
     let setup = (|| -> windows::core::Result<_> {
@@ -119,6 +165,15 @@ fn run(
         let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
         let item: GraphicsCaptureItem = unsafe { interop.CreateForMonitor(monitor)? };
         let size = item.Size()?;
+        if config.width == 0 {
+            let (w, h) = super::fit_dimensions(
+                size.Width.max(0) as u32,
+                size.Height.max(0) as u32,
+                config.height,
+            );
+            config.width = w;
+            config.height = h;
+        }
         let winrt_device: IDirect3DDevice =
             unsafe { CreateDirect3D11DeviceFromDXGIDevice(&gpu.device.cast::<IDXGIDevice>()?)? }
                 .cast()?;
@@ -192,7 +247,11 @@ fn run(
             return Err(message);
         }
     }
-    let _ = ready.send(Ok(()));
+    let _ = ready.send(Ok(ReadyInfo {
+        encoder: encoder.name.clone(),
+        width: config.width,
+        height: config.height,
+    }));
 
     let start = Instant::now();
     let mut pending: HashMap<i64, Instant> = HashMap::new();

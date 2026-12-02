@@ -67,7 +67,6 @@ renderNotify();
 // arrive or reconnect. Can be turned off in Configurações › Notificações.
 let shareSoundOn = load('shareSound') !== 'off';
 let lastWelcomeAt = 0; // set on every (re)join: the shares announced then are not news
-let alertCtx = null;
 
 function setShareSound(on) {
   shareSoundOn = on;
@@ -76,7 +75,8 @@ function setShareSound(on) {
 
 function shareSound(started) {
   if (!shareSoundOn || voice.deafened || Date.now() - lastWelcomeAt < 4000) return;
-  const ctx = voice.ctx ?? (alertCtx ??= new AudioContext());
+  const ctx = voice.ctx || (typeof AudioContext === 'function' ? new AudioContext() : null);
+  if (!ctx) return;
   ctx.resume().catch(() => {});
   const t = ctx.currentTime;
   const notes = started ? [[587, 0], [740, 0.09], [988, 0.18]] : [[740, 0], [494, 0.1]];
@@ -93,4 +93,5 @@ function shareSound(started) {
     osc.start(t + at);
     osc.stop(t + at + 0.16);
   }
+  if (ctx !== voice.ctx) setTimeout(() => ctx.close().catch(() => {}), 700);
 }

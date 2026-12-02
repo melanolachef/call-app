@@ -4,6 +4,8 @@
 // (#189) with their rooms and how many people are in each now.
 
 const COUNTS_EVERY_MS = 15_000;
+// Safety net: if a native GPU share was somehow still running after leaving a room, stop it.
+window.__TAURI__?.core?.invoke('native_share_stop').catch(() => {});
 let nick = load('nick');
 let photo = validPhoto(load('photo'));
 let counts = {}; // room id -> people in it now, from /api/rooms
