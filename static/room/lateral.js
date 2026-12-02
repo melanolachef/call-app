@@ -32,21 +32,23 @@ function okToSwitchRoom() {
   return true;
 }
 
-// The room is the call, like a Discord voice channel: arriving puts you in
-// its voice (once per page; a reconnect keeps what you had), and hanging up
-// leaves the room. If the mic can't open, "Entrar na voz" stays as a retry.
+// Voice is optional: arriving in a room lets you watch screens and chat without
+// opening the microphone (crucial on phones alongside Discord). You only enter
+// voice automatically when switching from another room where you were already in voice.
 let joinedOnArrival = false;
 function carryVoiceIn() {
+  let carry = false;
   try {
+    carry = sessionStorage.getItem('voz-continua') === '1';
     sessionStorage.removeItem('voz-continua');
     sessionStorage.removeItem('entrar-voz');
     const moved = JSON.parse(sessionStorage.getItem('movido-por') || 'null');
     sessionStorage.removeItem('movido-por');
     if (moved?.by && moved?.room) toast(`${moved.by} moveu você para ${moved.room}`, 4500);
-  } catch { /* storage blocked: nothing to clean */ }
+  } catch { /* storage blocked: nothing to carry */ }
   if (joinedOnArrival) return;
   joinedOnArrival = true;
-  if (!voice.joined) joinVoice();
+  if (carry && !voice.joined) joinVoice();
 }
 
 function okToLeave() {

@@ -123,9 +123,10 @@ function attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver
   peer.voiceTransceiver = voiceTransceiver ?? null;
   if (voiceTransceiver) {
     // Voices play through one hidden <audio> per person (Chrome also needs the
-    // element playing for Web Audio to see a remote stream).
+    // element playing for Web Audio to see a remote stream). Start muted without
+    // autoplay so people outside voice never trigger mobile audio playback.
     peer.voiceAudio ??= document.body.appendChild(el('audio'));
-    peer.voiceAudio.autoplay = true;
+    peer.voiceAudio.muted = true;
     peer.voiceAudio.srcObject = new MediaStream([voiceTransceiver.receiver.track]);
     sendVoiceTo(peer);
     applyVoiceOutput();
