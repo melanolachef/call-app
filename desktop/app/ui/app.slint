@@ -1,0 +1,943 @@
+import { Button, LineEdit, ScrollView, Switch } from "std-widgets.slint";
+
+export struct PeerItem {
+    id: int,
+    name: string,
+    initial: string,
+    status: string,
+    in-voice: bool,
+    muted: bool,
+    speaking: bool,
+    sharing: bool,
+    is-self: bool,
+    is-owner: bool,
+}
+
+export struct LiveScreenItem {
+    peer-id: int,
+    label: string,
+    info: string,
+    watching: bool,
+}
+
+export struct ChatItem {
+    author: string,
+    text: string,
+    system: bool,
+}
+
+export struct SavedRoomItem {
+    id: string,
+    name: string,
+    count: int,
+}
+
+export struct FriendItem {
+    code: string,
+    label: string,
+    online: bool,
+    room: string,
+}
+
+global Palette {
+    out property <color> bg: #0B0B0C;
+    out property <color> surface: #111113;
+    out property <color> card: #161618;
+    out property <color> raised: #1F1F22;
+    out property <color> border: #2A2A2E;
+    out property <color> text: #F4F4F6;
+    out property <color> muted: #9A9AA3;
+    out property <color> faint: #63636B;
+    out property <color> primary: #0A84FF;
+    out property <color> online: #30D158;
+    out property <color> live: #FFD60A;
+    out property <color> danger: #FF453A;
+}
+
+component ActionPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> accent-live: false;
+    in property <bool> danger: false;
+    callback clicked;
+
+    height: 36px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: danger ? Palette.danger : accent-live ? Palette.live : active ? Palette.online : Palette.border;
+    background: touch.has-hover
+        ? (danger ? #3a1816 : accent-live ? #3a3208 : Palette.raised)
+        : (accent-live ? Palette.live : active ? #122819 : Palette.card);
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: accent-live && !touch.has-hover ? #0B0B0C : danger ? Palette.danger : Palette.text;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "CPX Call · Nativo";
+    preferred-width: 1240px;
+    preferred-height: 780px;
+    min-width: 920px;
+    min-height: 600px;
+    background: Palette.bg;
+
+    // Navigation & connection state
+    in-out property <bool> in-room: false;
+    in-out property <bool> settings-open: false;
+    in-out property <string> status-text: "Pronto";
+    in-out property <string> toast-text: "";
+
+    // Profile & settings
+    in-out property <string> nick: "Jogador";
+    in-out property <string> server-url: "https://cpx-call.fly.dev";
+    in-out property <string> friend-code: "----";
+    in-out property <bool> invisible: false;
+    in-out property <string> noise-mode: "leve"; // "off" | "leve" | "forte"
+    in-out property <int> share-height: 720;
+    in-out property <int> share-fps: 30;
+
+    // Lobby models
+    in-out property <string> new-room-name: "";
+    in-out property <string> join-room-input: "";
+    in-out property <string> new-friend-code: "";
+    in-out property <string> new-friend-label: "";
+    in-out property <[SavedRoomItem]> saved-rooms: [];
+    in-out property <[FriendItem]> friends: [];
+
+    // Room state & models
+    in-out property <string> room-id: "";
+    in-out property <int> peer-count: 1;
+    in-out property <int> max-peers: 12;
+    in-out property <bool> voice-joined: false;
+    in-out property <bool> voice-muted: false;
+    in-out property <bool> voice-deafened: false;
+    in-out property <bool> sharing-screen: false;
+    in-out property <string> chat-draft: "";
+    in-out property <[PeerItem]> peers: [];
+    in-out property <[LiveScreenItem]> live-screens: [];
+    in-out property <[ChatItem]> chat-messages: [];
+
+    // Watched live video frame
+    in-out property <bool> watching-video: false;
+    in-out property <int> watching-peer-id: -1;
+    in-out property <string> watching-label: "";
+    in-out property <string> watching-stats: "";
+    in-out property <image> video-frame;
+
+    // Callbacks handled in Rust
+    callback create-room(string);
+    callback join-room(string);
+    callback leave-room();
+    callback send-chat(string);
+    callback toggle-voice();
+    callback toggle-mute();
+    callback toggle-deafen();
+    callback toggle-share();
+    callback watch-screen(int);
+    callback stop-watching();
+    callback wake-peer(int);
+    callback send-reaction(string);
+    callback add-friend(string, string);
+    callback refresh-lobby();
+    callback save-settings(string, string, bool, string, int, int);
+
+    // ================= LOBBY =================
+    if !in-room: VerticalLayout {
+        padding: 28px;
+        spacing: 20px;
+
+        // Top bar
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: space-between;
+            HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 10px;
+                    background: Palette.primary;
+                    Text {
+                        text: "CPX";
+                        color: #FFFFFF;
+                        font-size: 13px;
+                        font-weight: 800;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: "CPX Call";
+                        color: Palette.text;
+                        font-size: 20px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "Cliente 100% nativo em Rust · " + server-url;
+                        color: Palette.muted;
+                        font-size: 12px;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: center;
+                Rectangle {
+                    height: 36px;
+                    border-radius: 8px;
+                    background: Palette.card;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        Text {
+                            text: "Código:";
+                            color: Palette.muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: friend-code;
+                            color: Palette.text;
+                            font-size: 13px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                ActionPill {
+                    label: "Atualizar";
+                    clicked => { root.refresh-lobby(); }
+                }
+                ActionPill {
+                    label: "Configurações";
+                    clicked => { root.settings-open = true; }
+                }
+            }
+        }
+
+        // Main 2-column lobby grid
+        HorizontalLayout {
+            spacing: 20px;
+            vertical-stretch: 1;
+
+            // Left: Create / Join room + Recent rooms
+            VerticalLayout {
+                spacing: 16px;
+                horizontal-stretch: 3;
+
+                // Create room card
+                Rectangle {
+                    background: Palette.card;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    border-radius: 10px;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 12px;
+                        Text {
+                            text: "Abrir uma sala";
+                            color: Palette.text;
+                            font-size: 15px;
+                            font-weight: 700;
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            LineEdit {
+                                placeholder-text: "Nome da sala (opcional, ex.: ranked)";
+                                text <=> root.new-room-name;
+                                horizontal-stretch: 1;
+                                accepted => { root.create-room(root.new-room-name); }
+                            }
+                            Button {
+                                text: "Criar e entrar";
+                                primary: true;
+                                clicked => { root.create-room(root.new-room-name); }
+                            }
+                        }
+                        Text {
+                            text: "Ou entre em uma sala existente";
+                            color: Palette.muted;
+                            font-size: 12px;
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            LineEdit {
+                                placeholder-text: "ID da sala ou link (ex.: teste-nativo)";
+                                text <=> root.join-room-input;
+                                horizontal-stretch: 1;
+                                accepted => { root.join-room(root.join-room-input); }
+                            }
+                            Button {
+                                text: "Entrar";
+                                clicked => { root.join-room(root.join-room-input); }
+                            }
+                        }
+                    }
+                }
+
+                // Recent rooms
+                Rectangle {
+                    background: Palette.card;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    border-radius: 10px;
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 10px;
+                        Text {
+                            text: "Salas recentes";
+                            color: Palette.text;
+                            font-size: 14px;
+                            font-weight: 700;
+                        }
+                        if saved-rooms.length == 0: Text {
+                            text: "As salas por onde você passar aparecem aqui.";
+                            color: Palette.faint;
+                            font-size: 13px;
+                        }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for room in saved-rooms: Rectangle {
+                                    height: 44px;
+                                    background: Palette.raised;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: Palette.border;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 10px;
+                                        spacing: 10px;
+                                        alignment: space-between;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Text {
+                                                text: room.name;
+                                                color: Palette.text;
+                                                font-size: 13px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: room.count > 0 ? room.count + " na sala agora" : room.id;
+                                                color: room.count > 0 ? Palette.online : Palette.muted;
+                                                font-size: 11px;
+                                            }
+                                        }
+                                        ActionPill {
+                                            label: "Entrar";
+                                            clicked => { root.join-room(room.id); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right: Friends
+            Rectangle {
+                background: Palette.card;
+                border-width: 1px;
+                border-color: Palette.border;
+                border-radius: 10px;
+                horizontal-stretch: 2;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    Text {
+                        text: "Amigos";
+                        color: Palette.text;
+                        font-size: 15px;
+                        font-weight: 700;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit {
+                            placeholder-text: "Código (XXXX-XXXX)";
+                            text <=> root.new-friend-code;
+                            horizontal-stretch: 1;
+                        }
+                        LineEdit {
+                            placeholder-text: "Apelido";
+                            text <=> root.new-friend-label;
+                            horizontal-stretch: 1;
+                        }
+                        Button {
+                            text: "+";
+                            clicked => { root.add-friend(root.new-friend-code, root.new-friend-label); }
+                        }
+                    }
+                    if friends.length == 0: Text {
+                        text: "Adicione o código de amigo da galera para ver em que sala cada um está.";
+                        color: Palette.faint;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            for f in friends: Rectangle {
+                                height: 48px;
+                                background: Palette.raised;
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: Palette.border;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 10px;
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text {
+                                            text: f.label != "" ? f.label : f.code;
+                                            color: Palette.text;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                        }
+                                        Text {
+                                            text: f.online ? "Na sala " + f.room : "Offline · " + f.code;
+                                            color: f.online ? Palette.online : Palette.muted;
+                                            font-size: 11px;
+                                        }
+                                    }
+                                    if f.online: ActionPill {
+                                        label: "Entrar";
+                                        active: true;
+                                        clicked => { root.join-room(f.room); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if status-text != "": Text {
+            text: status-text;
+            color: Palette.muted;
+            font-size: 12px;
+        }
+    }
+
+    // ================= ROOM =================
+    if in-room: HorizontalLayout {
+        // Left sidebar (260px)
+        Rectangle {
+            width: 260px;
+            background: Palette.surface;
+            border-width: 1px;
+            border-color: Palette.border;
+
+            VerticalLayout {
+                padding: 14px;
+                spacing: 12px;
+
+                // Room header
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: room-id;
+                        color: Palette.text;
+                        font-size: 15px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: peer-count + "/" + max-peers + " · " + status-text;
+                        color: Palette.muted;
+                        font-size: 11px;
+                    }
+                }
+
+                // Live screens section
+                if live-screens.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "AO VIVO — " + live-screens.length;
+                        color: Palette.live;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                    for s in live-screens: Rectangle {
+                        height: 44px;
+                        background: s.watching ? #28240c : Palette.card;
+                        border-width: 1px;
+                        border-color: s.watching ? Palette.live : Palette.border;
+                        border-radius: 8px;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 8px;
+                            alignment: space-between;
+                            VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: s.label;
+                                    color: Palette.text;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: s.info;
+                                    color: Palette.muted;
+                                    font-size: 10px;
+                                }
+                            }
+                            if s.peer-id >= 0: ActionPill {
+                                label: s.watching ? "Parar" : "Assistir";
+                                accent-live: !s.watching;
+                                clicked => {
+                                    if (s.watching) { root.stop-watching(); }
+                                    else { root.watch-screen(s.peer-id); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Participants section
+                Text {
+                    text: "PARTICIPANTES — " + peers.length;
+                    color: Palette.faint;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for p in peers: Rectangle {
+                            height: 48px;
+                            background: Palette.card;
+                            border-width: 1px;
+                            border-color: p.speaking ? Palette.online : p.sharing ? Palette.live : Palette.border;
+                            border-radius: 8px;
+                            HorizontalLayout {
+                                padding: 8px;
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 30px;
+                                    height: 30px;
+                                    border-radius: 15px;
+                                    background: p.speaking ? Palette.online : Palette.raised;
+                                    Text {
+                                        text: p.initial;
+                                        color: p.speaking ? #0B0B0C : Palette.text;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: p.is-self ? p.name + " (você)" : p.name;
+                                        color: Palette.text;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: p.status;
+                                        color: p.sharing ? Palette.live : p.in-voice ? Palette.online : Palette.muted;
+                                        font-size: 11px;
+                                    }
+                                }
+                                if !p.is-self: Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    border-radius: 6px;
+                                    background: wake-touch.has-hover ? Palette.raised : transparent;
+                                    Text {
+                                        text: "🔔";
+                                        font-size: 13px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    wake-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.wake-peer(p.id); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom self bar
+                Rectangle {
+                    height: 46px;
+                    background: Palette.card;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        alignment: space-between;
+                        VerticalLayout {
+                            alignment: center;
+                            Text {
+                                text: nick;
+                                color: Palette.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: voice-joined ? (voice-deafened ? "Sem som" : voice-muted ? "Mudo" : "Na voz") : "Fora da voz";
+                                color: voice-joined ? Palette.online : Palette.muted;
+                                font-size: 11px;
+                            }
+                        }
+                        ActionPill {
+                            label: "⚙";
+                            clicked => { root.settings-open = true; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Center stage + dock
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 16px;
+            spacing: 12px;
+
+            // Toast banner
+            if toast-text != "": Rectangle {
+                height: 36px;
+                background: #1f2430;
+                border-width: 1px;
+                border-color: Palette.primary;
+                border-radius: 8px;
+                Text {
+                    text: toast-text;
+                    color: Palette.text;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Stage area
+            Rectangle {
+                vertical-stretch: 1;
+                background: Palette.surface;
+                border-width: 1px;
+                border-color: watching-video ? Palette.live : Palette.border;
+                border-radius: 12px;
+                clip: true;
+
+                if watching-video: VerticalLayout {
+                    Rectangle {
+                        height: 42px;
+                        background: Palette.card;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 10px;
+                            alignment: space-between;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text {
+                                    text: "● " + watching-label;
+                                    color: Palette.live;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: watching-stats;
+                                    color: Palette.muted;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            ActionPill {
+                                label: "Parar de assistir";
+                                clicked => { root.stop-watching(); }
+                            }
+                        }
+                    }
+                    Image {
+                        source: root.video-frame;
+                        image-fit: contain;
+                        vertical-stretch: 1;
+                    }
+                }
+
+                if !watching-video: VerticalLayout {
+                    alignment: center;
+                    spacing: 16px;
+                    padding: 24px;
+                    Text {
+                        text: sharing-screen
+                            ? "Você está compartilhando sua tela pelo motor nativo em Rust"
+                            : live-screens.length > 0
+                                ? "Há telas ao vivo na coluna esquerda — clique em Assistir"
+                                : "Ninguém compartilhando tela agora";
+                        color: sharing-screen ? Palette.live : Palette.text;
+                        font-size: 16px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Voz, sinalização WebSocket e vídeo H.264 rodando 100% nativos em Rust (sem navegador).";
+                        color: Palette.muted;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            // Bottom control dock
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 54px;
+                    background: Palette.surface;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    border-radius: 12px;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        alignment: center;
+
+                        ActionPill {
+                            label: !voice-joined ? "Entrar na voz" : voice-muted ? "Mic mudo" : "Mic ativo";
+                            active: voice-joined && !voice-muted;
+                            danger: voice-joined && voice-muted;
+                            clicked => {
+                                if (!voice-joined) { root.toggle-voice(); }
+                                else { root.toggle-mute(); }
+                            }
+                        }
+                        if voice-joined: ActionPill {
+                            label: voice-deafened ? "Fone mutado" : "Fone ativo";
+                            danger: voice-deafened;
+                            clicked => { root.toggle-deafen(); }
+                        }
+                        ActionPill {
+                            label: sharing-screen ? "Parar tela" : "Compartilhar tela";
+                            accent-live: sharing-screen;
+                            clicked => { root.toggle-share(); }
+                        }
+                        ActionPill {
+                            label: "🔥";
+                            clicked => { root.send-reaction("🔥"); }
+                        }
+                        ActionPill {
+                            label: "Sair";
+                            danger: true;
+                            clicked => { root.leave-room(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right chat sidebar (300px)
+        Rectangle {
+            width: 300px;
+            background: Palette.surface;
+            border-width: 1px;
+            border-color: Palette.border;
+
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                Text {
+                    text: "Chat da sala";
+                    color: Palette.text;
+                    font-size: 14px;
+                    font-weight: 700;
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for m in chat-messages: VerticalLayout {
+                            spacing: 2px;
+                            if m.system: Text {
+                                text: m.text;
+                                color: Palette.faint;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                            if !m.system: Rectangle {
+                                background: Palette.card;
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: Palette.border;
+                                VerticalLayout {
+                                    padding: 8px;
+                                    spacing: 2px;
+                                    Text {
+                                        text: m.author;
+                                        color: Palette.primary;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                    }
+                                    Text {
+                                        text: m.text;
+                                        color: Palette.text;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    LineEdit {
+                        placeholder-text: "Mensagem…";
+                        text <=> root.chat-draft;
+                        horizontal-stretch: 1;
+                        accepted => {
+                            root.send-chat(root.chat-draft);
+                            root.chat-draft = "";
+                        }
+                    }
+                    Button {
+                        text: "Enviar";
+                        clicked => {
+                            root.send-chat(root.chat-draft);
+                            root.chat-draft = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ================= SETTINGS MODAL =================
+    if settings-open: Rectangle {
+        background: #000000AA;
+        TouchArea { clicked => { root.settings-open = false; } }
+        Rectangle {
+            width: 480px;
+            height: 460px;
+            background: Palette.card;
+            border-width: 1px;
+            border-color: Palette.border;
+            border-radius: 12px;
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: "Configurações · App Nativo";
+                        color: Palette.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+                    ActionPill {
+                        label: "Fechar";
+                        clicked => { root.settings-open = false; }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: "Nick"; color: Palette.muted; font-size: 12px; }
+                    LineEdit { text <=> root.nick; }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: "Servidor CPX Call"; color: Palette.muted; font-size: 12px; }
+                    LineEdit { text <=> root.server-url; }
+                }
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Ficar invisível para amigos"; color: Palette.text; font-size: 13px; vertical-alignment: center; }
+                    Switch { checked <=> root.invisible; }
+                }
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Supressão de ruído (RNNoise)"; color: Palette.text; font-size: 13px; vertical-alignment: center; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ActionPill { label: "Off"; active: noise-mode == "off"; clicked => { root.noise-mode = "off"; } }
+                        ActionPill { label: "Leve"; active: noise-mode == "leve"; clicked => { root.noise-mode = "leve"; } }
+                        ActionPill { label: "Forte"; active: noise-mode == "forte"; clicked => { root.noise-mode = "forte"; } }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: "Qualidade de transmissão"; color: Palette.text; font-size: 13px; vertical-alignment: center; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ActionPill { label: "720p30"; active: share-height == 720 && share-fps == 30; clicked => { root.share-height = 720; root.share-fps = 30; } }
+                        ActionPill { label: "1080p30"; active: share-height == 1080 && share-fps == 30; clicked => { root.share-height = 1080; root.share-fps = 30; } }
+                        ActionPill { label: "1080p60"; active: share-height == 1080 && share-fps == 60; clicked => { root.share-height = 1080; root.share-fps = 60; } }
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: "Interface feita com Slint (Royalty-Free 2.0)";
+                        color: Palette.faint;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                    Button {
+                        text: "Salvar";
+                        primary: true;
+                        clicked => {
+                            root.save-settings(root.nick, root.server-url, root.invisible, root.noise-mode, root.share-height, root.share-fps);
+                            root.settings-open = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -11,7 +11,7 @@ function cleanShareInfo(data) {
 function createPeer(id, initiator) {
   const pc = new RTCPeerConnection({ iceServers });
   const peer = {
-    id, nick: '', photo: '', pc, nativePc: null, nativeVideo: null,
+    id, nick: '', photo: '', pc, nativePc: null, nativeVideo: null, nativeAudio: null,
     transceiver: null, audioTransceiver: null, voiceTransceiver: null,
     camTransceiver: null, camOn: false, camWantsMe: false, iWantCam: false, camVideo: buildCamVideo(),
     voiceIn: false, voiceMuted: false, voiceAudio: null, voiceAnalyser: null, speaking: false,
@@ -68,7 +68,7 @@ function createPeer(id, initiator) {
 
   send(id, profileMsg());
   sendBannerImage(id);
-  if (localTrack) send(id, shareInfo());
+  if (isSharing()) send(id, shareInfo());
   const watching = myWatching();
   if (watching.length) send(id, { watching });
   if (voice.joined) send(id, { voice: voiceState() });
@@ -143,26 +143,29 @@ function attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver
 // <video>, always keeping the shared screen audio track attached.
 function attachScreenStream(peer) {
   const video = peer.nativeVideo || peer.transceiver?.receiver.track || null;
+  const audio = peer.nativeAudio || peer.audioTransceiver?.receiver.track || null;
   const tracks = [];
   if (video) tracks.push(video);
-  if (peer.audioTransceiver) tracks.push(peer.audioTransceiver.receiver.track);
+  if (audio) tracks.push(audio);
   peer.screen.video.srcObject = tracks.length ? new MediaStream(tracks) : null;
   if (peer.iWatch && tracks.length) peer.screen.video.play().catch(() => {});
 }
 
 function closeNativePc(peer) {
-  if (!peer.nativePc && !peer.nativeVideo) return;
+  if (!peer.nativePc && !peer.nativeVideo && !peer.nativeAudio) return;
   const npc = peer.nativePc;
   peer.nativePc = null;
   peer.nativeVideo = null;
+  peer.nativeAudio = null;
   try { npc?.close(); } catch { /* already closed */ }
   attachScreenStream(peer);
 }
 
 // Native screen sharing (desktop/rtc, docs/nativo/02-webrtc.md): the sharer's
 // Rust app opens an extra sendonly WebRTC connection for its GPU H.264 stream
-// and always sends the offer. This browser only answers and swaps the <video>
-// track; voice, chat and screen audio stay on the main peer connection.
+// and always sends the offer. The viewer's browser answers and swaps the
+// <video> track; the sharer's page forwards answers and viewer ICE candidates
+// back into Rust (`nativeShareAnswer` / `nativeShareCandidate`).
 async function handleNativeSignal(peer, msg) {
   if (msg.stop) {
     closeNativePc(peer);
@@ -174,11 +177,15 @@ async function handleNativeSignal(peer, msg) {
     const npc = new RTCPeerConnection({ iceServers });
     peer.nativePc = npc;
     npc.onicecandidate = (e) => {
-      if (e.candidate && peer.nativePc === npc) send(peer.id, { native: { candidate: e.candidate } });
+      if (e.candidate && peer.nativePc === npc) {
+        send(peer.id, { native: { candidate: e.candidate, role: 'viewer' } });
+      }
     };
     npc.ontrack = (e) => {
-      if (peer.nativePc !== npc || e.track.kind !== 'video') return;
-      peer.nativeVideo = e.track;
+      if (peer.nativePc !== npc) return;
+      if (e.track.kind === 'video') peer.nativeVideo = e.track;
+      else if (e.track.kind === 'audio') peer.nativeAudio = e.track;
+      else return;
       attachScreenStream(peer);
       refresh();
     };
@@ -189,8 +196,19 @@ async function handleNativeSignal(peer, msg) {
     await npc.setRemoteDescription(msg.description);
     await npc.setLocalDescription();
     if (peer.nativePc === npc) send(peer.id, { native: { description: npc.localDescription } });
-  } else if (msg.candidate && peer.nativePc) {
-    await peer.nativePc.addIceCandidate(msg.candidate);
+  } else if (msg.description?.type === 'answer') {
+    if (typeof nativeShareAnswer === 'function') nativeShareAnswer(peer.id, msg.description.sdp);
+  } else if (msg.candidate) {
+    const line = typeof msg.candidate === 'string' ? msg.candidate : msg.candidate.candidate;
+    // Tagging candidates with role ('sender' / 'viewer') disambiguates when
+    // two peers share natively simultaneously; untagged ones from older
+    // clients are routed conservatively to whichever side is active.
+    if (msg.role !== 'viewer' && peer.nativePc) {
+      await peer.nativePc.addIceCandidate(msg.candidate).catch(() => {});
+    }
+    if (msg.role !== 'sender' && typeof nativeShareCandidate === 'function' && line) {
+      nativeShareCandidate(peer.id, line);
+    }
   }
 }
 
@@ -279,8 +297,9 @@ async function handleSignal(peer, data) {
   } else if ('watch' in data) {
     // Ignore a request that crossed with us stopping the share.
     const viewersBefore = viewerCount();
-    peer.watchesMe = !!data.watch && !!localTrack;
-    sendScreenTo(peer);
+    peer.watchesMe = !!data.watch && isSharing();
+    if (nativeShare.active) syncNativeViewer(peer);
+    else sendScreenTo(peer);
     // Crossing 3 viewers changes the Jogo budget for everyone watching.
     if ((viewersBefore >= 3) !== (viewerCount() >= 3)) retune();
     else refresh();

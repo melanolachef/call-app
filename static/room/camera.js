@@ -28,7 +28,7 @@ function buildCamVideo() {
 }
 
 function camProfile() {
-  return localTrack ? CAM.light : CAM.normal;
+  return isSharing() ? CAM.light : CAM.normal;
 }
 
 // Small and slow is only a preference: a camera that can't do it still opens.

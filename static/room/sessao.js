@@ -228,7 +228,7 @@ function onMessage(ev) {
       roomLocked = !!msg.locked;
       useIceServers(msg.ice); // before any peer below is created
       maxPeers = msg.max ?? maxPeers;
-      shareBtn.disabled = !canShare;
+      shareBtn.disabled = !(canShare || nativeShare.supported);
       retryDelay = 1000;
       reconnectAttempt = 0;
       announcePresence();

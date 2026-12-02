@@ -39,7 +39,7 @@ async function updatePing() {
   if (document.hidden) return;
   const net = $('net');
   const looking = net.matches(':hover, :focus');
-  if (localTrack && !looking && Date.now() - lastPing < PING_SHARING_EVERY_MS) return;
+  if (isSharing() && !looking && Date.now() - lastPing < PING_SHARING_EVERY_MS) return;
   lastPing = Date.now();
   const rows = [];
   let changed = false;

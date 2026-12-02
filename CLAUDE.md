@@ -74,22 +74,16 @@ novo ou teste no Pop!_OS. O CI compila e testa o app.
 
 ## Estado atual
 
-_Atualizado em 2026-11-30._
+_Atualizado em 2026-12-01._
 
-- **Produção (`main`, app Windows `app-v0.6.0`):** tudo até o #254/#255 (contas,
-  amigos, DMs agrupadas, grupos estilo Discord, supressão de ruído IA Leve/Forte,
-  bandeja, autostart, avisos, overlay no jogo + "no meio da tela", soundpad com
-  atalhos, print no chat do grupo, etapa 1 do compartilhamento nativo na GPU em
-  `desktop/src/share/`).
-- **`development` pronto para PR grande na `main` (30/11):**
-  - Release automático do app Windows no merge na `main` (#256, `.github/workflows/app-windows.yml`).
-  - **Etapa 2 do compartilhamento nativo (#262):** novo crate `desktop/rtc` (`cpx-rtc`, `str0m = "=0.26.0"`, `wincrypto` no Windows / `rust-crypto` no Linux, STUN srflx, BWE em mesh, agrupamento de IDR 500 ms, exemplo `interop.rs` testado ao vivo com Chromium em 720p30 H.264) e recepção `{ native: ... }` em `static/room/webrtc.js`.
-  - **Painel de qualidade ao compartilhar tela (#257 / #263):** modal `#share-dialog` estilo Discord ao clicar em Compartilhar tela (presets, resolução, FPS, Fluidez/Nitidez, switch de som da tela) + botão rápido `720p · 30` na barra durante a transmissão.
-  - **GIF e emoji no chat do grupo (#259 / #264):** coluna `gif` em `group_messages`, seletor de emoji com recentes compartilhados, emojis jumbo e botão GIF (`#gif-picker`) no chat do grupo.
-  - **Vários canais de texto no grupo (#258 / #265):** tabela `group_channels` (`#geral` migrado), CRUD para o dono na lateral e no diálogo do grupo, troca de canal sem sair da call.
-  - **Arrastar / mover participante entre salas de voz (#266):** drag-and-drop na lateral + botões no cartão de perfil (só o dono, só para outra sala do mesmo grupo).
-  - **Botão "Acordar" (#267):** toque de alerta (`wakeAlarm`) + aviso/notificação com cooldown de 10 s, respeitando Fone desligado.
-  - **Som de saída da call (#268):** `chime(false)` no `peer-left` para quem estava na voz e pequeno atraso no `goToLobby` para o toque terminar antes de sair da página.
+- **Produção (`main`, PR #270 mergeado em 30/11, app Windows `app-v0.6.0`):** tudo até o pacote de 30/11 (contas, amigos, DMs agrupadas, grupos estilo Discord com vários canais de texto + GIF/emoji + mover participante entre salas de voz, botão Acordar, som de saída, painel de qualidade estilo Discord, supressão de ruído IA Leve/Forte, bandeja, autostart, avisos, overlay no jogo + "no meio da tela", soundpad com atalhos, release automático do app Windows, etapa 1 em `desktop/src/share/` e etapa 2 em `desktop/rtc` + `{ native: ... }` em `webrtc.js`).
+- **Branch `feat/nativo-compartilhar` (01/12) — App nativo em Rust (Etapa 3 + núcleo completo + app standalone Slint):**
+  - **`cpx-rtc` (`desktop/rtc/`):** `ShareSession` + `FramePusher`/`AudioPusher` em thread dedicada, áudio Opus 48 kHz estéreo, cliente **TURN UDP** (RFC 5766) sans-IO em Rust puro (`turn.rs`), **malha bidirecional de 4 transceivers** (`MeshRtc` em `mesh.rs`, compatível com navegadores para tela/som/voz/câmera) e receptor `{ native: ... }` (`NativeReceiver` em `native_recv.rs`). **18 testes passando.**
+  - **`cpx-core` (`desktop/core/`):** protocolo completo do CPX Call, cliente WebSocket com reconexão exponencial (`RoomClient`), cliente HTTP/HTTPS (`ApiClient` sobre `rustls`), armazenamento local JSON (`AppConfig`) e código de amigo (`XXXX-XXXX` compatível com `src/presence.rs`). **5 testes passando.**
+  - **`cpx-voice` (`desktop/voice/`):** motor de voz full-duplex em Rust (`VoiceEngine`), jitter buffer adaptativo com PLC (`JitterBuffer`), mixer multi-peer com volume individual + VAD + soundpad (`AudioMixer`/`SoundpadMixer`), supressão de ruído neural **RNNoise em Rust puro** (`nnnoiseless`), **Opus real** via `libopus.so.0` dinâmico no Linux (`codec.rs`), e E/S de áudio via `libpulse-simple.so.0` dinâmico no Linux (PulseAudio/PipeWire sem `-dev`). **6 testes passando.**
+  - **`cpx-app` (`desktop/app/`):** cliente desktop **100% nativo em Rust (zero WebView2/JS)** usando **Slint 1.19** (`ui/app.slint` com tokens do design, Lobby, Amigos, Salas recentes, Sala com palco de vídeo ao vivo, lista de participantes/telas, chat e Configurações) + decodificador/codificador **OpenH264** (`video.rs`) + motor completo (`engine.rs`). Compilado e testado no Pop!_OS Linux (`desktop/target/debug/cpx-app`).
+  - **Ponte Tauri no app Windows (`desktop/src/native_share.rs` + `static/room/`):** 8 comandos Tauri ligando `Sharer` + `ShareSession` (incluindo TURN e `nativeAudio` na recepção), toggle beta no `#share-dialog` e em Configurações › App para Windows, `isSharing()` unificado e teste E2E real em Chromium com 2 participantes.
+  - **CI (`.github/workflows/ci.yml`):** atualizado para rodar `clippy` e `test` nos 4 crates nativos (`cpx-rtc`, `cpx-core`, `cpx-voice`, `cpx-app`) no Linux e `--workspace` no Windows.
 - **Testar contas localmente:** `DATABASE_PATH=<arquivo>`,
   `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` com qualquer valor e
   `PUBLIC_URL=http://localhost:3000`; criar usuários e sessões direto no
@@ -99,8 +93,9 @@ _Atualizado em 2026-11-30._
   inunda (`rooms.rs`).
 - **Produção sem TURN:** falta pôr `TURN_KEY_ID`/`TURN_KEY_API_TOKEN` (já
   seguro depois do #167; criar alerta de gastos na Cloudflare antes).
-- **Falta testar:** build completo do `desktop/` com `wincrypto` no Windows (CI),
-  Android/iPhone reais e "relay" numa rede que bloqueie P2P; confirmar deploy no Fly.
+- **Falta testar:** build completo do `desktop/` no Windows (CI) e teste real com
+  GPU/jogo na branch `feat/nativo-compartilhar`, Android/iPhone reais e "relay"
+  numa rede que bloqueie P2P; confirmar deploy no Fly.
 - **Celular compartilhando tela:** o Safari do iOS 27 tem `getDisplayMedia`
   (iPhone já pode pelo site); Android não (precisaria de app nativo). A
   mensagem em `static/room/inicio.js` diz errado "precisa de HTTPS".
@@ -108,8 +103,8 @@ _Atualizado em 2026-11-30._
 
 ## Próximos passos
 
-0. **Agora:** abrir o PR de `development` → `main` e validar o CI (incluindo `App para Windows` com `cpx-rtc`/`wincrypto`); fazer deploy no Fly; avançar na **etapa 3 do compartilhamento nativo** (ligar `Sharer` + `Str0mSender` nos comandos Tauri e ponte da página); corrigir o resto da revisão de segurança (fila/inundação, pong, sala trancada ao reconectar, TURN por conexão, expulsão); #153 (primeira vez) e #154 (operação).
-1. **Fase 1 do app nativo ("o mais Rust possível"):** etapa 1 (captura + H.264 na GPU em `desktop/src/share/`) e etapa 2 (`desktop/rtc` com `str0m` + recepção `{ native: ... }` em `webrtc.js`) prontas. Etapa 3: ligar `Sharer` → `Str0mSender` nos comandos Tauri e na página. Depois: som da tela (process loopback WASAPI), voz em Rust (cpal + Opus) e interface nativa (Slint). **Linux (#141)** vem por esse mesmo caminho (`docs/nativo/`).
+0. **Agora:** abrir PR da `feat/nativo-compartilhar` → `development` para validar o build/clippy/testes do `desktop/` completo no Windows e Linux (CI); testar `cpx-app` ao vivo no Pop!_OS e a captura GPU real no Windows; próximos incrementos do nativo: captura real de tela/monitor no Linux (Portal ScreenCast + PipeWire/X11) e no Windows (escolha de monitor/janela + WASAPI process loopback para som do jogo + WASAPI mic/saída + Opus no Windows), decodificador VP8 (para assistir navegadores sem H.264), câmera nativa, atalhos globais no `cpx-app` e empacotamento (`cargo-packager`). Em paralelo: corrigir o resto da revisão de segurança (fila/inundação, pong, sala trancada ao reconectar, TURN por conexão, expulsão); confirmar deploy no Fly; #153 e #154.
+1. **App nativo ("o mais Rust possível"):** toda a espinha dorsal já está de pé e testada (`cpx-core` + `cpx-rtc` com TURN/áudio/MeshRtc + `cpx-voice` com RNNoise/Opus/JitterBuffer/Mixer/PulseAudio + `cpx-app` standalone em Slint 1.19 + OpenH264). Faltam as integrações específicas de hardware/SO acima (WASAPI áudio no Windows, PipeWire ScreenCast no Linux, VP8, câmera e empacotamento) para substituir o Tauri em produção.
 2. **Atividade dos amigos (#260):** desenhar conexões opcionais (Spotify via OAuth, LoL / jogos via detecção local no app Windows) respeitando privacidade e servidor leve.
 3. **Segurança / ECA Digital** (discussão em aberto): fechar acesso ao grupo, moderação, denúncia, termos/idade; registros mínimos só depois de consulta jurídica.
 4. **Soundpad, depois:** botão no celular.

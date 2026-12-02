@@ -213,12 +213,26 @@ registerSettings('windows', {
       };
       const old = el('p', 'settings-note', 'Atualize o app para ter estas opções (aparece um aviso quando sair versão nova).');
       old.hidden = true;
+      const nativeGpu = settingsSwitch(load('nativeShare') === 'on', 'Captura leve na placa de vídeo (beta)', (on) => {
+        save('nativeShare', on ? 'on' : '');
+        window.dispatchEvent(new Event('native-share-pref-changed'));
+      });
+      const nativeRow = settingsRow(
+        'Captura leve na placa de vídeo (beta)',
+        'Captura a tela principal direto na GPU e envia em H.264 por fora do navegador (sem som por enquanto). Gasta bem menos CPU enquanto você joga.',
+        nativeGpu,
+      );
+      nativeRow.hidden = true;
+      app.invoke('native_share_available').then((ok) => {
+        if (ok) nativeRow.hidden = false;
+      }).catch(() => {});
       box.append(
         settingsRow('Abrir com o Windows', 'Ao ligar o PC, o app abre sozinho perto do relógio, sem janela.', autostart),
         settingsRow('Fechar deixa o app aberto', 'O X esconde o app perto do relógio e a call continua. Para sair de vez: botão direito no ícone › Sair.', tray),
         settingsRow('Avisos do Windows', 'Mensagem direta, chat, quem entra na sala e quem começa a compartilhar, quando você não está olhando o app.', notes),
         settingsRow('Overlay no jogo', 'Quem está na voz por cima do jogo, aceso quando fala. Aparece em jogos em janela ou sem bordas (não em tela cheia exclusiva) e os cliques passam direto para o jogo.', overlay),
         settingsRow('Canto do overlay', null, corner),
+        nativeRow,
         old,
       );
       app.invoke('autostart_status').then((on) => {
