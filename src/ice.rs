@@ -12,8 +12,9 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 const DEFAULT_API_BASE: &str = "https://rtc.live.cloudflare.com";
-/// Credential lifetime asked from Cloudflare, in seconds (one day).
-const CREDENTIAL_TTL_SECS: u64 = 86_400;
+/// Credential lifetime asked from Cloudflare, in seconds (four hours: long
+/// enough for a call, short enough to limit abuse if leaked).
+const CREDENTIAL_TTL_SECS: u64 = 14_400;
 /// Reuse generated credentials for half their lifetime, so a call that just
 /// started still has hours of validity left.
 const REUSE_FOR: Duration = Duration::from_secs(CREDENTIAL_TTL_SECS / 2);
