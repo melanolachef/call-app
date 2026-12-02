@@ -126,7 +126,8 @@ function applyVoiceOutput() {
     peer.voiceAudio.muted = silenced || level > 1; // above 100%, Web Audio plays it
     peer.voiceAudio.volume = Math.min(1, level);
     setVoiceBoost(peer, level);
-    if (!silenced) playVoice(peer.voiceAudio);
+    if (silenced) peer.voiceAudio.pause();
+    else playVoice(peer.voiceAudio);
   });
 }
 
@@ -240,6 +241,17 @@ function leaveVoice() {
   peers.forEach(sendVoiceTo);
   dropVoiceMix();
   applyVoiceOutput();
+  // Release the Web Audio context after the leave chime so mobile OSes hand
+  // the audio/microphone session back to apps like Discord.
+  const closing = voice.ctx;
+  if (closing) {
+    setTimeout(() => {
+      if (!voice.joined && !previewAnalyser && voice.ctx === closing) {
+        voice.ctx = null;
+        closing.close().catch(() => {});
+      }
+    }, 550);
+  }
   refresh();
 }
 
@@ -271,7 +283,7 @@ function setDeafened(deafened) {
 
 const toggleMic = () => setMuted(!(voice.muted || voice.deafened));
 $('voice-join').onclick = joinVoice;
-$('voice-leave').onclick = goToLobby; // hanging up leaves the room (lateral.js)
+$('voice-leave').onclick = leaveVoice;
 // With push-to-talk the button is "hold to talk" (see ptt.js); a click only
 // brings the mic back from muted/deafened.
 const micClick = () => {

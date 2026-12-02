@@ -15,6 +15,14 @@ fn main() {
         "open_url",
         "update_status",
         "install_update",
+        "native_share_available",
+        "native_share_start",
+        "native_share_stop",
+        "native_share_update_quality",
+        "native_share_add_viewer",
+        "native_share_remove_viewer",
+        "native_share_answer",
+        "native_share_candidate",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to run tauri-build");
