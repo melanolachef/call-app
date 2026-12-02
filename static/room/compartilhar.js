@@ -356,11 +356,15 @@ renderQualityPicker();
 // "Tentar de novo": an ICE restart (new offer with fresh ICE credentials).
 // Only the participant with the higher number sends it, so both sides
 // clicking at once can't produce two colliding offers; the other one asks.
-function retryConnection(peer) {
+function retryConnection(peer, manual = false) {
+  if (manual) peer.autoRetries = 0;
+  clearAutoRetry(peer);
+  clearTimeout(peer.retryUiTimer);
   peer.retrying = true;
   refresh();
-  setTimeout(() => {
-    if (peer.pc.connectionState === 'failed') {
+  peer.retryUiTimer = setTimeout(() => {
+    peer.retryUiTimer = null;
+    if (peers.get(peer.id) === peer && peer.pc.connectionState !== 'connected') {
       peer.retrying = false; // give the button back if nothing changed
       refresh();
     }
@@ -370,9 +374,13 @@ function retryConnection(peer) {
 }
 
 function restartIce(peer) {
+  if (peer.pc.signalingState === 'closed') return;
+  const now = Date.now();
+  if (now - (peer.lastRestartAt || 0) < 2500) return;
+  peer.lastRestartAt = now;
   enqueue(peer, async () => {
-    await peer.pc.setLocalDescription(await peer.pc.createOffer({ iceRestart: true }));
-    send(peer.id, { description: peer.pc.localDescription });
+    if (peer.pc.signalingState === 'closed') return;
+    await sendLocalDescription(peer, await peer.pc.createOffer({ iceRestart: true }));
   });
 }
 
@@ -508,6 +516,8 @@ function broadcastWatching() {
 function removePeer(id) {
   const peer = peers.get(id);
   if (!peer) return;
+  clearAutoRetry(peer);
+  clearTimeout(peer.retryUiTimer);
   if (nativeShare.viewers.delete(id)) {
     window.__TAURI__?.core?.invoke('native_share_remove_viewer', { peer: id }).catch(() => {});
   }

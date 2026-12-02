@@ -111,7 +111,9 @@
     .p2p i:nth-child(1) { height: 4px; } .p2p i:nth-child(2) { height: 8px; } .p2p i:nth-child(3) { height: 12px; }
     .p2p.q3 i, .p2p.q2 i:nth-child(-n+2) { background: var(--online); }
     .p2p.q1 i:nth-child(1) { background: var(--danger); }
-    .p2p-off { flex: none; font: 11px var(--mono); color: var(--danger); }
+    .p2p-off { flex: none; font: 11px var(--mono); color: var(--danger); background: none; border: 0; padding: 2px 5px; border-radius: var(--r-sm); cursor: pointer; }
+    .p2p-off:hover:not(:disabled) { background: var(--danger-bg); }
+    .p2p-off:disabled { opacity: .7; cursor: default; }
     .p2p-kind { flex: none; min-width: 6ch; text-align: right; font: 11px var(--mono); color: var(--faint); }
     .hud-room { display: flex; align-items: center; gap: 8px; padding: 10px 12px; color: var(--text); text-decoration: none; font-size: 14px; }
     .hud-room:hover { background: rgb(255 255 255 / .03); }

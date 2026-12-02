@@ -255,6 +255,19 @@ function tileBackground(person) {
   return '';
 }
 
+function p2pRetryButton(person) {
+  const peer = peers.get(person.id);
+  const btn = el('button', 'p2p-off', peer?.retrying ? 'tentando…' : 'sem P2P');
+  btn.type = 'button';
+  btn.disabled = !!peer?.retrying;
+  btn.title = peer?.retrying ? 'Tentando reconectar o P2P…' : 'Sem conexão direta — clique para reconectar';
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    if (peer) retryConnection(peer, true);
+  };
+  return btn;
+}
+
 // "Na sala" list: avatar, name and, below it, what the person is doing.
 function personRow(person) {
   const li = el('li');
@@ -290,7 +303,7 @@ function personRow(person) {
   text.append(name, el('span', `person-status ellipsis ${cls}`, status));
   row.append(avatar, text);
   if (person.p2p === 'off') {
-    row.append(el('span', 'p2p-off', 'sem P2P'));
+    row.append(p2pRetryButton(person));
   } else if (person.p2p) {
     const bars = el('span', `p2p q${person.p2p}`);
     const how = person.relay ? 'Via servidor de apoio (TURN): a rede bloqueou a conexão direta' : 'Conexão direta (P2P)';
@@ -358,7 +371,7 @@ function personTile(person) {
   if (!person.voiceIn) label.append(el('span', 'tl-away', 'fora da voz'));
   tile.append(label);
   if (person.status[1] === 'live') tile.append(el('span', 'live-badge', 'AO VIVO'));
-  if (person.p2p === 'off') tile.append(el('span', 'p2p-off', 'sem P2P'));
+  if (person.p2p === 'off') tile.append(p2pRetryButton(person));
   return tile;
 }
 

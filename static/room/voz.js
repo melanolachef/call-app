@@ -215,6 +215,12 @@ async function joinVoice() {
   broadcastVoice();
   peers.forEach(sendVoiceTo);
   applyVoiceOutput();
+  // With microphone permission granted, browsers unlock full ICE candidates:
+  // retry any peer whose P2P connection failed or disconnected beforehand.
+  peers.forEach((peer) => {
+    const st = peer.pc.connectionState;
+    if (st === 'failed' || st === 'disconnected') retryConnection(peer, true);
+  });
   refresh();
 }
 
