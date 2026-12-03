@@ -35,6 +35,8 @@ pub enum Kind {
     Friends,
     Rooms,
     Ice,
+    /// TURN credentials handed out when joining a room.
+    Turn,
     Apoio,
     /// Sign-in and account routes.
     Conta,
@@ -56,6 +58,7 @@ impl Kind {
             // and a whole house shares one IP.
             Kind::Conta => 120,
             Kind::Ice => 20,
+            Kind::Turn => 10,
             Kind::Mensagem => 120,
             Kind::Busca => 30,
         }

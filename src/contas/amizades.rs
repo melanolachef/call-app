@@ -325,12 +325,18 @@ async fn list(
     };
     let (mut friends, mut received, mut sent) = (Vec::new(), Vec::new(), Vec::new());
     let unread = contas.unread(me.id);
+    let last_dms = contas.last_messages(me.id);
     for (user, relation) in &all {
         let mut entry = person(user);
         match relation {
             Relation::Friend => {
                 entry["online"] = contas.is_online(user.id).into();
                 entry["nao_lidas"] = unread.get(&user.id).copied().unwrap_or(0).into();
+                if let Some(dm) = last_dms.get(&user.id) {
+                    entry["ultima_msg"] = dm.text.clone().into();
+                    entry["ultima_em"] = dm.at.into();
+                    entry["ultima_minha"] = (dm.from == me.id).into();
+                }
                 if let Some((room, secs)) = contas.where_is(user.id) {
                     let count = rooms.counts(&[room.as_str()]).first().map_or(0, |c| c.1);
                     entry["sala"] = room.into();

@@ -19,6 +19,7 @@ use cpx_voice::{NoiseMode, VoiceEngine, VoiceEvent};
 use serde_json::{json, Value};
 use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel, Weak};
 
+use crate::capture::{fit_dimensions, ScreenCapture};
 use crate::video::{render_status_frame, PortableH264Encoder, RgbFrame, VideoDecoder};
 use crate::{ChatItem, FriendItem, LiveScreenItem, MainWindow, PeerItem, SavedRoomItem};
 
@@ -560,11 +561,42 @@ fn start_local_share(room: &mut ActiveRoom, config: &AppConfig) -> Result<(), St
             credential,
         })
         .collect();
-    let height = config.quality.height.clamp(480, 1080);
-    let width = ((height * 16) / 18) * 2;
+    let mut capturer = match ScreenCapture::open() {
+        Ok(cap) => Some(cap),
+        Err(reason) => {
+            room.chat.push(ChatEntry {
+                author_id: None,
+                author_name: String::new(),
+                text: format!("Captura de tela indisponível ({reason}); usando quadro de teste."),
+                system: true,
+            });
+            None
+        }
+    };
+    let max_h = config.quality.height.clamp(480, 1080);
+    let (width, height) = if let Some(cap) = capturer.as_ref() {
+        let (sw, sh) = cap.source_dimensions();
+        fit_dimensions(sw, sh, max_h)
+    } else {
+        (((max_h * 16) / 18) * 2, max_h)
+    };
     let fps = config.quality.fps.clamp(15, 60);
     let bitrate =
         ((width as u64 * height as u64 * fps as u64 * 9) / 100).clamp(800_000, 6_000_000) as u32;
+    if let Some(cap) = capturer.as_ref() {
+        room.chat.push(ChatEntry {
+            author_id: None,
+            author_name: String::new(),
+            text: format!(
+                "Compartilhando tela ({} · {}×{} · {} fps).",
+                cap.backend_name(),
+                width,
+                height,
+                fps
+            ),
+            system: true,
+        });
+    }
 
     let session = ShareSession::start(
         ShareConfig {
@@ -598,12 +630,19 @@ fn start_local_share(room: &mut ActiveRoom, config: &AppConfig) -> Result<(), St
             let rtp_step = 90_000 / fps.max(1) as u64;
             let mut tick = 0u64;
             let mut rtp_time = 0u64;
+            let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
             while !stop_c.load(Ordering::Relaxed) {
                 let start = Instant::now();
                 if kf_c.swap(false, Ordering::Relaxed) {
                     enc.force_intra();
                 }
-                let rgb = render_status_frame(width as usize, height as usize, tick);
+                let captured = match capturer.as_mut() {
+                    Some(cap) => cap.capture_rgb(width, height, &mut rgb).is_ok(),
+                    None => false,
+                };
+                if !captured {
+                    rgb = render_status_frame(width as usize, height as usize, tick);
+                }
                 if let Ok((data, is_kf)) = enc.encode_rgb(&rgb) {
                     pusher.push(Frame {
                         data: Arc::from(data),

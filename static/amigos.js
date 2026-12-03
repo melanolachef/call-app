@@ -594,6 +594,7 @@ $('dm-form').onsubmit = async (e) => {
   }
   $('dm-list').querySelector('.dm-empty')?.remove();
   appendDm(data);
+  loadAccountFriends();
 };
 $('dm-close').onclick = () => $('dm-dialog').close();
 $('dm-dialog').onclose = () => (dmWith = null);

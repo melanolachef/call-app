@@ -133,6 +133,8 @@ const CONFIGURACOES_JS: &str = include_str!("../static/configuracoes.js");
 const GRUPOS_JS: &str = include_str!("../static/grupos.js");
 const COMMON_JS: &str = include_str!("../static/common.js");
 const COMMON_CSS: &str = include_str!("../static/common.css");
+const MOBILE_APP_JS: &str = include_str!("../static/mobile-app.js");
+const MOBILE_APP_CSS: &str = include_str!("../static/mobile-app.css");
 const THEME_JS: &str = include_str!("../static/theme.js");
 const FAVICON_SVG: &str = include_str!("../static/favicon.svg");
 const TOUCH_ICON_PNG: &[u8] = include_bytes!("../static/apple-touch-icon.png");
@@ -260,6 +262,10 @@ fn app_full(
             get(|| async { javascript(CONFIGURACOES_JS) }),
         )
         .route("/common.js", get(|| async { javascript(COMMON_JS) }))
+        .route(
+            "/mobile-app.js",
+            get(|| async { javascript(MOBILE_APP_JS) }),
+        )
         .route("/theme.js", get(|| async { javascript(THEME_JS) }))
         .route(
             "/common.css",
@@ -267,6 +273,15 @@ fn app_full(
                 (
                     [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
                     COMMON_CSS,
+                )
+            }),
+        )
+        .route(
+            "/mobile-app.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    MOBILE_APP_CSS,
                 )
             }),
         )
@@ -746,7 +761,10 @@ mod tests {
                     counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     assert_eq!(id, "key123");
                     assert_eq!(headers["authorization"], "Bearer secret-token");
-                    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({ "ttl": 86400 }));
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&body).unwrap(),
+                        json!({ "ttl": 14400 })
+                    );
                     let reply = json!({ "iceServers": [
                         { "urls": ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:53"] },
                         { "urls": ["turn:turn.cloudflare.com:3478?transport=udp", "turns:turn.cloudflare.com:443?transport=tcp"],
@@ -1406,6 +1424,98 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unresponsive_connection_is_closed_after_missed_pongs() {
+        let addr = start_server().await;
+        let mut ws = connect(&addr, "zumbi").await;
+        recv(&mut ws).await; // welcome
+                             // Never read pings (so tungstenite never sends Pongs) and let time pass.
+        tokio::time::sleep(std::time::Duration::from_secs(90)).await;
+        // Drain the queued pings until the server closes the connection.
+        let mut closed = false;
+        for _ in 0..8 {
+            match ws.next().await {
+                None | Some(Ok(Message::Close(_))) | Some(Err(_)) => {
+                    closed = true;
+                    break;
+                }
+                Some(Ok(_)) => {}
+            }
+        }
+        assert!(closed, "server must close sockets that never answer pings");
+    }
+
+    #[tokio::test]
+    async fn flooding_a_peer_disconnects_the_flooder_not_the_victim() {
+        let addr = start_server().await;
+        let mut victim = connect(&addr, "flood").await;
+        let victim_id = recv(&mut victim).await["id"].as_u64().unwrap();
+        let mut flooder = connect(&addr, "flood").await;
+        recv(&mut flooder).await; // welcome
+        recv(&mut victim).await; // peer-joined
+
+        // Flooder blasts past per-target burst + MAX_DROPPED without victim reading.
+        for i in 0..400 {
+            if flooder
+                .send(Message::Text(
+                    json!({ "to": victim_id, "data": { "spam": i } })
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+        // Flooder gets disconnected and victim receives `peer-left`, still alive.
+        let mut saw_left = false;
+        for _ in 0..300 {
+            let msg = tokio::time::timeout(std::time::Duration::from_secs(2), recv(&mut victim))
+                .await
+                .expect("victim should stay connected and receive peer-left");
+            if msg["type"] == "peer-left" {
+                saw_left = true;
+                break;
+            }
+        }
+        assert!(
+            saw_left,
+            "flooder should be disconnected while victim stays"
+        );
+    }
+
+    #[tokio::test]
+    async fn turn_budget_falls_back_to_stun_after_limit() {
+        let (api, _) = fake_cloudflare(201).await;
+        let addr = start_app(app(
+            Rooms::default(),
+            Ice::with_turn("key123", "secret-token", &api),
+        ))
+        .await;
+        // First 10 joins from the same IP receive TURN; the 11th falls back to STUN.
+        for i in 0..10 {
+            let mut ws = connect(&addr, &format!("turn-{i}")).await;
+            let ice = recv(&mut ws).await["ice"].clone();
+            assert!(
+                ice.as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s.get("username").is_some()),
+                "join #{i} should get TURN"
+            );
+        }
+        let mut extra = connect(&addr, "turn-extra").await;
+        let ice = recv(&mut extra).await["ice"].clone();
+        assert!(
+            ice.as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s.get("username").is_none()),
+            "joins past per-IP TURN budget must fall back to STUN"
+        );
     }
 
     #[tokio::test]
