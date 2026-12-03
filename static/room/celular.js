@@ -162,6 +162,9 @@ function renderMobile(people) {
   // Lying down: the rail and the messages follow the fullscreen picture.
   placeRail();
   $('rail-mic').hidden = !voice.joined;
+  // Separate ephemeral room chat is removed on phones (chat lives in group #geral).
+  $('rail-chat-btn').hidden = mobile.matches;
+  window.mobileApp?.syncCall(people);
 }
 
 // ---------- assistindo deitado ----------

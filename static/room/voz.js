@@ -334,6 +334,10 @@ function updateSpeaking() {
     node.classList.toggle('speaking', id === myId ? voice.speaking : !!peers.get(id)?.speaking);
   });
   syncOverlay(); // the overlay over the game (overlay.js)
+  if (typeof mobile !== 'undefined' && mobile.matches && [...peers.values()].some((p) => p.camOn)) {
+    updateCamWants();
+    refresh();
+  }
 }
 
 function voiceIcon(person) {

@@ -292,6 +292,10 @@ function personRow(person) {
   const avatar = el('div', 'avatar');
   avatar.setAttribute('aria-hidden', 'true');
   paintAvatar(avatar, person.name, person.id, person.photo);
+  if (mobile.matches && !person.photo) {
+    avatar.style.backgroundImage = 'none';
+    avatar.style.backgroundColor = colorFor(person.name || String(person.id));
+  }
   markSpeaker(avatar, person);
   const text = el('div', 'person-text');
   const name = el('span', 'person-name');
@@ -342,10 +346,14 @@ function personTile(person) {
   const avatar = el('div', 'avatar');
   avatar.setAttribute('aria-hidden', 'true');
   paintAvatar(avatar, person.name, person.id, person.photo);
+  if (mobile.matches && !person.photo) {
+    avatar.style.backgroundImage = 'none';
+    avatar.style.backgroundColor = colorFor(person.name || String(person.id));
+  }
   markSpeaker(avatar, person);
   const status = person.self ? ['você', ''] : person.status;
   const text = el('div', 'tile-text');
-  const name = el('strong', 'ellipsis', person.self && mobile.matches ? 'Você' : person.name);
+  const name = el('strong', 'ellipsis', person.self && mobile.matches ? 'você' : person.name);
   if (person.voiceIn) name.append(voiceIcon(person));
   // Phones (docs/design/cpx-call-mobile.html): voice people as big faces with
   // a short word under the name, the others as rows ("na sala, fora da voz").
@@ -378,10 +386,10 @@ function personTile(person) {
 // The word under a face on phones.
 function shortStatus(person) {
   const live = person.self ? isSharing() : person.status[1] === 'live';
-  if (live) return ['na tela', 'live'];
-  if (person.voiceIn) return person.voiceMuted ? ['mudo', ''] : ['na voz', ''];
+  if (live) return ['ao vivo', 'live'];
+  if (person.voiceIn) return person.voiceMuted ? ['mudo', ''] : ['na voz', 'online'];
   if (!person.self && person.status[0] !== 'na sala') return person.status;
-  return ['na sala, fora da voz', ''];
+  return ['fora da voz', ''];
 }
 
 // `watching` false shows the "Assistir" placeholder instead of the video.
@@ -526,7 +534,7 @@ function refresh() {
     showScreen(peer.screen, {
       visible: peer.sharing,
       watching: peer.iWatch,
-      label: name,
+      label: mobile.matches ? `Tela de ${name}` : name,
       hint: failed ? '' : peer.iWatch ? [peer.quality, peer.hasAudio ? '' : 'sem som'].filter(Boolean).join(' · ') : '',
       sound: peer.iWatch && peer.hasAudio && !failed,
       waitingText: `${name} está compartilhando`,

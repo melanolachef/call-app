@@ -133,6 +133,8 @@ const CONFIGURACOES_JS: &str = include_str!("../static/configuracoes.js");
 const GRUPOS_JS: &str = include_str!("../static/grupos.js");
 const COMMON_JS: &str = include_str!("../static/common.js");
 const COMMON_CSS: &str = include_str!("../static/common.css");
+const MOBILE_APP_JS: &str = include_str!("../static/mobile-app.js");
+const MOBILE_APP_CSS: &str = include_str!("../static/mobile-app.css");
 const THEME_JS: &str = include_str!("../static/theme.js");
 const FAVICON_SVG: &str = include_str!("../static/favicon.svg");
 const TOUCH_ICON_PNG: &[u8] = include_bytes!("../static/apple-touch-icon.png");
@@ -260,6 +262,10 @@ fn app_full(
             get(|| async { javascript(CONFIGURACOES_JS) }),
         )
         .route("/common.js", get(|| async { javascript(COMMON_JS) }))
+        .route(
+            "/mobile-app.js",
+            get(|| async { javascript(MOBILE_APP_JS) }),
+        )
         .route("/theme.js", get(|| async { javascript(THEME_JS) }))
         .route(
             "/common.css",
@@ -267,6 +273,15 @@ fn app_full(
                 (
                     [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
                     COMMON_CSS,
+                )
+            }),
+        )
+        .route(
+            "/mobile-app.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    MOBILE_APP_CSS,
                 )
             }),
         )

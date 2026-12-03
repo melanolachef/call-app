@@ -148,19 +148,43 @@ function attachCamera(peer, camTransceiver) {
   sendCameraTo(peer);
 }
 
+const MOBILE_CAM_HOLD_MS = 2500;
+let mobileCamTimer = null;
+
+// On phones, only show/request cameras of whoever is speaking or sharing screen
+// (never a full grid of every camera).
+function mobileShowPeerCam(peer) {
+  if (typeof mobile === 'undefined' || !mobile.matches) return true;
+  if (peer.sharing || peer.speaking) return true;
+  return !!peer.lastLoud && (Date.now() - peer.lastLoud < MOBILE_CAM_HOLD_MS);
+}
+
 function updateCamWants() {
+  let soonest = 0;
   peers.forEach((peer) => {
-    const want = peer.camOn && !document.hidden && tileVisible.get(peer.id) !== false;
+    const show = mobileShowPeerCam(peer);
+    if (typeof mobile !== 'undefined' && mobile.matches && peer.camOn && !peer.speaking && !peer.sharing && show && peer.lastLoud) {
+      const left = MOBILE_CAM_HOLD_MS - (Date.now() - peer.lastLoud);
+      if (left > 0 && (!soonest || left < soonest)) soonest = left;
+    }
+    const want = peer.camOn && !document.hidden && tileVisible.get(peer.id) !== false && show;
     if (want === peer.iWantCam) return;
     peer.iWantCam = want;
     send(peer.id, { camWatch: want });
   });
+  clearTimeout(mobileCamTimer);
+  if (soonest) {
+    mobileCamTimer = setTimeout(() => {
+      updateCamWants();
+      refresh();
+    }, soonest + 60);
+  }
 }
 document.addEventListener('visibilitychange', updateCamWants);
 
 // Whether a card shows its camera instead of the avatar.
 function camLive(peer) {
-  return peer.camOn && peer.iWantCam && !!peer.camTransceiver && !peer.camTransceiver.receiver.track.muted;
+  return peer.camOn && peer.iWantCam && mobileShowPeerCam(peer) && !!peer.camTransceiver && !peer.camTransceiver.receiver.track.muted;
 }
 
 // Called by refresh() after rebuilding the participant cards.
