@@ -178,6 +178,38 @@ impl Contas {
         .unwrap_or_default()
     }
 
+    /// Most recent message per friend (within retention): friend id -> Dm.
+    pub fn last_messages(&self, me: i64) -> HashMap<i64, Dm> {
+        let db = self.db();
+        let Ok(mut stmt) = db.prepare(
+            "SELECT id, sender, recipient, body, created_at FROM messages
+             WHERE (sender = ?1 OR recipient = ?1) AND created_at >= ?2
+             ORDER BY id DESC",
+        ) else {
+            return HashMap::new();
+        };
+        let mut map = HashMap::new();
+        if let Ok(rows) = stmt.query_map(params![me, now() - KEEP_SECS], |r| {
+            let sender: i64 = r.get(1)?;
+            let recipient: i64 = r.get(2)?;
+            let other = if sender == me { recipient } else { sender };
+            Ok((
+                other,
+                Dm {
+                    id: r.get(0)?,
+                    from: sender,
+                    text: r.get(3)?,
+                    at: r.get(4)?,
+                },
+            ))
+        }) {
+            for (other, dm) in rows.filter_map(Result::ok) {
+                map.entry(other).or_insert(dm);
+            }
+        }
+        map
+    }
+
     /// Deletes the whole conversation, for both people.
     pub fn delete_conversation(&self, me: i64, other: i64) -> Result<(), Problem> {
         self.db()
