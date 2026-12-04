@@ -740,7 +740,9 @@ function refresh() {
     const realH = Math.min(caps.maxHeight, capturedH);
     liveParts.push(`${realH}p · ${caps.fps} fps${capturedH < caps.maxHeight ? ' (tela)' : ''}`);
   }
-  const audioLabel = localAudio ? (localAudio.enabled ? 'com som' : 'som mudo') : 'sem som';
+  const audioLabel = localAudio
+    ? !localAudio.enabled ? 'som mudo' : shareAudioIsolated ? 'com som' : 'com som · anti-eco'
+    : 'sem som';
   liveParts.push(audioLabel);
   if (caps.fps < quality.fps || caps.maxHeight < quality.height) {
     liveParts.push(`${caps.maxHeight}p ${caps.fps} FPS (ajuste automático)`);
@@ -776,7 +778,9 @@ function refresh() {
       failedText: failed ? (peer.retrying ? 'Tentando conectar de novo…' : `Não foi possível conectar com ${name}`) : '',
     });
     peer.screen.retryBtn.hidden = !!peer.retrying;
-    const wantScreenVol = soundVolume * personAudio(peer).screen;
+    const wantScreenVol = !peer.shareAudioIsolated && viewerSelfEchoShieldActive()
+      ? 0
+      : soundVolume * personAudio(peer).screen;
     const wantScreenMuted = !peer.iWatch || soundMuted;
     if (Math.abs(peer.screen.video.volume - wantScreenVol) > 0.001) peer.screen.video.volume = wantScreenVol;
     if (peer.screen.video.muted !== wantScreenMuted) peer.screen.video.muted = wantScreenMuted;
@@ -840,8 +844,12 @@ function refresh() {
     lpAudio.innerHTML = soundActive ? PLAYER_ICONS.volOn : PLAYER_ICONS.volOff;
     lpAudio.setAttribute('aria-pressed', String(!soundActive));
     lpAudio.title = !localAudio
-      ? 'Transmitindo sem som (troque para tela inteira ou aba com áudio)'
-      : soundActive ? 'Silenciar som da transmissão' : 'Voltar som da transmissão';
+      ? 'Transmitindo sem som (troque para tela inteira, janela ou aba com áudio)'
+      : soundActive
+        ? shareAudioIsolated
+          ? 'Silenciar som da transmissão'
+          : 'Silenciar som da transmissão (anti-eco ativo: silencia quando falam na call)'
+        : 'Voltar som da transmissão';
   }
   const pausedBar = $('share-paused');
   pausedBar.hidden = !sharing || !sharePaused;
@@ -850,6 +858,38 @@ function refresh() {
   }
 }
 
+
+// Viewer-side self-echo shield: when watching a full-screen share whose OS/browser
+// could not isolate CPX Call's own audio (`shareAudioIsolated === false`), duck the
+// watched screen's volume to 0 while *I* am speaking (+480 ms RTT tail) so I never
+// hear my own voice echoing back. Does nothing for isolated tab/window/Chrome shares.
+let viewerLastSpokeAt = 0;
+function viewerSelfEchoShieldActive() {
+  return performance.now() - viewerLastSpokeAt < 480;
+}
+setInterval(() => {
+  let watchingUnisolated = false;
+  for (const peer of peers.values()) {
+    if (peer.iWatch && peer.sharing && peer.hasAudio && peer.shareAudioIsolated === false) {
+      watchingUnisolated = true;
+      break;
+    }
+  }
+  if (!watchingUnisolated) return;
+  const speakingNow = voice.joined && micOpen() && (
+    voice.speaking
+    || (voice.analyser && typeof levelOf === 'function' && levelOf(voice.analyser) > 0.006)
+  );
+  if (speakingNow) viewerLastSpokeAt = performance.now();
+  const shielded = viewerSelfEchoShieldActive();
+  for (const peer of peers.values()) {
+    if (!peer.iWatch || !peer.sharing || !peer.hasAudio || peer.shareAudioIsolated !== false) continue;
+    const targetVol = shielded ? 0 : soundVolume * personAudio(peer).screen;
+    if (Math.abs(peer.screen.video.volume - targetVol) > 0.001) {
+      peer.screen.video.volume = targetVol;
+    }
+  }
+}, 30);
 
 // "1080p · 60 fps · H264" on the screens you watch: the receiver's real numbers,
 // read every 2 s and only for screens being watched (nothing runs otherwise).

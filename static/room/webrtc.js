@@ -64,7 +64,7 @@ function createPeer(id, initiator) {
     transceiver: null, audioTransceiver: null, voiceTransceiver: null,
     camTransceiver: null, camOn: false, camWantsMe: false, iWantCam: false, camVideo: buildCamVideo(),
     voiceIn: false, voiceMuted: false, voiceAudio: null, voiceAnalyser: null, speaking: false,
-    sharing: false, hasAudio: false, iWatch: false, watchesMe: false,
+    sharing: false, hasAudio: false, shareAudioIsolated: true, iWatch: false, watchesMe: false,
     announced: initiator, // people already here when we joined don't get an "entrou" line
     hwH264: false,
     hwCodecs: { h264: false, vp9: false, av1: false },
@@ -366,6 +366,7 @@ async function handleSignal(peer, data) {
     const stopped = !data.sharing && peer.sharing;
     peer.sharing = !!data.sharing;
     peer.hasAudio = peer.sharing && !!data.audio;
+    peer.shareAudioIsolated = data.audioIsolated !== false;
     peer.shareInfo = peer.sharing ? cleanShareInfo(data) : null;
     if (!peer.sharing) {
       peer.iWatch = false; // a new share starts unwatched
@@ -529,7 +530,7 @@ function sendScreenTo(peer) {
       .then(() => video && tuneSender(peer))
       .catch((err) => console.warn(err)));
   }
-  const audio = watching ? localAudio : null;
+  const audio = watching ? shareAudioOutboundTrack() : null;
   const audioSender = peer.audioTransceiver?.sender;
   if (audioSender && audioSender.track !== audio) {
     jobs.push(audioSender.replaceTrack(audio).catch((err) => console.warn(err)));
