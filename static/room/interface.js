@@ -6,8 +6,126 @@ function clock(since) {
   return [seconds / 3600, (seconds % 3600) / 60, seconds % 60].map((n) => String(Math.floor(n)).padStart(2, '0')).join(':');
 }
 
-// A shared screen: a header (who, quality, buttons) over the picture. Not
-// watched yet, the card shrinks to a row with "Assistir" (see room.html).
+const PLAYER_ICONS = {
+  volOn: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>',
+  volOff: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>',
+  expand: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  compress: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>',
+  fit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+  rotate: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>',
+  react: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></svg>',
+};
+
+// Pinch-to-zoom, pan and single/double tap gestures on mobile video (like YouTube/Twitch).
+function attachVideoTouchGestures(card, frame, video) {
+  video._zoom = { scale: 1, tx: 0, ty: 0 };
+  let mode = null; // 'pinch' | 'pan'
+  let startDist = 0;
+  let startScale = 1;
+  let startX = 0;
+  let startY = 0;
+  let startTx = 0;
+  let startTy = 0;
+  let moved = false;
+  let lastTapAt = 0;
+  let tapTimer = null;
+
+  const applyTransform = () => {
+    const z = video._zoom;
+    const w = frame.clientWidth || 1;
+    const h = frame.clientHeight || 1;
+    const maxX = Math.max(0, (w * (z.scale - 1)) / 2);
+    const maxY = Math.max(0, (h * (z.scale - 1)) / 2);
+    z.tx = Math.max(-maxX, Math.min(maxX, z.tx));
+    z.ty = Math.max(-maxY, Math.min(maxY, z.ty));
+    if (z.scale <= 1.02) {
+      z.scale = 1;
+      z.tx = 0;
+      z.ty = 0;
+      video.style.transform = '';
+      card.classList.remove('zoomed');
+    } else {
+      video.style.transform = `translate3d(${z.tx}px, ${z.ty}px, 0) scale(${z.scale})`;
+      card.classList.add('zoomed');
+    }
+  };
+
+  frame.addEventListener('touchstart', (e) => {
+    if (e.target.closest('button, input') || !card.classList.contains('watching')) return;
+    moved = false;
+    if (e.touches.length === 2 && isFullscreen(card)) {
+      mode = 'pinch';
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      startDist = Math.hypot(dx, dy) || 1;
+      startScale = video._zoom.scale;
+    } else if (e.touches.length === 1 && isFullscreen(card) && video._zoom.scale > 1.02) {
+      mode = 'pan';
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      startTx = video._zoom.tx;
+      startTy = video._zoom.ty;
+    } else {
+      mode = null;
+    }
+  }, { passive: true });
+
+  frame.addEventListener('touchmove', (e) => {
+    if (!mode || !isFullscreen(card)) return;
+    if (mode === 'pinch' && e.touches.length === 2) {
+      e.preventDefault();
+      moved = true;
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy) || startDist;
+      video._zoom.scale = Math.max(1, Math.min(3.5, startScale * (dist / startDist)));
+      applyTransform();
+    } else if (mode === 'pan' && e.touches.length === 1) {
+      e.preventDefault();
+      const rawDx = e.touches[0].clientX - startX;
+      const rawDy = e.touches[0].clientY - startY;
+      if (Math.abs(rawDx) > 4 || Math.abs(rawDy) > 4) moved = true;
+      // Map screen drag deltas into local coordinates when CSS-rotated 90deg clockwise.
+      const rotated = card.classList.contains('rotated');
+      const dx = rotated ? rawDy : rawDx;
+      const dy = rotated ? -rawDx : rawDy;
+      video._zoom.tx = startTx + dx;
+      video._zoom.ty = startTy + dy;
+      applyTransform();
+    }
+  }, { passive: false });
+
+  frame.addEventListener('touchend', (e) => {
+    if (e.touches.length > 0) return;
+    const wasGesture = moved || mode === 'pinch';
+    mode = null;
+    if (wasGesture || e.target.closest('button, input') || !card.classList.contains('watching')) return;
+    const now = Date.now();
+    if (now - lastTapAt < 280) {
+      clearTimeout(tapTimer);
+      lastTapAt = 0;
+      if (isFullscreen(card)) {
+        if (video._zoom.scale > 1.02 || card.classList.contains('fill-mode')) {
+          resetVideoZoom(card);
+        } else {
+          card.classList.add('fill-mode');
+        }
+        flashScreenUi(card);
+      } else {
+        toggleFullscreen(card);
+      }
+      return;
+    }
+    lastTapAt = now;
+    tapTimer = setTimeout(() => {
+      toggleScreenUi(card);
+    }, 220);
+  }, { passive: true });
+}
+
+// A shared screen: a header (who, quality, buttons) over the picture, plus a
+// YouTube/Twitch-style bottom control bar on touch screens. Not watched yet,
+// the card shrinks to a row with "Assistir" (see room.html).
 function buildScreen() {
   const card = el('div', 'screen');
   card.hidden = true;
@@ -17,8 +135,13 @@ function buildScreen() {
   video.muted = true;
   video.playsInline = true;
   video.title = 'Duplo clique para tela cheia';
-  video.ondblclick = () => toggleFullscreen(card);
-  card.addEventListener('click', (e) => { if (!e.target.closest('button, input')) flashScreenUi(card); });
+  video.ondblclick = () => { if (!isTouchDevice()) toggleFullscreen(card); };
+  card.addEventListener('click', (e) => {
+    if (isTouchDevice() || e.target.closest('button, input')) return;
+    if (isPhonePlayer() && card.classList.contains('watching')) toggleScreenUi(card);
+    else flashScreenUi(card);
+  });
+  attachVideoTouchGestures(card, frame, video);
   const waiting = el('div', 'waiting');
   const waitingBox = el('div', 'waiting-text');
   const waitingText = el('span', 'waiting-title');
@@ -45,7 +168,7 @@ function buildScreen() {
   volume.min = '0';
   volume.max = '1';
   volume.step = '0.05';
-  const fullBtn = el('button', 'btn small');
+  const fullBtn = el('button', 'btn small full-btn');
   fullBtn.onclick = () => toggleFullscreen(card);
   // Picture-in-Picture: a small always-on-top window, to watch while playing.
   const pipBtn = el('button', 'btn small pip-btn', 'Flutuante');
@@ -53,15 +176,92 @@ function buildScreen() {
   pipBtn.onclick = () => togglePip(video);
   video.addEventListener('enterpictureinpicture', () => (pipBtn.textContent = 'Fechar janela'));
   video.addEventListener('leavepictureinpicture', () => (pipBtn.textContent = 'Flutuante'));
-  const unwatchBtn = el('button', 'btn small');
+  const unwatchBtn = el('button', 'btn small unwatch-btn');
   unwatchBtn.append(el('span', 'long', 'Parar de assistir'), el('span', 'short', 'Parar'));
   const viewers = el('span', 'screen-viewers');
   const actions = el('div', 'screen-actions');
   actions.append(soundBtn, volume, pipBtn, fullBtn, unwatchBtn);
   head.append(pill, hint, viewers, actions);
-  card.append(head, frame);
+
+  // Mobile player bottom bar (YouTube / Twitch style, hidden on desktop CSS)
+  const foot = el('div', 'screen-foot');
+  const sfLeft = el('div', 'sf-group');
+  const sfRight = el('div', 'sf-group');
+  const mSoundBtn = el('button', 'sf-btn sf-sound');
+  mSoundBtn.type = 'button';
+  mSoundBtn.innerHTML = PLAYER_ICONS.volOn;
+  mSoundBtn.onclick = (e) => {
+    e.stopPropagation();
+    setSoundMuted(!soundMuted);
+    flashScreenUi(card);
+  };
+  const mMicBtn = el('button', 'sf-btn sf-fs-only sf-mic');
+  mMicBtn.type = 'button';
+  mMicBtn.innerHTML = ICONS.mic;
+  mMicBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (!voice.joined) joinVoice();
+    else micClick();
+    flashScreenUi(card);
+  };
+  const mDeafBtn = el('button', 'sf-btn sf-fs-only sf-deaf');
+  mDeafBtn.type = 'button';
+  mDeafBtn.innerHTML = ICONS.headphones;
+  mDeafBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (voice.joined) setDeafened(!voice.deafened);
+    flashScreenUi(card);
+  };
+  const mReactBtn = el('button', 'sf-btn sf-fs-only sf-react react-anchor');
+  mReactBtn.type = 'button';
+  mReactBtn.setAttribute('aria-label', 'Reagir');
+  mReactBtn.innerHTML = PLAYER_ICONS.react;
+  mReactBtn.onclick = (e) => {
+    e.stopPropagation();
+    flashScreenUi(card);
+    setReactPicker(reactPop.hidden, mReactBtn);
+  };
+  const mQuality = el('span', 'sf-quality mono');
+  const mFitBtn = el('button', 'sf-btn sf-fs-only sf-fit');
+  mFitBtn.type = 'button';
+  mFitBtn.setAttribute('aria-label', 'Preencher ou ajustar vídeo');
+  mFitBtn.innerHTML = PLAYER_ICONS.fit;
+  mFitBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (video._zoom?.scale > 1.02 || card.classList.contains('fill-mode')) {
+      resetVideoZoom(card);
+    } else {
+      card.classList.add('fill-mode');
+    }
+    flashScreenUi(card);
+  };
+  const mRotateBtn = el('button', 'sf-btn sf-fs-only sf-rotate');
+  mRotateBtn.type = 'button';
+  mRotateBtn.setAttribute('aria-label', 'Girar tela');
+  mRotateBtn.innerHTML = PLAYER_ICONS.rotate;
+  mRotateBtn.onclick = (e) => {
+    e.stopPropagation();
+    toggleRotateFullscreen(card);
+  };
+  const mFullBtn = el('button', 'sf-btn sf-full');
+  mFullBtn.type = 'button';
+  mFullBtn.setAttribute('aria-label', 'Tela cheia');
+  mFullBtn.innerHTML = PLAYER_ICONS.expand;
+  mFullBtn.onclick = (e) => {
+    e.stopPropagation();
+    toggleFullscreen(card);
+  };
+  sfLeft.append(mSoundBtn, mMicBtn, mDeafBtn, mReactBtn, mQuality);
+  sfRight.append(mFitBtn, mRotateBtn, mFullBtn);
+  foot.append(sfLeft, sfRight);
+
+  card.append(head, frame, foot);
   $('screens').append(card);
-  return { card, video, waiting, waitingText, waitingHint, viewers, watchBtn, failed, failedText, retryBtn, pill, hint, soundBtn, volume, pipBtn, fullBtn, unwatchBtn };
+  return {
+    card, video, waiting, waitingText, waitingHint, viewers, watchBtn, failed, failedText, retryBtn,
+    pill, hint, soundBtn, volume, pipBtn, fullBtn, unwatchBtn,
+    foot, mSoundBtn, mMicBtn, mDeafBtn, mReactBtn, mQuality, mFitBtn, mRotateBtn, mFullBtn,
+  };
 }
 
 // Top bar: one little block per seat (MAX_PEERS on the server), then "4/12".
@@ -405,7 +605,28 @@ function showScreen(screen, { visible, watching, label, hint, waitingText = '', 
   screen.fullBtn.hidden = !canUnwatch; // only for a screen you are watching
   // Leave theater when its picture goes away (stopped sharing, unwatched).
   if (theaterCard === screen.card && (!visible || !watching || failedText)) placeTheater(null);
-  screen.fullBtn.textContent = isFullscreen(screen.card) ? 'Sair da tela cheia' : 'Tela cheia';
+  const full = isFullscreen(screen.card);
+  screen.fullBtn.textContent = full ? 'Sair da tela cheia' : 'Tela cheia';
+  if (screen.foot) {
+    const showFoot = visible && watching && !failedText && canUnwatch;
+    screen.foot.hidden = !showFoot;
+    screen.mSoundBtn.hidden = !sound;
+    screen.mSoundBtn.innerHTML = soundMuted ? PLAYER_ICONS.volOff : PLAYER_ICONS.volOn;
+    screen.mSoundBtn.classList.toggle('off', soundMuted);
+    screen.mSoundBtn.setAttribute('aria-label', soundMuted ? 'Ativar som da transmissão' : 'Silenciar som da transmissão');
+    const silentMic = voice.muted || voice.deafened;
+    screen.mMicBtn.innerHTML = voice.joined && silentMic ? ICONS.micOff : ICONS.mic;
+    screen.mMicBtn.classList.toggle('active', voice.joined && !silentMic);
+    screen.mMicBtn.classList.toggle('off', voice.joined && silentMic);
+    screen.mMicBtn.setAttribute('aria-label', !voice.joined ? 'Entrar na voz' : silentMic ? 'Ligar microfone' : 'Silenciar microfone');
+    screen.mDeafBtn.hidden = !voice.joined;
+    screen.mDeafBtn.innerHTML = voice.deafened ? ICONS.headphonesOff : ICONS.headphones;
+    screen.mDeafBtn.classList.toggle('off', voice.deafened);
+    screen.mDeafBtn.setAttribute('aria-label', voice.deafened ? 'Voltar a ouvir' : 'Silenciar fone');
+    screen.mQuality.textContent = hint;
+    screen.mFullBtn.innerHTML = full ? PLAYER_ICONS.compress : PLAYER_ICONS.expand;
+    screen.mFullBtn.setAttribute('aria-label', full ? 'Sair da tela cheia' : 'Tela cheia');
+  }
   screen.pipBtn.hidden = !canUnwatch || !document.pictureInPictureEnabled;
   // Close the floating window when that screen stops being watched.
   if ((!visible || !watching || failedText) && document.pictureInPictureElement === screen.video) {
@@ -544,8 +765,10 @@ function refresh() {
       failedText: failed ? (peer.retrying ? 'Tentando conectar de novo…' : `Não foi possível conectar com ${name}`) : '',
     });
     peer.screen.retryBtn.hidden = !!peer.retrying;
-    peer.screen.video.volume = soundVolume * personAudio(peer).screen;
-    peer.screen.video.muted = !peer.iWatch || soundMuted;
+    const wantScreenVol = soundVolume * personAudio(peer).screen;
+    const wantScreenMuted = !peer.iWatch || soundMuted;
+    if (Math.abs(peer.screen.video.volume - wantScreenVol) > 0.001) peer.screen.video.volume = wantScreenVol;
+    if (peer.screen.video.muted !== wantScreenMuted) peer.screen.video.muted = wantScreenMuted;
   }
   const shown = (isSharing() ? 1 : 0) + list.filter((p) => p.sharing).length;
   $('empty').hidden = shown > 0;
@@ -594,7 +817,9 @@ setInterval(async () => {
     });
     if (quality !== peer.quality) {
       peer.quality = quality;
-      peer.screen.hint.textContent = [quality, peer.hasAudio ? '' : 'sem som'].filter(Boolean).join(' · ');
+      const text = [quality, peer.hasAudio ? '' : 'sem som'].filter(Boolean).join(' · ');
+      peer.screen.hint.textContent = text;
+      if (peer.screen.mQuality) peer.screen.mQuality.textContent = text;
     }
   }
 }, 2000);

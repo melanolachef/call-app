@@ -21,7 +21,7 @@ window.addEventListener('groups-changed', () => {
 });
 const touchScreen = matchMedia('(pointer: coarse)').matches;
 if (touchScreen) {
-  $('empty-hint').textContent = 'Ninguém está compartilhando. Toque em Compartilhar tela para mostrar a sua; toque duas vezes numa tela para abrir em tela cheia.';
+  $('empty-hint').textContent = 'Ninguém está compartilhando. Toque numa transmissão para assistir e abrir em tela cheia.';
 }
 if (!canShare) {
   document.body.classList.add('no-share');

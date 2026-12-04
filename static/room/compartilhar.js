@@ -392,64 +392,160 @@ function togglePip(video) {
   }
 }
 
-// ---------- tela cheia ----------
+// ---------- tela cheia (estilo YouTube / Twitch no celular) ----------
 
-// The whole screen card goes fullscreen, so the label and the controls stay
-// over the picture. Where the browser can't do that (iPhone Safari only has
-// its own <video> player), the card covers the page instead ("theater"); with
-// the site added to the home screen (manifest.webmanifest) that is the whole
-// display. A phone turned sideways while watching enters theater by itself,
-// like a video app, and leaves it when turned back.
+// The whole screen card goes fullscreen so controls stay over the picture.
+// On Android, Fullscreen API + screen.orientation.lock('landscape') rotates
+// natively. On iPhone Safari (no Element.requestFullscreen or orientation.lock)
+// or when rotation lock is on, the card moves to document.body ("theater",
+// escaping overflow/scroll-snap clipping) and rotates 90deg in CSS while the
+// phone is upright — automatically un-rotating if the user turns the phone.
 let theaterCard = null;
 let autoTheater = false;
-const phoneLandscape = matchMedia('(orientation: landscape) and (max-height: 500px) and (pointer: coarse)');
+const phoneLandscape = matchMedia('(orientation: landscape) and (max-height: 540px) and (pointer: coarse)');
+const isTouchDevice = () => matchMedia('(pointer: coarse)').matches;
+const isPhonePlayer = () => isTouchDevice() || (typeof mobile !== 'undefined' && mobile.matches);
 
 function isFullscreen(card) {
   return document.fullscreenElement === card || theaterCard === card;
 }
 
+function activeFullscreenCard() {
+  if (theaterCard) return theaterCard;
+  const full = document.fullscreenElement;
+  return full?.classList.contains('screen') ? full : null;
+}
+
+function resetVideoZoom(card) {
+  if (!card) return;
+  card.classList.remove('fill-mode', 'zoomed');
+  const video = card.querySelector('video');
+  if (video) {
+    video.style.transform = '';
+    video._zoom = { scale: 1, tx: 0, ty: 0 };
+  }
+}
+
+function applyAutoRotation(card) {
+  if (!card || !isPhonePlayer()) return;
+  if (window.innerHeight > window.innerWidth) {
+    card.classList.add('rotated');
+  } else {
+    card.classList.remove('rotated');
+  }
+}
+
+function toggleRotateFullscreen(card) {
+  if (!card || !isFullscreen(card)) return;
+  card.classList.toggle('rotated');
+  resetVideoZoom(card);
+  flashScreenUi(card);
+}
+
 function toggleFullscreen(card) {
   if (isFullscreen(card)) {
     exitFullscreen();
-  } else if (document.fullscreenEnabled && card.requestFullscreen) {
+    return;
+  }
+  const touch = isPhonePlayer();
+  if (document.fullscreenEnabled && card.requestFullscreen) {
     card.requestFullscreen({ navigationUI: 'hide' }).then(
-      () => screen.orientation?.lock?.('landscape').catch(() => {}),
-      () => setTheater(card),
+      () => {
+        if (!touch) return;
+        const lock = screen.orientation?.lock?.('landscape');
+        if (lock && typeof lock.then === 'function') {
+          lock.catch(() => applyAutoRotation(card));
+        } else {
+          applyAutoRotation(card);
+        }
+      },
+      () => {
+        setTheater(card);
+        applyAutoRotation(card);
+      },
     );
   } else {
     setTheater(card);
+    applyAutoRotation(card);
   }
 }
 
 function exitFullscreen() {
+  const card = activeFullscreenCard();
+  if (card) {
+    card.classList.remove('rotated');
+    resetVideoZoom(card);
+  }
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   setTheater(null);
 }
 
-// Only the classes: safe to call from refresh().
+// Only the classes + safe DOM lift out of scrollable/overflow containers: safe to call from refresh().
 function placeTheater(card, auto = false) {
-  theaterCard?.classList.remove('theater', 'show-ui');
+  if (theaterCard && theaterCard !== card) {
+    const prev = theaterCard;
+    prev.classList.remove('theater', 'rotated', 'show-ui');
+    resetVideoZoom(prev);
+    if (prev._theaterHome) {
+      const [parent, next] = prev._theaterHome;
+      prev._theaterHome = null;
+      if (parent && parent.isConnected) {
+        if (next && next.parentNode === parent) parent.insertBefore(prev, next);
+        else parent.append(prev);
+      }
+    }
+  }
   theaterCard = card;
   autoTheater = !!card && auto;
-  card?.classList.add('theater');
+  if (card) {
+    if (!card._theaterHome && card.parentNode !== document.body) {
+      card._theaterHome = [card.parentNode, card.nextSibling];
+      document.body.append(card);
+    }
+    card.classList.add('theater');
+  }
   document.body.classList.toggle('in-theater', !!card);
 }
 
 function setTheater(card, auto = false) {
   placeTheater(card, auto);
   refresh();
-  if (card) flashScreenUi(card); // show how to leave
+  if (card) flashScreenUi(card); // show controls briefly like YouTube/Twitch
 }
 
 document.addEventListener('fullscreenchange', () => {
-  if (document.fullscreenElement) flashScreenUi(document.fullscreenElement);
-  else screen.orientation?.unlock?.();
+  const full = document.fullscreenElement;
+  if (full) {
+    flashScreenUi(full);
+  } else {
+    document.querySelectorAll('.screen.rotated, .screen.zoomed, .screen.fill-mode').forEach((c) => {
+      c.classList.remove('rotated');
+      resetVideoZoom(c);
+    });
+    try { screen.orientation?.unlock?.(); } catch { /* unsupported */ }
+  }
   refresh();
 });
 
+function syncFullscreenRotation() {
+  const card = activeFullscreenCard();
+  if (!card) return;
+  // If the user physically turned the phone sideways, drop CSS rotation so
+  // native landscape fills the display cleanly.
+  if (window.innerWidth > window.innerHeight && card.classList.contains('rotated')) {
+    card.classList.remove('rotated');
+    resetVideoZoom(card);
+  }
+}
+window.addEventListener('resize', syncFullscreenRotation);
+window.addEventListener('orientationchange', syncFullscreenRotation);
+
 phoneLandscape.addEventListener('change', () => {
   if (phoneLandscape.matches) {
-    if (theaterCard || document.fullscreenElement) return;
+    if (theaterCard || document.fullscreenElement) {
+      syncFullscreenRotation();
+      return;
+    }
     const watched = [...peers.values()].find((p) => p.sharing && p.iWatch);
     if (watched) setTheater(watched.screen.card, true);
   } else if (autoTheater) {
@@ -457,13 +553,25 @@ phoneLandscape.addEventListener('change', () => {
   }
 });
 
-// On touch screens the controls over a fullscreen picture hide; a tap brings
-// them back for a few seconds.
+// On touch screens the player HUD (both inline and fullscreen) hides after a
+// few seconds; a single tap toggles it back, matching YouTube & Twitch.
 function flashScreenUi(card) {
-  if (!isFullscreen(card)) return;
+  if (!card) return;
+  if (!isFullscreen(card) && !isPhonePlayer()) return;
   card.classList.add('show-ui');
   clearTimeout(card.uiTimer);
-  card.uiTimer = setTimeout(() => card.classList.remove('show-ui'), 3000);
+  card.uiTimer = setTimeout(() => card.classList.remove('show-ui'), 3500);
+}
+
+function toggleScreenUi(card) {
+  if (!card) return;
+  if (!isFullscreen(card) && !isPhonePlayer()) return;
+  if (card.classList.contains('show-ui')) {
+    clearTimeout(card.uiTimer);
+    card.classList.remove('show-ui');
+  } else {
+    flashScreenUi(card);
+  }
 }
 
 // One volume and mute for every stream you watch, saved in this browser.
@@ -488,10 +596,13 @@ function setWatch(peer, watch) {
   if (watch) {
     // The click on "Assistir" lets the browser play sound: unmute right here.
     const video = peer.screen.video;
-    video.volume = soundVolume;
+    video.volume = soundVolume * personAudio(peer).screen;
     video.muted = soundMuted;
     video.play().catch(() => {});
+    flashScreenUi(peer.screen.card);
   } else {
+    if (isFullscreen(peer.screen.card)) exitFullscreen();
+    else resetVideoZoom(peer.screen.card);
     closeNativePc(peer);
   }
   send(peer.id, { watch });

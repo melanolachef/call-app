@@ -40,7 +40,8 @@ function setPersonAudio(peer, patch) {
   refresh();
 }
 
-// Above 100%: the voice through a gain node; at or below, nothing here.
+// Above 100%: the voice through a gain node + soft limiter so speakers don't
+// clip/distort ("estourar"); at or below, nothing here.
 function setVoiceBoost(peer, level) {
   if (level <= 1 || !voice.ctx || !peer.voiceTransceiver) {
     dropVoiceBoost(peer);
@@ -49,8 +50,14 @@ function setVoiceBoost(peer, level) {
   if (!peer.voiceBoost) {
     const source = voice.ctx.createMediaStreamSource(new MediaStream([peer.voiceTransceiver.receiver.track]));
     const gain = voice.ctx.createGain();
-    source.connect(gain).connect(voice.ctx.destination);
-    peer.voiceBoost = { source, gain };
+    const limiter = voice.ctx.createDynamicsCompressor();
+    limiter.threshold.value = -3;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.1;
+    source.connect(gain).connect(limiter).connect(voice.ctx.destination);
+    peer.voiceBoost = { source, gain, limiter };
   }
   peer.voiceBoost.gain.gain.value = level;
 }
@@ -59,6 +66,7 @@ function dropVoiceBoost(peer) {
   if (!peer.voiceBoost) return;
   peer.voiceBoost.source.disconnect();
   peer.voiceBoost.gain.disconnect();
+  peer.voiceBoost.limiter?.disconnect();
   peer.voiceBoost = null;
 }
 
