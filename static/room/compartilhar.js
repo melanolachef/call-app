@@ -99,11 +99,13 @@ function shareInfo() {
   const height = nativeShare.active && nativeShare.height
     ? nativeShare.height
     : captured > 0 ? Math.min(caps.maxHeight, captured) : caps.maxHeight;
-  const audioOn = !!localAudio && localAudio.enabled;
+  const audioOn = nativeShare.active
+    ? (nativeShare.audio && !nativeShare.audioMuted)
+    : (!!localAudio && localAudio.enabled);
   return {
     sharing: true,
     audio: audioOn,
-    audioIsolated: !audioOn || shareAudioIsolated,
+    audioIsolated: nativeShare.active ? true : (!audioOn || shareAudioIsolated),
     mode: shareMode,
     height,
     fps: caps.fps,
@@ -292,20 +294,19 @@ const qualityBtn = $('quality-btn');
 const qualityPop = $('quality-pop');
 const shareDialog = $('share-dialog');
 let wantShareAudio = load('shareAudio') !== '0';
-let wantNativeShare = load('nativeShare') === 'on';
+let nativeSharePref = load('nativeShare'); // '' (auto) | 'on' | 'off'
 let selectedSurface = ['window', 'monitor', 'browser'].includes(load('shareSurface')) ? load('shareSurface') : 'window';
 let sharePaused = false;
 
-// State for the 2-step native desktop picker (Boards 1–3) when Tauri exposes
-// `native_share_list_sources`. Falls back cleanly to Board 4 in browsers.
+// State for the 1-step native Discord-style picker when Tauri exposes
+// `native_share_list_sources`.
 let nativePicker = {
   available: false,
-  step: 1,
+  switching: false,
   tab: 'windows', // 'windows' | 'monitors'
   query: '',
   sources: { windows: [], monitors: [] },
   selected: null,
-  audioMode: 'app', // 'app' | 'system' | 'none'
 };
 
 const SURFACE_CTA = {
@@ -315,7 +316,9 @@ const SURFACE_CTA = {
 };
 
 function useNativeShareNow() {
-  return nativeShare.supported && wantNativeShare;
+  if (!nativeShare.supported) return false;
+  if (nativePicker.available) return nativeSharePref !== 'off';
+  return nativeSharePref === 'on';
 }
 
 function sharedSourceLabel() {
@@ -368,7 +371,8 @@ function renderShareQualityControls() {
   for (const fpsId of ['sd-fps', 'sd-n-fps']) {
     const box = $(fpsId);
     if (!box) continue;
-    box.replaceChildren(...QUALITY_FPS.map((f) => segButton(String(f), f === fps, () => setQuality({ fps: f }))));
+    const choices = fpsId === 'sd-n-fps' ? [30, 60] : QUALITY_FPS;
+    box.replaceChildren(...choices.map((f) => segButton(String(f), f === fps || (fpsId === 'sd-n-fps' && fps < 30 && f === 30), () => setQuality({ fps: f }))));
   }
   const prioBox = $('sd-prio');
   if (prioBox) {
@@ -386,6 +390,16 @@ function renderShareQualityControls() {
   }
 }
 
+function confirmNativePickerChoice() {
+  const picked = nativePicker.selected;
+  if (!picked) return;
+  const switching = nativePicker.switching && nativeShare.active;
+  nativePicker.switching = false;
+  shareDialog.close();
+  if (switching) switchNativeShare(picked);
+  else startNativeShare();
+}
+
 function renderNativeSources() {
   const list = nativePicker.tab === 'windows' ? nativePicker.sources.windows : nativePicker.sources.monitors;
   const q = nativePicker.query.trim().toLowerCase();
@@ -394,10 +408,24 @@ function renderNativeSources() {
   $('sd-tab-monitors').setAttribute('aria-selected', String(nativePicker.tab === 'monitors'));
   $('sd-tab-windows-count').textContent = String(nativePicker.sources.windows.length);
   $('sd-tab-monitors-count').textContent = String(nativePicker.sources.monitors.length);
-  $('sd-monitor-note').hidden = nativePicker.tab !== 'monitors';
+  const nAudioLabel = $('sd-n-audio-label');
+  if (nAudioLabel) {
+    nAudioLabel.textContent = nativePicker.tab === 'monitors' ? 'Som do PC (sem eco)' : 'Só o som do app';
+  }
   const grid = $('sd-sources');
   grid.classList.toggle('monitors', nativePicker.tab === 'monitors');
-  if (!nativePicker.selected && filtered.length) nativePicker.selected = filtered[0];
+  if (!filtered.some((s) => s.id === nativePicker.selected?.id)) {
+    nativePicker.selected = filtered[0] ?? null;
+  }
+  $('sd-go').disabled = !nativePicker.selected;
+  if (!filtered.length) {
+    grid.replaceChildren(el(
+      'p',
+      'sh-empty',
+      q ? 'Nenhuma fonte encontrada para essa busca.' : 'Nenhum aplicativo aberto. Troque para a aba Telas.',
+    ));
+    return;
+  }
   grid.replaceChildren(...filtered.map((src) => {
     const btn = el('button', 'sh-source');
     btn.type = 'button';
@@ -415,70 +443,55 @@ function renderNativeSources() {
     const meta = el('span', 'sh-source-meta');
     meta.append(el('strong', null, src.name || 'Fonte'));
     if (src.primary) meta.append(el('span', 'tag', 'principal'));
-    if (src.width && src.height) meta.append(el('span', 'mono', `${src.width} × ${src.height}`));
+    if (src.width && src.height) meta.append(el('span', 'mono', `${src.width}×${src.height}`));
     btn.append(thumb, meta);
     btn.onclick = () => {
       nativePicker.selected = src;
       renderNativeSources();
     };
-    return btn;
-  }));
-}
-
-function renderNativeStep2() {
-  const src = nativePicker.selected;
-  $('sd-picked-name').textContent = src?.name || 'Tela principal';
-  $('sd-picked-sub').textContent = [
-    src?.kind === 'window' ? 'janela' : 'tela',
-    src?.width && src?.height ? `${src.width} × ${src.height}` : 'GPU',
-  ].join(' · ');
-  const pbox = $('sd-preview-box');
-  pbox.replaceChildren();
-  if (src?.thumbnail) {
-    const img = el('img');
-    img.src = src.thumbnail;
-    img.alt = '';
-    pbox.append(img);
-  } else {
-    pbox.textContent = src?.name || 'Tela principal';
-  }
-  const audioModes = [
-    ...(src?.kind === 'window' ? [{ id: 'app', title: `Só o som do ${src.name}`, sub: 'Música do Spotify e notificações ficam de fora.' }] : []),
-    { id: 'system', title: 'Todo o som do PC', sub: 'Inclui tudo o que toca no seu computador.' },
-    { id: 'none', title: 'Sem som', sub: 'Só a imagem.' },
-  ];
-  if (!audioModes.some((m) => m.id === nativePicker.audioMode)) nativePicker.audioMode = audioModes[0].id;
-  $('sd-native-audio').replaceChildren(...audioModes.map((m) => {
-    const b = el('button', 'sh-radio-card');
-    b.type = 'button';
-    b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(nativePicker.audioMode === m.id));
-    const head = el('span', 'sh-rc-head');
-    head.append(el('span', 'sh-dot'), m.title);
-    b.append(head, el('span', 'sh-rc-sub', m.sub));
-    b.onclick = () => {
-      nativePicker.audioMode = m.id;
-      renderNativeStep2();
+    btn.ondblclick = () => {
+      nativePicker.selected = src;
+      confirmNativePickerChoice();
     };
-    return b;
+    return btn;
   }));
 }
 
 function renderShareDialogMode() {
   const live = isSharing();
-  const inNativeTwoStep = !live && nativePicker.available && useNativeShareNow();
+  const inNativePicker = nativePicker.available && (
+    (!live && useNativeShareNow()) || (live && nativeShare.active && nativePicker.switching)
+  );
   const nativeSelected = !live && useNativeShareNow();
   const totalPeople = peers.size + 1;
   $('sd-room-name').textContent = typeof displayRoomName === 'function' ? displayRoomName(roomId) : roomId;
   $('sd-room-count').textContent = totalPeople === 1 ? '1 pessoa' : `${totalPeople} pessoas`;
 
-  $('sd-native-tabs').hidden = !(inNativeTwoStep && nativePicker.step === 1);
-  $('sd-web-body').hidden = inNativeTwoStep;
-  $('sd-native-step1').hidden = !(inNativeTwoStep && nativePicker.step === 1);
-  $('sd-native-step2').hidden = !(inNativeTwoStep && nativePicker.step === 2);
-  $('sd-step').hidden = !inNativeTwoStep;
+  $('sd-native-tabs').hidden = !inNativePicker;
+  $('sd-native-body').hidden = !inNativePicker;
+  $('sd-web-body').hidden = inNativePicker;
+  $('sd-step').hidden = true;
+  $('sd-web-fallback').hidden = true;
+  $('sd-dest').hidden = false;
+  $('sd-go').disabled = false;
+  shareDialog.classList.toggle('compact', live && !inNativePicker);
 
-  if (live) {
+  if (inNativePicker) {
+    const switching = live && nativePicker.switching;
+    $('sd-title').textContent = switching ? 'Trocar tela' : 'Compartilhar tela';
+    $('sd-subtitle').textContent = switching
+      ? 'Escolha o novo aplicativo ou tela. Vídeo e áudio trocam na hora sem derrubar a live.'
+      : 'Escolha um aplicativo ou tela para transmitir direto pela placa de vídeo.';
+    const nAudioRow = $('sd-n-audio-row');
+    if (nAudioRow) nAudioRow.hidden = switching;
+    const nAudio = $('sd-n-audio');
+    if (nAudio) nAudio.checked = wantShareAudio;
+    $('sd-cancel').hidden = false;
+    $('sd-cancel').textContent = 'Cancelar';
+    $('sd-live-dot').hidden = switching;
+    $('sd-go-label').textContent = switching ? 'Trocar agora' : 'Ao vivo';
+    renderNativeSources();
+  } else if (live) {
     $('sd-title').textContent = 'Qualidade da transmissão';
     $('sd-subtitle').textContent = 'Mudanças valem na hora, sem interromper quem está assistindo.';
     $('sd-surfaces').hidden = true;
@@ -488,38 +501,30 @@ function renderShareDialogMode() {
     $('sd-cancel').hidden = true;
     $('sd-live-dot').hidden = true;
     $('sd-go-label').textContent = 'Pronto';
-  } else if (inNativeTwoStep) {
-    $('sd-step').textContent = `${nativePicker.step} de 2`;
-    if (nativePicker.step === 1) {
-      $('sd-title').textContent = 'Compartilhar tela';
-      $('sd-subtitle').textContent = 'Escolha o que a galera vai ver. Nada é transmitido até você apertar Ao vivo.';
-      $('sd-cancel').hidden = false;
-      $('sd-cancel').textContent = 'Cancelar';
-      $('sd-live-dot').hidden = true;
-      $('sd-go-label').textContent = 'Próximo';
-      renderNativeSources();
-    } else {
-      $('sd-title').textContent = `Transmitir ${nativePicker.selected?.name || 'tela'}`;
-      $('sd-subtitle').textContent = 'Confira o som e a qualidade antes de ir ao vivo.';
-      $('sd-cancel').hidden = false;
-      $('sd-cancel').textContent = 'Voltar';
-      $('sd-live-dot').hidden = false;
-      $('sd-go-label').textContent = 'Ao vivo';
-      renderNativeStep2();
-    }
   } else {
+    const isDesktopApp = !!nativeDesktop;
+    if (isDesktopApp && selectedSurface === 'browser') selectedSurface = 'window';
     $('sd-title').textContent = 'Compartilhar tela';
     $('sd-subtitle').textContent = nativeSelected
       ? 'Captura direta na placa de vídeo (tela principal).'
-      : 'Primeiro diga o que vai mostrar. Depois o navegador abre a lista dele já na opção certa.';
+      : isDesktopApp
+        ? 'Escolha janela ou tela inteira. Para mandar som, ligue também a chavinha de áudio na próxima janela.'
+        : 'Primeiro diga o que vai mostrar. Depois o navegador abre a lista dele já na opção certa.';
     $('sd-surfaces').hidden = nativeSelected;
+    $('sd-surfaces').classList.toggle('two-cols', isDesktopApp);
     $('sd-audio-sec').hidden = false;
     $('sd-config-grid').classList.remove('single');
     $('sd-native-row').hidden = !nativeShare.supported;
-    $('sd-native').checked = wantNativeShare;
+    $('sd-native').checked = useNativeShareNow();
     $('sd-audio-row').hidden = nativeSelected;
     $('sd-audio').checked = wantShareAudio;
-    $('sd-app-banner').hidden = !!nativeDesktop;
+    const audioHint = $('sd-audio-hint');
+    if (audioHint) {
+      audioHint.textContent = selectedSurface === 'browser'
+        ? 'Só o som da aba escolhida vai para a call (sem eco). Na próxima tela, confira se o áudio da guia está ligado.'
+        : 'Na próxima janela, ligue a chavinha "Compartilhar também o áudio" lá embaixo antes de clicar em Compartilhar.';
+    }
+    $('sd-app-banner').hidden = isDesktopApp;
     $('sd-cancel').hidden = false;
     $('sd-cancel').textContent = 'Cancelar';
     $('sd-live-dot').hidden = !nativeSelected;
@@ -527,6 +532,7 @@ function renderShareDialogMode() {
       ? 'Ao vivo'
       : (SURFACE_CTA[selectedSurface] || 'Escolher a tela');
     for (const btn of $('sd-surfaces').querySelectorAll('.sh-surface')) {
+      btn.hidden = isDesktopApp && btn.dataset.surface === 'browser';
       btn.setAttribute('aria-checked', String(btn.dataset.surface === selectedSurface));
     }
   }
@@ -575,24 +581,37 @@ function renderQualityPicker() {
   $('q-cost').classList.toggle('warn', heavy);
 }
 
-async function openShareDialog() {
+async function openShareDialog(opts = {}) {
   if (shareDialog.open) return;
   if (typeof closeSettings === 'function' && $('settings')?.open) closeSettings();
   setQualityPicker(false);
-  nativePicker.step = 1;
+  nativePicker.switching = !!opts.switchNative;
   nativePicker.query = '';
   if ($('sd-search')) $('sd-search').value = '';
-  if (!isSharing() && nativeDesktop && useNativeShareNow()) {
+  const wantList = nativeDesktop && (
+    (!isSharing() && useNativeShareNow())
+    || (nativePicker.switching && nativeShare.active)
+  );
+  if (wantList) {
     try {
       const list = await nativeDesktop.invoke('native_share_list_sources');
       if (list && (Array.isArray(list.windows) || Array.isArray(list.monitors))) {
         nativePicker.available = true;
         nativePicker.sources = { windows: list.windows || [], monitors: list.monitors || [] };
-        nativePicker.tab = nativePicker.sources.windows.length ? 'windows' : 'monitors';
-        nativePicker.selected = (nativePicker.tab === 'windows' ? nativePicker.sources.windows : nativePicker.sources.monitors)[0] ?? null;
+        const prevId = nativePicker.selected?.id;
+        const all = [...nativePicker.sources.windows, ...nativePicker.sources.monitors];
+        const kept = prevId ? all.find((s) => s.id === prevId) : null;
+        if (kept) {
+          nativePicker.tab = kept.kind === 'monitor' ? 'monitors' : 'windows';
+          nativePicker.selected = kept;
+        } else {
+          nativePicker.tab = nativePicker.sources.windows.length ? 'windows' : 'monitors';
+          nativePicker.selected = (nativePicker.tab === 'windows' ? nativePicker.sources.windows : nativePicker.sources.monitors)[0] ?? null;
+        }
       }
     } catch {
       nativePicker.available = false;
+      nativePicker.switching = false;
     }
   }
   renderShareDialogMode();
@@ -610,37 +629,43 @@ for (const btn of $('sd-surfaces').querySelectorAll('.sh-surface')) {
 $('sd-tab-windows').onclick = () => { nativePicker.tab = 'windows'; nativePicker.selected = null; renderNativeSources(); };
 $('sd-tab-monitors').onclick = () => { nativePicker.tab = 'monitors'; nativePicker.selected = null; renderNativeSources(); };
 $('sd-search').oninput = () => { nativePicker.query = $('sd-search').value; renderNativeSources(); };
-$('sd-picked-change').onclick = () => { nativePicker.step = 1; renderShareDialogMode(); };
-$('sd-close').onclick = () => shareDialog.close();
-$('sd-cancel').onclick = () => {
-  if (!isSharing() && nativePicker.available && useNativeShareNow() && nativePicker.step === 2) {
-    nativePicker.step = 1;
-    renderShareDialogMode();
-    return;
-  }
+$('sd-close').onclick = () => { nativePicker.switching = false; shareDialog.close(); };
+$('sd-cancel').onclick = () => { nativePicker.switching = false; shareDialog.close(); };
+$('sd-web-fallback').onclick = () => {
+  nativePicker.switching = false;
   shareDialog.close();
+  // Synchronous with user click so getDisplayMedia() keeps activation.
+  startShare();
 };
 $('sd-native').onchange = () => {
-  wantNativeShare = $('sd-native').checked;
-  save('nativeShare', wantNativeShare ? 'on' : '');
+  nativeSharePref = $('sd-native').checked ? 'on' : 'off';
+  save('nativeShare', nativeSharePref);
   renderShareDialogMode();
 };
 window.addEventListener('native-share-pref-changed', () => {
-  wantNativeShare = load('nativeShare') === 'on';
+  nativeSharePref = load('nativeShare');
   if (shareDialog.open) renderShareDialogMode();
 });
 $('sd-audio').onchange = () => {
   wantShareAudio = $('sd-audio').checked;
   save('shareAudio', wantShareAudio ? '' : '0');
 };
+if ($('sd-n-audio')) {
+  $('sd-n-audio').onchange = () => {
+    wantShareAudio = $('sd-n-audio').checked;
+    save('shareAudio', wantShareAudio ? '' : '0');
+  };
+}
 $('sd-go').onclick = () => {
   const live = isSharing();
-  if (!live && nativePicker.available && useNativeShareNow() && nativePicker.step === 1) {
-    if (!nativePicker.selected) return;
-    nativePicker.step = 2;
-    renderShareDialogMode();
+  const inNativePicker = nativePicker.available && (
+    (!live && useNativeShareNow()) || (live && nativeShare.active && nativePicker.switching)
+  );
+  if (inNativePicker) {
+    confirmNativePickerChoice();
     return;
   }
+  nativePicker.switching = false;
   shareDialog.close();
   // Keep startShare() synchronous with this click so getDisplayMedia() has user activation.
   if (!live) {
@@ -985,7 +1010,20 @@ function removePeer(id) {
 
 // ---------- compartilhar / parar / sair ----------
 
-shareBtn.onclick = () => (isSharing() ? stopShare() : openShareDialog());
+shareBtn.onclick = () => {
+  if (isSharing()) {
+    stopShare();
+    return;
+  }
+  if (useNativeShareNow()) {
+    if (nativePicker.available) openShareDialog();
+    else startNativeShare();
+    return;
+  }
+  // 1-click straight into the browser/OS picker (no redundant modal or double audio switch).
+  // Quality/FPS lives in the dock pill before sharing and in the Ao vivo pill while sharing.
+  startShare();
+};
 
 // What is shared also brings its sound when the browser allows it:
 // - Tabs (`displaySurface: 'browser'`) are natively isolated to that tab.
@@ -1016,13 +1054,21 @@ function isSameBrowserWindow(label) {
   if (!label) return false;
   const low = label.toLowerCase();
   if (low.includes('cpx call')) return true;
+  // In the Windows Tauri app (WebView2), the app runs in its own process, so
+  // sharing Chrome/Edge/Brave/games is always a completely separate process.
+  if (nativeDesktop) return false;
   const ua = navigator.userAgent.toLowerCase();
-  if (ua.includes('edg/') && low.includes('edge')) return true;
-  if (ua.includes('firefox') && low.includes('firefox')) return true;
-  if (ua.includes('opr/') && low.includes('opera')) return true;
-  if (ua.includes('vivaldi') && low.includes('vivaldi')) return true;
-  if (navigator.brave && low.includes('brave')) return true;
-  if (ua.includes('chrome') && (low.includes('chrome') || low.includes('brave') || low.includes('chromium'))) return true;
+  const isEdge = ua.includes('edg/');
+  const isOpera = ua.includes('opr/');
+  const isVivaldi = ua.includes('vivaldi');
+  const isBrave = !!navigator.brave;
+  const isFirefox = ua.includes('firefox');
+  if (isEdge) return low.includes('edge');
+  if (isFirefox) return low.includes('firefox');
+  if (isOpera) return low.includes('opera');
+  if (isVivaldi) return low.includes('vivaldi');
+  if (isBrave) return low.includes('brave');
+  if (ua.includes('chrome')) return low.includes('chrome') || low.includes('chromium');
   return false;
 }
 
@@ -1123,24 +1169,23 @@ async function getDisplay(options) {
   return stream;
 }
 
-async function captureScreen(allowSystemAudio = selectedSurface === 'monitor') {
-  const video = captureConstraints(true);
+async function captureScreen() {
+  const video = captureConstraints(false);
   const base = {
     video,
     selfBrowserSurface: 'exclude', // never allow picking the CPX Call tab itself
     surfaceSwitching: 'include',
     preferCurrentTab: false,
   };
-  if (!wantShareAudio) return getDisplay({ ...base, audio: false });
   try {
-    // windowAudio: 'window' requests per-window isolated audio (Chrome 132+).
-    // systemAudio is only enabled when the user explicitly chose Full Screen
-    // (or is switching live), never sneaking system loopback into Window/Tab picks.
+    // Always offer audio in the picker: windowAudio: 'window' isolates per-app audio
+    // on Chromium 132+, tab audio is natively isolated, and full-screen system audio
+    // uses restrictOwnAudio + our Anti-Loopback Guard so call voices never echo.
     return await getDisplay({
       ...base,
       audio: SHARE_AUDIO,
       windowAudio: 'window',
-      systemAudio: allowSystemAudio ? 'include' : 'exclude',
+      systemAudio: 'include',
     });
   } catch (err) {
     if (err.name === 'NotAllowedError' || err.name === 'AbortError') throw err; // picker cancelled
@@ -1149,7 +1194,7 @@ async function captureScreen(allowSystemAudio = selectedSurface === 'monitor') {
     } catch (err2) {
       if (err2.name === 'NotAllowedError' || err2.name === 'AbortError') throw err2;
       // A browser that rejects audio capture outright: share without sound.
-      return getDisplay({ video: captureConstraints(false), audio: false });
+      return getDisplay({ video, audio: false });
     }
   }
 }
@@ -1194,19 +1239,19 @@ async function adoptShareTracks(stream) {
   localTrack.onended = stopShare; // the browser's own "stop sharing" bar
 }
 
-const NO_SOUND_TIP = 'Compartilhando sem som. Para som isolado sem eco da call, compartilhe uma Aba ou uma Janela (Chrome/Edge atualizado), ou Tela inteira com áudio do sistema.';
+const NO_SOUND_TIP = 'Sem som: na janela de escolha, ative a chavinha "Compartilhar também o áudio" antes de clicar em Compartilhar. Clique em "Trocar" para ativar.';
 const ANTI_ECHO_TIP = 'Proteção anti-eco ativada: o som da tela silencia automaticamente enquanto alguém fala na call para ninguém se escutar. Para som 100% isolado, compartilhe a janela do jogo ou a aba.';
 
 async function startShare() {
   let stream;
   try {
-    stream = await captureScreen(selectedSurface === 'monitor');
+    stream = await captureScreen();
   } catch {
     return; // usuário cancelou a escolha
   }
   await adoptShareTracks(stream);
-  if (wantShareAudio && !localAudio) toast(NO_SOUND_TIP, 9000);
-  else if (localAudio && !shareAudioIsolated) toast(ANTI_ECHO_TIP, 9000);
+  if (!localAudio) toast(NO_SOUND_TIP, 9000);
+  else if (!shareAudioIsolated) toast(ANTI_ECHO_TIP, 9000);
   setPreview(previewOn);
   retuneCamera(); // the camera steps down while you share
   lastShareInfo = JSON.stringify(shareInfo());
@@ -1220,11 +1265,15 @@ async function startShare() {
 // there (no black frame). Cancelling the picker keeps the current screen.
 let switchingShare = false;
 async function switchShare() {
+  if (nativeShare.active && nativePicker.available) {
+    openShareDialog({ switchNative: true });
+    return;
+  }
   if (!localTrack || switchingShare) return;
   switchingShare = true;
   let stream;
   try {
-    stream = await captureScreen(true);
+    stream = await captureScreen();
   } catch {
     return; // cancelled: the current screen goes on
   } finally {
@@ -1251,6 +1300,17 @@ async function switchShare() {
   refresh();
 }
 function toggleShareAudioLive() {
+  if (nativeShare.active) {
+    if (!nativeShare.audio) {
+      toast('Essa transmissão começou sem som. Pare e inicie novamente com a chavinha de som ligada.', 6000);
+      return;
+    }
+    nativeShare.audioMuted = !nativeShare.audioMuted;
+    nativeDesktop?.invoke('native_share_set_audio_muted', { muted: nativeShare.audioMuted }).catch(() => {});
+    broadcastShareInfo();
+    refresh();
+    return;
+  }
   if (!localAudio) {
     toast(NO_SOUND_TIP, 7000);
     return;
@@ -1318,11 +1378,14 @@ function nativeTurnServers() {
   return turns;
 }
 
-function nativeShareOptions() {
+function nativeShareOptions(sourceOverride) {
   const caps = currentCaps();
   const maxBitrate = qualityBitrate(caps.maxHeight, caps.fps);
   const minBitrate = Math.min(400_000, Math.round(maxBitrate / 3));
+  const src = sourceOverride ?? nativePicker.selected;
   return {
+    ...(src?.id ? { sourceId: src.id } : {}),
+    audio: wantShareAudio,
     height: caps.maxHeight,
     fps: caps.fps,
     bitrate: maxBitrate,
@@ -1404,8 +1467,13 @@ async function startNativeShare() {
     nativeShare.encoder = info?.encoder || '';
     nativeShare.width = info?.width || 0;
     nativeShare.height = info?.height || 0;
+    nativeShare.audio = !!info?.audio;
+    nativeShare.audioMuted = false;
     nativeShare.viewers.clear();
     nativeShare.unsupported.clear();
+    if (wantShareAudio && !nativeShare.audio && info?.audioError) {
+      toast(`Compartilhando sem som (${info.audioError}).`, 7000);
+    }
     retuneCamera();
     lastShareInfo = JSON.stringify(shareInfo());
     peers.forEach((peer) => send(peer.id, shareInfo()));
@@ -1417,20 +1485,28 @@ async function startNativeShare() {
   }
 }
 
-async function updateNativeShareQuality() {
+async function updateNativeShareQuality(sourceOverride) {
   if (!nativeShare.active || !nativeDesktop) return;
   try {
-    const info = await nativeDesktop.invoke('native_share_update_quality', { options: nativeShareOptions() });
+    const info = await nativeDesktop.invoke('native_share_update_quality', { options: nativeShareOptions(sourceOverride) });
     if (!nativeShare.active) return;
     if (info?.encoder) nativeShare.encoder = info.encoder;
     if (info?.width) nativeShare.width = info.width;
     if (info?.height) nativeShare.height = info.height;
+    if (typeof info?.audio === 'boolean') nativeShare.audio = info.audio;
     broadcastShareInfo();
     refresh();
   } catch (err) {
     console.warn('native quality', err);
-    toast(`Não deu para mudar a qualidade na captura nativa (${err}).`, 5000);
+    toast(`Não deu para atualizar a captura nativa (${err}).`, 5000);
   }
+}
+
+async function switchNativeShare(source) {
+  if (!nativeShare.active || !nativeDesktop || !source) return;
+  nativePicker.selected = source;
+  await updateNativeShareQuality(source);
+  toast(`Transmitindo ${source.name || 'nova tela'}.`, 2500);
 }
 
 function stopNativeShare() {
@@ -1441,6 +1517,8 @@ function stopNativeShare() {
   nativeShare.encoder = '';
   nativeShare.width = 0;
   nativeShare.height = 0;
+  nativeShare.audio = false;
+  nativeShare.audioMuted = false;
   nativeShare.viewers.clear();
   nativeShare.unsupported.clear();
   nativeDesktop?.invoke('native_share_stop').catch(() => {});
@@ -1462,6 +1540,11 @@ if (nativeDesktop) {
     nativeShare.supported = true;
     if (myId !== null) shareBtn.disabled = false;
     if (shareDialog.open) renderShareDialogMode();
+    nativeDesktop.invoke('native_share_list_sources').then((list) => {
+      if (list && (Array.isArray(list.windows) || Array.isArray(list.monitors))) {
+        nativePicker.available = true;
+      }
+    }).catch(() => {});
   }).catch(() => {}); // app older than native sharing support
   window.addEventListener('pagehide', () => {
     if (nativeShare.active) nativeDesktop.invoke('native_share_stop').catch(() => {});

@@ -825,10 +825,13 @@ function refresh() {
       : localShareStats.height || (capturedH > 0 ? Math.min(caps.maxHeight, capturedH) : caps.maxHeight);
     const liveFps = localShareStats.fps || caps.fps;
     $('lp-title').textContent = sharedSourceLabel();
+    const nativeAudioLabel = nativeShare.audio
+      ? (nativeShare.audioMuted ? 'GPU · som silenciado' : 'GPU · som isolado')
+      : 'GPU · sem som';
     $('lp-sub').textContent = [
       `${liveH}p`,
       `${liveFps} fps`,
-      nativeShare.active ? 'GPU · sem som' : audioLabel,
+      nativeShare.active ? nativeAudioLabel : audioLabel,
     ].join(' · ');
     $('lp-viewers').hidden = watchingMe.length === 0;
     $('lp-faces').replaceChildren(...watchingMe.slice(0, 3).map((p) => {
@@ -837,19 +840,23 @@ function refresh() {
       return av;
     }));
     $('lp-viewers-text').textContent = `${watchingMe.length} assistindo`;
-    $('lp-switch').hidden = nativeShare.active;
+    $('lp-switch').hidden = nativeShare.active && !nativePicker.available;
     const lpAudio = $('lp-audio');
-    const soundActive = !nativeShare.active && !!localAudio && localAudio.enabled;
-    lpAudio.hidden = nativeShare.active;
+    const soundActive = nativeShare.active
+      ? (nativeShare.audio && !nativeShare.audioMuted)
+      : (!!localAudio && localAudio.enabled);
+    lpAudio.hidden = nativeShare.active && !nativeShare.audio;
     lpAudio.innerHTML = soundActive ? PLAYER_ICONS.volOn : PLAYER_ICONS.volOff;
     lpAudio.setAttribute('aria-pressed', String(!soundActive));
-    lpAudio.title = !localAudio
-      ? 'Transmitindo sem som (troque para tela inteira, janela ou aba com áudio)'
-      : soundActive
-        ? shareAudioIsolated
-          ? 'Silenciar som da transmissão'
-          : 'Silenciar som da transmissão (anti-eco ativo: silencia quando falam na call)'
-        : 'Voltar som da transmissão';
+    lpAudio.title = nativeShare.active
+      ? (soundActive ? 'Silenciar som da transmissão' : 'Voltar som da transmissão')
+      : !localAudio
+        ? 'Transmitindo sem som (troque para tela inteira, janela ou aba com áudio)'
+        : soundActive
+          ? shareAudioIsolated
+            ? 'Silenciar som da transmissão'
+            : 'Silenciar som da transmissão (anti-eco ativo: silencia quando falam na call)'
+          : 'Voltar som da transmissão';
   }
   const pausedBar = $('share-paused');
   pausedBar.hidden = !sharing || !sharePaused;

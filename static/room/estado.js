@@ -28,6 +28,8 @@ const nativeShare = {
   encoder: '',
   width: 0,
   height: 0,
+  audio: false,
+  audioMuted: false,
   viewers: new Set(),
   unsupported: new Set(),
 };

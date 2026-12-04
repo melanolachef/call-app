@@ -4,7 +4,9 @@
 //! a channel and are applied between frames.
 
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::mem::ManuallyDrop;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -15,10 +17,10 @@ use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{MonitorFromPoint, HMONITOR, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
@@ -27,7 +29,13 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
 use super::gpu::{create_device, Converter, Encoder};
-use super::{h264, rtp_time, AccessUnit, Config, Stats, KEYFRAME_MIN_GAP};
+use super::{h264, rtp_time, AccessUnit, CaptureTarget, Config, Stats, KEYFRAME_MIN_GAP};
+
+// `IDirect3DDevice` wraps a multithread-protected D3D11 device; only accessed
+// from the frame-pool callback under the converter mutex.
+struct SendWinrtDevice(IDirect3DDevice);
+unsafe impl Send for SendWinrtDevice {}
+unsafe impl Sync for SendWinrtDevice {}
 
 enum Command {
     Keyframe,
@@ -149,6 +157,25 @@ impl Drop for Sharer {
     }
 }
 
+fn create_capture_item(target: CaptureTarget) -> windows::core::Result<GraphicsCaptureItem> {
+    let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+    unsafe {
+        match target {
+            CaptureTarget::Window(raw) => interop.CreateForWindow(HWND(raw as *mut c_void)),
+            CaptureTarget::Monitor(raw) => interop
+                .CreateForMonitor(HMONITOR(raw as *mut c_void))
+                .or_else(|_| {
+                    let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+                    interop.CreateForMonitor(primary)
+                }),
+            CaptureTarget::PrimaryMonitor => {
+                let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+                interop.CreateForMonitor(primary)
+            }
+        }
+    }
+}
+
 fn run(
     mut config: Config,
     inbox: Receiver<Command>,
@@ -161,16 +188,12 @@ fn run(
             MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
         }
         let gpu = create_device()?;
-        let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
-        let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-        let item: GraphicsCaptureItem = unsafe { interop.CreateForMonitor(monitor)? };
+        let item = create_capture_item(config.target)?;
         let size = item.Size()?;
+        let src_w = size.Width.max(2) as u32;
+        let src_h = size.Height.max(2) as u32;
         if config.width == 0 {
-            let (w, h) = super::fit_dimensions(
-                size.Width.max(0) as u32,
-                size.Height.max(0) as u32,
-                config.height,
-            );
+            let (w, h) = super::fit_dimensions(src_w, src_h, config.height);
             config.width = w;
             config.height = h;
         }
@@ -187,10 +210,19 @@ fn run(
         let _ = session.SetIsBorderRequired(false); // newer Windows builds; best effort
         let _ = session.SetIsCursorCaptureEnabled(true);
         let encoder = Encoder::new(&gpu, &config)?;
-        let converter = Converter::new(&gpu, size.Width as u32, size.Height as u32, &config)?;
-        Ok((gpu, pool, session, encoder, converter))
+        let converter = Converter::new(&gpu, src_w, src_h, &config)?;
+        Ok((
+            gpu,
+            item,
+            size,
+            winrt_device,
+            pool,
+            session,
+            encoder,
+            converter,
+        ))
     })();
-    let (_gpu, pool, session, encoder, converter) = match setup {
+    let (_gpu, item, initial_size, winrt_device, pool, session, encoder, converter) = match setup {
         Ok(parts) => parts,
         Err(err) => {
             let message = format!("não deu para começar a captura: {}", err.message());
@@ -198,6 +230,16 @@ fn run(
             return Err(message);
         }
     };
+
+    let item_closed = Arc::new(AtomicBool::new(false));
+    {
+        let item_closed = item_closed.clone();
+        let closed_handler = TypedEventHandler::new(move |_: Ref<GraphicsCaptureItem>, _| {
+            item_closed.store(true, Ordering::Relaxed);
+            Ok(())
+        });
+        let _ = item.Closed(&closed_handler);
+    }
 
     let stats = Arc::new(Mutex::new(Stats {
         encoder: encoder.name.clone(),
@@ -210,12 +252,43 @@ fn run(
     let (frames_tx, frames) = sync_channel::<usize>(1);
     let interval = Duration::from_micros(1_000_000 / config.fps.max(1) as u64);
     let last_capture = Arc::new(Mutex::new(Instant::now() - interval));
+    let last_size = Arc::new(Mutex::new(initial_size));
+    let winrt_device = Arc::new(SendWinrtDevice(winrt_device));
     {
-        let (stats, converter, last_capture) =
-            (stats.clone(), converter.clone(), last_capture.clone());
+        let (stats, converter, last_capture, last_size, winrt_device) = (
+            stats.clone(),
+            converter.clone(),
+            last_capture.clone(),
+            last_size.clone(),
+            winrt_device.clone(),
+        );
         let handler = TypedEventHandler::new(move |pool: Ref<Direct3D11CaptureFramePool>, _| {
             let pool = pool.ok()?;
             let frame = pool.TryGetNextFrame()?;
+            if let Ok(content_size) = frame.ContentSize() {
+                if content_size.Width > 1 && content_size.Height > 1 {
+                    let mut prev = last_size.lock().unwrap();
+                    if content_size.Width != prev.Width || content_size.Height != prev.Height {
+                        *prev = content_size;
+                        let mut conv = converter.lock().unwrap();
+                        if pool
+                            .Recreate(
+                                &winrt_device.0,
+                                DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                                2,
+                                content_size,
+                            )
+                            .is_ok()
+                        {
+                            let _ = conv.resize_input(
+                                content_size.Width as u32,
+                                content_size.Height as u32,
+                            );
+                        }
+                        return Ok(());
+                    }
+                }
+            }
             let now = Instant::now();
             {
                 let mut last = last_capture.lock().unwrap();
@@ -262,6 +335,9 @@ fn run(
     let mut keyframe_wanted = false;
     let result = (|| -> windows::core::Result<()> {
         loop {
+            if item_closed.load(Ordering::Relaxed) {
+                return Ok(());
+            }
             // Commands between frames.
             loop {
                 match inbox.try_recv() {
