@@ -477,6 +477,7 @@ function renderShareDialogMode() {
   $('sd-native-step1').hidden = !(inNativeTwoStep && nativePicker.step === 1);
   $('sd-native-step2').hidden = !(inNativeTwoStep && nativePicker.step === 2);
   $('sd-step').hidden = !inNativeTwoStep;
+  shareDialog.classList.toggle('compact', live);
 
   if (live) {
     $('sd-title').textContent = 'Qualidade da transmissão';
@@ -997,7 +998,20 @@ function removePeer(id) {
 
 // ---------- compartilhar / parar / sair ----------
 
-shareBtn.onclick = () => (isSharing() ? stopShare() : openShareDialog());
+shareBtn.onclick = () => {
+  if (isSharing()) {
+    stopShare();
+    return;
+  }
+  if (useNativeShareNow()) {
+    if (nativePicker.available) openShareDialog();
+    else startNativeShare();
+    return;
+  }
+  // 1-click straight into the browser/OS picker (no redundant modal or double audio switch).
+  // Quality/FPS lives in the dock pill before sharing and in the Ao vivo pill while sharing.
+  startShare();
+};
 
 // What is shared also brings its sound when the browser allows it:
 // - Tabs (`displaySurface: 'browser'`) are natively isolated to that tab.
@@ -1143,24 +1157,23 @@ async function getDisplay(options) {
   return stream;
 }
 
-async function captureScreen(allowSystemAudio = selectedSurface === 'monitor') {
-  const video = captureConstraints(true);
+async function captureScreen() {
+  const video = captureConstraints(false);
   const base = {
     video,
     selfBrowserSurface: 'exclude', // never allow picking the CPX Call tab itself
     surfaceSwitching: 'include',
     preferCurrentTab: false,
   };
-  if (!wantShareAudio) return getDisplay({ ...base, audio: false });
   try {
-    // windowAudio: 'window' requests per-window isolated audio (Chrome 132+).
-    // systemAudio is only enabled when the user explicitly chose Full Screen
-    // (or is switching live), never sneaking system loopback into Window/Tab picks.
+    // Always offer audio in the picker: windowAudio: 'window' isolates per-app audio
+    // on Chromium 132+, tab audio is natively isolated, and full-screen system audio
+    // uses restrictOwnAudio + our Anti-Loopback Guard so call voices never echo.
     return await getDisplay({
       ...base,
       audio: SHARE_AUDIO,
       windowAudio: 'window',
-      systemAudio: allowSystemAudio ? 'include' : 'exclude',
+      systemAudio: 'include',
     });
   } catch (err) {
     if (err.name === 'NotAllowedError' || err.name === 'AbortError') throw err; // picker cancelled
@@ -1169,7 +1182,7 @@ async function captureScreen(allowSystemAudio = selectedSurface === 'monitor') {
     } catch (err2) {
       if (err2.name === 'NotAllowedError' || err2.name === 'AbortError') throw err2;
       // A browser that rejects audio capture outright: share without sound.
-      return getDisplay({ video: captureConstraints(false), audio: false });
+      return getDisplay({ video, audio: false });
     }
   }
 }
@@ -1220,13 +1233,13 @@ const ANTI_ECHO_TIP = 'Proteção anti-eco ativada: o som da tela silencia autom
 async function startShare() {
   let stream;
   try {
-    stream = await captureScreen(selectedSurface === 'monitor');
+    stream = await captureScreen();
   } catch {
     return; // usuário cancelou a escolha
   }
   await adoptShareTracks(stream);
-  if (wantShareAudio && !localAudio) toast(NO_SOUND_TIP, 9000);
-  else if (localAudio && !shareAudioIsolated) toast(ANTI_ECHO_TIP, 9000);
+  if (!localAudio) toast(NO_SOUND_TIP, 9000);
+  else if (!shareAudioIsolated) toast(ANTI_ECHO_TIP, 9000);
   setPreview(previewOn);
   retuneCamera(); // the camera steps down while you share
   lastShareInfo = JSON.stringify(shareInfo());
@@ -1244,7 +1257,7 @@ async function switchShare() {
   switchingShare = true;
   let stream;
   try {
-    stream = await captureScreen(true);
+    stream = await captureScreen();
   } catch {
     return; // cancelled: the current screen goes on
   } finally {
@@ -1482,6 +1495,11 @@ if (nativeDesktop) {
     nativeShare.supported = true;
     if (myId !== null) shareBtn.disabled = false;
     if (shareDialog.open) renderShareDialogMode();
+    nativeDesktop.invoke('native_share_list_sources').then((list) => {
+      if (list && (Array.isArray(list.windows) || Array.isArray(list.monitors))) {
+        nativePicker.available = true;
+      }
+    }).catch(() => {});
   }).catch(() => {}); // app older than native sharing support
   window.addEventListener('pagehide', () => {
     if (nativeShare.active) nativeDesktop.invoke('native_share_stop').catch(() => {});
