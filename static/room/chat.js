@@ -41,6 +41,8 @@ function updateUnread() {
   $('tab-badge').textContent = String(unread);
   $('unfold-badge').hidden = unread === 0;
   $('unfold-badge').textContent = String(unread);
+  $('chat-toggle').setAttribute('aria-pressed', String(chatVisible()));
+  $('chat-toggle').setAttribute('aria-label', chatVisible() ? 'Esconder chat' : 'Mostrar chat');
   document.title = unread ? `(${unread}) CPX Call` : 'CPX Call';
 }
 
@@ -163,6 +165,7 @@ function setChatShown(shown) {
 $('chat-toggle').onclick = () => setChatShown(!chatVisible() || (mobile.matches && !document.body.classList.contains('chat-open')));
 $('chat-close').onclick = () => setChatShown(false);
 document.body.classList.toggle('chat-collapsed', load('chat-collapsed') === '1');
+updateUnread();
 wide.addEventListener('change', updateUnread);
 document.addEventListener('visibilitychange', updateUnread);
 mobile.addEventListener('change', updateUnread);
@@ -182,7 +185,7 @@ function goToLobby() {
   if (wasInVoice) setTimeout(() => location.assign('/'), 340);
   else location.assign('/');
 }
-$('leave').onclick = goToLobby;
+$('leave').onclick = () => { if (okToLeave()) goToLobby(); };
 $('home').onclick = (e) => {
   e.preventDefault();
   if (okToLeave()) goToLobby();

@@ -261,6 +261,12 @@ function renderQualityPicker() {
   const compact = `${height}p · ${fps}`;
   qualityBtn.querySelector('.q-label').textContent = compact;
   qualityBtn.title = `Qualidade ao compartilhar: ${height}p a ${fps} FPS, prioridade ${PRIORITY[priority].label.toLowerCase()}`;
+  const modeJogo = $('mode-jogo');
+  const modeTexto = $('mode-texto');
+  if (modeJogo && modeTexto) {
+    modeJogo.setAttribute('aria-pressed', String(priority === 'motion'));
+    modeTexto.setAttribute('aria-pressed', String(priority === 'text'));
+  }
   for (const btn of shareQualityLabels) btn.textContent = compact;
   renderShareSummary();
   // Hidden popup, unless its controls are borrowed by the share dialog or settings page.
@@ -342,8 +348,28 @@ function setQualityPicker(open) {
 }
 
 qualityBtn.onclick = () => setQualityPicker(qualityPop.hidden);
+if ($('mode-jogo')) {
+  $('mode-jogo').onclick = () => {
+    if (quality.priority === 'motion') {
+      setQualityPicker(qualityPop.hidden);
+    } else {
+      const p = QUALITY_PRESETS[0];
+      setQuality({ height: p.height, fps: p.fps, priority: p.priority });
+    }
+  };
+}
+if ($('mode-texto')) {
+  $('mode-texto').onclick = () => {
+    if (quality.priority === 'text') {
+      setQualityPicker(qualityPop.hidden);
+    } else {
+      const p = QUALITY_PRESETS[2];
+      setQuality({ height: p.height, fps: p.fps, priority: p.priority });
+    }
+  };
+}
 document.addEventListener('pointerdown', (e) => {
-  if (!qualityPop.hidden && !qualityPop.contains(e.target) && !qualityBtn.contains(e.target)) setQualityPicker(false);
+  if (!qualityPop.hidden && !qualityPop.contains(e.target) && !qualityBtn.contains(e.target) && !$('mode-pill')?.contains(e.target)) setQualityPicker(false);
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !qualityPop.hidden) {
