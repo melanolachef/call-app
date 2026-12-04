@@ -41,6 +41,8 @@ function updateUnread() {
   $('tab-badge').textContent = String(unread);
   $('unfold-badge').hidden = unread === 0;
   $('unfold-badge').textContent = String(unread);
+  $('chat-toggle').setAttribute('aria-pressed', String(chatVisible()));
+  $('chat-toggle').setAttribute('aria-label', chatVisible() ? 'Esconder chat' : 'Mostrar chat');
   document.title = unread ? `(${unread}) CPX Call` : 'CPX Call';
 }
 
@@ -163,11 +165,14 @@ function setChatShown(shown) {
 $('chat-toggle').onclick = () => setChatShown(!chatVisible() || (mobile.matches && !document.body.classList.contains('chat-open')));
 $('chat-close').onclick = () => setChatShown(false);
 document.body.classList.toggle('chat-collapsed', load('chat-collapsed') === '1');
+updateUnread();
 wide.addEventListener('change', updateUnread);
 document.addEventListener('visibilitychange', updateUnread);
 mobile.addEventListener('change', updateUnread);
 
 // Leaving goes back to the lobby, where your rooms are listed.
+// Closes the WebSocket cleanly and waits briefly for the close handshake so
+// the server drops us from the room before the lobby fetches `/agora` (no ghost).
 function goToLobby() {
   if (left) return;
   left = true;
@@ -176,13 +181,35 @@ function goToLobby() {
   stopCamera();
   clearTimeout(reconnectTimer);
   stopShare();
-  ws?.close();
   releaseLock?.();
-  // Let the descending leave chime finish before the page navigates away (#268).
-  if (wasInVoice) setTimeout(() => location.assign('/'), 340);
-  else location.assign('/');
+  const sock = ws;
+  ws = null;
+  let navigated = false;
+  const go = () => {
+    if (navigated) return;
+    navigated = true;
+    location.assign('/');
+  };
+  if (sock && (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING)) {
+    if (!wasInVoice) sock.addEventListener('close', go, { once: true });
+    try { sock.close(1000, 'leaving'); } catch { /* already closing */ }
+    setTimeout(go, wasInVoice ? 340 : 180);
+  } else if (wasInVoice) {
+    // Let the descending leave chime finish before the page navigates away (#268).
+    setTimeout(go, 340);
+  } else {
+    go();
+  }
 }
-$('leave').onclick = goToLobby;
+// Closing the tab, hitting Back or switching pages via link: close the room
+// WebSocket right away so the server removes us instead of waiting for ping timeout.
+window.addEventListener('pagehide', () => {
+  left = true;
+  clearTimeout(reconnectTimer);
+  try { ws?.close(1000, 'pagehide'); } catch { /* ignore */ }
+  releaseLock?.();
+});
+$('leave').onclick = () => { if (okToLeave()) goToLobby(); };
 $('home').onclick = (e) => {
   e.preventDefault();
   if (okToLeave()) goToLobby();

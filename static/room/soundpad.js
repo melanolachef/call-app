@@ -99,7 +99,7 @@ function bufferForSound(sound) {
 }
 
 function playSound(sound) {
-  if (!voice.joined || !voice.mix) {
+  if (!voice.joined) {
     toast('Entre na voz para tocar sons para a sala.');
     return;
   }
@@ -111,6 +111,8 @@ function playSound(sound) {
   if (now - soundpad.lastAt < SOUND_GAP_MS) return;
   soundpad.lastAt = now;
   stopSound(); // one at a time
+  if (voice.direct && typeof ensureVoiceMix === 'function') ensureVoiceMix();
+  if (!voice.mix) return;
   const ctx = voice.ctx;
   const source = ctx.createBufferSource();
   source.buffer = bufferForSound(sound);
@@ -140,6 +142,7 @@ function stopSound() {
   playing.source.disconnect();
   playing.gain.disconnect();
   playing.monitor.disconnect();
+  if (typeof releaseSoundpadMix === 'function') releaseSoundpadMix();
   renderSoundpad();
 }
 
@@ -388,7 +391,7 @@ async function previewSound() {
     stopPreview();
     return;
   }
-  voice.ctx ??= new AudioContext(); // created on this click, so it may play
+  voice.ctx ??= createVoiceContext(); // created on this click, so it may play
   await voice.ctx.resume();
   const { samples, rate } = soundpad.editing;
   const { start, end } = editorRange();

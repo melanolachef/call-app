@@ -240,7 +240,6 @@ async function invite() {
   }
 }
 $('invite').onclick = invite;
-$('invite-bar').onclick = invite;
 
 const notice = $('notice');
 const RELOAD = { label: 'Entrar de novo', run: () => location.reload() };

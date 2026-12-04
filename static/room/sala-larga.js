@@ -58,8 +58,11 @@ function renderWideSide(people) {
   $('vp-sub').textContent = browsing
     ? (here ? `${here.room.nome} / ${here.group.nome}` : displayRoomName(roomId))
     : inVoice ? `${inVoice} na voz` : 'ninguém na voz';
+  // Only show the sidebar voice box when in voice (to disconnect voice cleanly)
+  // or while browsing another group/home (where the bottom dock is hidden).
+  $('voice-panel').hidden = !voice.joined && !browsing;
   $('vp-back').hidden = !browsing;
-  $('vp-join').hidden = voice.joined || myId === null;
+  $('vp-join').hidden = voice.joined || myId === null || !browsing;
   $('vp-leave').hidden = !voice.joined;
   if (!$('vp-leave').innerHTML) $('vp-leave').innerHTML = ICONS.hangup; // fixed markup
   $('more-chat').textContent = chatVisible() ? 'Esconder chat' : 'Mostrar chat';

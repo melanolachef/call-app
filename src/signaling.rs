@@ -24,9 +24,10 @@ use sha2::{Digest, Sha256};
 /// Large enough for any SDP offer/answer, small enough to bound memory.
 const MAX_MESSAGE_SIZE: usize = 64 * 1024;
 /// Proxies (Fly.io's included) drop WebSockets that stay silent; a quiet room
-/// sends nothing for minutes. A ping keeps it alive (browsers answer on their own).
-const PING_EVERY: Duration = Duration::from_secs(25);
-/// Unanswered pings before closing a silent/half-open WebSocket (~50 s).
+/// sends nothing for minutes. A 10 s ping keeps it alive and cleans half-open
+/// zombie sockets in ~20 s instead of leaving ghost occupants behind.
+const PING_EVERY: Duration = Duration::from_secs(10);
+/// Unanswered pings before closing a silent/half-open WebSocket (~20 s).
 const MAX_MISSED_PONGS: u8 = 2;
 /// Messages per second one connection may send, and the burst allowed (a
 /// newcomer negotiates with everyone in the room at once).
@@ -84,6 +85,23 @@ fn nick_param(query: Option<&str>) -> Option<String> {
         .take(32)
         .collect();
     (!nick.is_empty()).then_some(nick)
+}
+
+/// Stable identity across all rooms: the Google account id when signed in,
+/// otherwise a hash of the browser's `?aparelho=` key (32..=64 hex).
+fn session_identity(account_id: Option<i64>, query: Option<&str>) -> Option<String> {
+    if let Some(id) = account_id {
+        return Some(format!("u:{id}"));
+    }
+    let device = query_value(query, "aparelho")?;
+    let ok = (32..=64).contains(&device.len()) && device.bytes().all(|b| b.is_ascii_hexdigit());
+    ok.then(|| {
+        let hex: String = Sha256::digest(device.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        format!("d:{hex}")
+    })
 }
 
 /// The owner key a browser keeps for this room (`?dono=`, 32 to 64 hex), as
@@ -152,14 +170,15 @@ pub async fn ws_handler(
         c.access(&room_id, c.member(&headers, device).as_ref())
     });
     let account = contas.and_then(|c| c.account_id(&headers).map(|id| (c, id)));
+    let session = session_identity(account.as_ref().map(|(_, id)| *id), query.as_deref());
     let key = owner_key(query.as_deref());
     let nick = nick_param(query.as_deref());
     let allow_turn = limits.allow(Kind::Turn, ip);
     ws.max_message_size(MAX_MESSAGE_SIZE)
         .on_upgrade(move |socket| {
             handle_socket(
-                socket, room_id, rooms, presence, ice, slot, account, key, access, nick, ip,
-                allow_turn,
+                socket, room_id, rooms, presence, ice, slot, account, key, session, access, nick,
+                ip, allow_turn,
             )
         })
 }
@@ -174,21 +193,30 @@ async fn handle_socket(
     _slot: Connection, // held until the socket ends
     account: Option<(Arc<Contas>, i64)>,
     key: Option<String>,
+    session: Option<String>,
     access: Access,
     nick: Option<String>,
     ip: IpAddr,
     allow_turn: bool,
 ) {
     let (tx, rx) = queue();
-    let joined = match access {
-        Access::Open => rooms.join_as_from(&room_id, tx, key, ip),
-        Access::Member { key, owner } => rooms.join_group_from(&room_id, tx, key, owner, nick, ip),
+    let (joined, evicted) = match access {
+        Access::Open => rooms.join_as_from(&room_id, tx, key, session, ip),
+        Access::Member { key, owner } => {
+            rooms.join_group_from(&room_id, tx, key, owner, nick, session, ip)
+        }
         Access::Denied => {
             let _ = socket.send(text(&json!({ "type": "forbidden" }))).await;
             let _ = socket.send(Message::Close(None)).await;
             return;
         }
     };
+    for (old_room, old_id) in evicted {
+        presence.forget(&old_room, old_id);
+        if let Some((contas, _)) = &account {
+            contas.absent(&old_room, old_id);
+        }
+    }
     match joined {
         Join::Locked => {
             let _ = socket.send(text(&json!({ "type": "locked" }))).await;
@@ -324,8 +352,11 @@ async fn run(
             },
             queued = rx.recv() => match queued {
                 Some(msg) => socket.send(Message::Text(msg.into())).await?,
-                // Dropped by the room (kicked or room closed).
-                None => return Ok(()),
+                // Dropped by the room (kicked, replaced, or room closed).
+                None => {
+                    let _ = socket.send(Message::Close(None)).await;
+                    return Ok(());
+                }
             },
             _ = ping.tick() => {
                 if missed_pongs >= MAX_MISSED_PONGS {

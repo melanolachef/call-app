@@ -54,6 +54,9 @@ struct Room {
     locked: bool,
     /// Each participant's key (hash), to keep someone kicked out.
     keys: HashMap<u32, String>,
+    /// Stable user/device identity across all rooms: at most one active call
+    /// per person (joining another room replaces the old connection).
+    sessions: HashMap<u32, String>,
     /// The nick each participant of a group room gave on entering (#198), so
     /// the group shows who is in each room. Memory only, like everything here.
     nicks: HashMap<u32, String>,
@@ -137,11 +140,18 @@ impl Rooms {
     /// whoever opens the room owns it, and gets it back on reconnecting.
     #[cfg(test)]
     pub fn join_as(&self, room_id: &str, tx: Tx, key: Option<String>) -> Join {
-        self.enter(room_id, tx, key, None, None, None)
+        self.enter(room_id, tx, key, None, None, None, None).0
     }
 
-    pub fn join_as_from(&self, room_id: &str, tx: Tx, key: Option<String>, ip: IpAddr) -> Join {
-        self.enter(room_id, tx, key, None, None, Some(ip))
+    pub fn join_as_from(
+        &self,
+        room_id: &str,
+        tx: Tx,
+        key: Option<String>,
+        session: Option<String>,
+        ip: IpAddr,
+    ) -> (Join, Vec<(String, u32)>) {
+        self.enter(room_id, tx, key, None, None, session, Some(ip))
     }
 
     /// A group room (#189): `key` is the member's, and the group's owner
@@ -155,9 +165,11 @@ impl Rooms {
         owner: String,
         nick: Option<String>,
     ) -> Join {
-        self.enter(room_id, tx, Some(key), Some(owner), nick, None)
+        self.enter(room_id, tx, Some(key), Some(owner), nick, None, None)
+            .0
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn join_group_from(
         &self,
         room_id: &str,
@@ -165,11 +177,13 @@ impl Rooms {
         key: String,
         owner: String,
         nick: Option<String>,
+        session: Option<String>,
         ip: IpAddr,
-    ) -> Join {
-        self.enter(room_id, tx, Some(key), Some(owner), nick, Some(ip))
+    ) -> (Join, Vec<(String, u32)>) {
+        self.enter(room_id, tx, Some(key), Some(owner), nick, session, Some(ip))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn enter(
         &self,
         room_id: &str,
@@ -177,48 +191,129 @@ impl Rooms {
         key: Option<String>,
         fixed: Option<String>,
         nick: Option<String>,
+        session: Option<String>,
         ip: Option<IpAddr>,
-    ) -> Join {
+    ) -> (Join, Vec<(String, u32)>) {
+        struct EvictedPeer {
+            room_id: String,
+            peer_id: u32,
+            tx: Tx,
+            remaining: Vec<(u32, Tx)>,
+        }
         let now = Instant::now();
-        let (id, others, count, owner_now) = {
+        let (id, others, count, owner_now, evictions) = {
             let mut rooms = self.lock();
             if !rooms.contains_key(room_id) && rooms.len() >= self.max_rooms {
                 drop(rooms);
                 println!("[limite] sala nova recusada: salas demais no servidor");
-                return Join::ServerFull;
+                return (Join::ServerFull, Vec::new());
             }
+            // Validate access on the target room BEFORE evicting any previous call,
+            // so a rejected join never knocks the user out of their current call.
+            {
+                let room = rooms.entry(room_id.to_owned()).or_default();
+                room.reconnect_until.retain(|_, until| *until > now);
+                if fixed.is_some() {
+                    room.owner_key = fixed.clone();
+                } else if room.peers.is_empty() {
+                    room.owner_key = key.clone(); // opened it: owns it
+                }
+                let is_owner = key.is_some() && key == room.owner_key;
+                let kicked_by_key = key.as_ref().is_some_and(|k| room.kicked.contains(k));
+                let kicked_by_ip =
+                    !is_owner && ip.is_some_and(|addr| room.kicked_ips.contains(&addr));
+                if kicked_by_key || kicked_by_ip {
+                    if room.peers.is_empty() {
+                        rooms.remove(room_id);
+                    }
+                    drop(rooms);
+                    return (Join::Kicked, Vec::new());
+                }
+                if room.locked && !is_owner {
+                    let reconnecting = key.as_ref().is_some_and(|k| {
+                        room.keys.values().any(|existing| existing == k)
+                            || room.reconnect_until.remove(k).is_some()
+                    });
+                    if !reconnecting {
+                        if room.peers.is_empty() {
+                            rooms.remove(room_id);
+                        }
+                        drop(rooms);
+                        println!("[sala {}] entrada recusada: sala trancada", short(room_id));
+                        return (Join::Locked, Vec::new());
+                    }
+                }
+                // Count how many existing slots in `room_id` belong to this same session
+                // so reconnecting into a full room doesn't fail against our own old socket.
+                let own_slots_here = session.as_ref().map_or(0, |s| {
+                    room.sessions
+                        .values()
+                        .filter(|existing| *existing == s)
+                        .count()
+                });
+                if room.peers.len().saturating_sub(own_slots_here) >= self.max_peers {
+                    drop(rooms);
+                    println!("[sala {}] entrada recusada: sala cheia", short(room_id));
+                    return (Join::Full, Vec::new());
+                }
+            }
+
+            // One active call per identity: evict any older socket for this same
+            // account or device across all rooms before adding the new one.
+            let mut evictions: Vec<EvictedPeer> = Vec::new();
+            if let Some(ref sess) = session {
+                let mut empty_rooms: Vec<String> = Vec::new();
+                for (other_room_id, other_room) in rooms.iter_mut() {
+                    let old_ids: Vec<u32> = other_room
+                        .sessions
+                        .iter()
+                        .filter(|(_, s)| *s == sess)
+                        .map(|(&pid, _)| pid)
+                        .collect();
+                    if old_ids.is_empty() {
+                        continue;
+                    }
+                    for old_id in old_ids {
+                        other_room.sessions.remove(&old_id);
+                        other_room.keys.remove(&old_id);
+                        other_room.nicks.remove(&old_id);
+                        other_room.ips.remove(&old_id);
+                        if other_room.owner == Some(old_id) {
+                            other_room.owner = None;
+                        }
+                        if let Some(old_tx) = other_room.peers.remove(&old_id) {
+                            let remaining: Vec<(u32, Tx)> = other_room
+                                .peers
+                                .iter()
+                                .map(|(&pid, ptx)| (pid, ptx.clone()))
+                                .collect();
+                            evictions.push(EvictedPeer {
+                                room_id: other_room_id.clone(),
+                                peer_id: old_id,
+                                tx: old_tx,
+                                remaining,
+                            });
+                        }
+                    }
+                    if other_room.peers.is_empty() && other_room_id != room_id {
+                        empty_rooms.push(other_room_id.clone());
+                    }
+                }
+                for empty in empty_rooms {
+                    rooms.remove(&empty);
+                }
+            }
+
             let room = rooms.entry(room_id.to_owned()).or_default();
-            room.reconnect_until.retain(|_, until| *until > now);
             if fixed.is_some() {
                 room.owner_key = fixed;
             } else if room.peers.is_empty() {
-                room.owner_key = key.clone(); // opened it: owns it
+                room.owner_key = key.clone();
             }
-            let is_owner = key.is_some() && key == room.owner_key;
-            let kicked_by_key = key.as_ref().is_some_and(|k| room.kicked.contains(k));
-            let kicked_by_ip = !is_owner && ip.is_some_and(|addr| room.kicked_ips.contains(&addr));
-            if kicked_by_key || kicked_by_ip {
-                drop(rooms);
-                return Join::Kicked;
-            }
-            if room.locked && !is_owner {
-                let reconnecting = key.as_ref().is_some_and(|k| {
-                    room.keys.values().any(|existing| existing == k)
-                        || room.reconnect_until.remove(k).is_some()
-                });
-                if !reconnecting {
-                    drop(rooms);
-                    println!("[sala {}] entrada recusada: sala trancada", short(room_id));
-                    return Join::Locked;
-                }
-            } else if let Some(k) = key.as_ref() {
+            if let Some(k) = key.as_ref() {
                 room.reconnect_until.remove(k);
             }
-            if room.peers.len() >= self.max_peers {
-                drop(rooms);
-                println!("[sala {}] entrada recusada: sala cheia", short(room_id));
-                return Join::Full;
-            }
+            let is_owner = key.is_some() && key == room.owner_key;
             room.next_id += 1;
             let id = room.next_id;
             let others: Vec<(u32, Tx)> = room
@@ -230,6 +325,9 @@ impl Rooms {
             if let Some(key) = key {
                 room.keys.insert(id, key);
             }
+            if let Some(sess) = session {
+                room.sessions.insert(id, sess);
+            }
             if let Some(nick) = nick {
                 room.nicks.insert(id, nick);
             }
@@ -240,8 +338,34 @@ impl Rooms {
             if is_owner {
                 room.owner = Some(id);
             }
-            (id, others, room.peers.len(), owner_now)
+            (id, others, room.peers.len(), owner_now, evictions)
         };
+
+        let mut evicted_ids = Vec::with_capacity(evictions.len());
+        for evicted in evictions {
+            let _ = evicted
+                .tx
+                .try_send(json!({ "type": "replaced" }).to_string());
+            drop(evicted.tx);
+            if !evicted.remaining.is_empty() {
+                self.broadcast(
+                    &evicted.room_id,
+                    &evicted.remaining,
+                    &json!({ "type": "peer-left", "id": evicted.peer_id }),
+                );
+                self.broadcast(
+                    &evicted.room_id,
+                    &evicted.remaining,
+                    &self.state(&evicted.room_id),
+                );
+            }
+            println!(
+                "[sala {}] participante {} substituído por nova conexão",
+                short(&evicted.room_id),
+                evicted.peer_id
+            );
+            evicted_ids.push((evicted.room_id, evicted.peer_id));
+        }
 
         // Sent before join() returns, hence before the newcomer's welcome and
         // before any offer it could send: the others always learn of it first.
@@ -258,10 +382,13 @@ impl Rooms {
             short(room_id),
             self.max_peers
         );
-        Join::Joined {
-            id,
-            others: others.into_iter().map(|(peer_id, _)| peer_id).collect(),
-        }
+        (
+            Join::Joined {
+                id,
+                others: others.into_iter().map(|(peer_id, _)| peer_id).collect(),
+            },
+            evicted_ids,
+        )
     }
 
     /// `{"type": "room", "owner": id|null, "locked": bool}`.
@@ -298,6 +425,7 @@ impl Rooms {
                     let Some(tx) = room.peers.remove(&target) else {
                         return false;
                     };
+                    room.sessions.remove(&target);
                     room.nicks.remove(&target);
                     if let Some(key) = room.keys.remove(&target) {
                         room.reconnect_until.remove(&key);
@@ -317,9 +445,13 @@ impl Rooms {
             (everyone, kicked)
         };
         if let Some((target, tx)) = kicked {
-            // Their connection reads this, then sees its queue end and leaves
-            // (which tells the others "peer-left").
             let _ = tx.try_send(json!({ "type": "kicked" }).to_string());
+            drop(tx);
+            self.broadcast(
+                room_id,
+                &everyone,
+                &json!({ "type": "peer-left", "id": target }),
+            );
             println!(
                 "[sala {}] participante {target} expulso pelo dono",
                 short(room_id)
@@ -355,16 +487,17 @@ impl Rooms {
                 .filter(|(_, k)| *k == key)
                 .map(|(&id, _)| id)
                 .collect();
-            let gone: Vec<Tx> = ids
+            let gone: Vec<(u32, Tx)> = ids
                 .iter()
-                .filter_map(|id| {
-                    room.keys.remove(id);
-                    room.nicks.remove(id);
-                    room.ips.remove(id);
-                    if room.owner == Some(*id) {
+                .filter_map(|&id| {
+                    room.sessions.remove(&id);
+                    room.keys.remove(&id);
+                    room.nicks.remove(&id);
+                    room.ips.remove(&id);
+                    if room.owner == Some(id) {
                         room.owner = None;
                     }
-                    room.peers.remove(id)
+                    room.peers.remove(&id).map(|tx| (id, tx))
                 })
                 .collect();
             room.reconnect_until.remove(key);
@@ -373,16 +506,28 @@ impl Rooms {
                 .iter()
                 .map(|(&id, tx)| (id, tx.clone()))
                 .collect();
+            if room.peers.is_empty() {
+                rooms.remove(room_id);
+            }
             (gone, everyone)
         };
         if gone.is_empty() {
             return;
         }
-        for tx in gone {
-            // As with a kick: their task reads this, sees the queue end, leaves.
+        for (id, tx) in gone {
             let _ = tx.try_send(json!({ "type": "kicked" }).to_string());
+            drop(tx);
+            if !everyone.is_empty() {
+                self.broadcast(
+                    room_id,
+                    &everyone,
+                    &json!({ "type": "peer-left", "id": id }),
+                );
+            }
         }
-        self.broadcast(room_id, &everyone, &self.state(room_id));
+        if !everyone.is_empty() {
+            self.broadcast(room_id, &everyone, &self.state(room_id));
+        }
     }
 
     /// Who is in a room, in arrival order: (member key, nick) — what a group
@@ -458,19 +603,21 @@ impl Rooms {
                 return;
             };
             let was_present = room.peers.remove(&id).is_some();
+            if !was_present {
+                return;
+            }
             let key = room.keys.remove(&id);
+            room.sessions.remove(&id);
             room.nicks.remove(&id);
             room.ips.remove(&id);
             let owner_left = room.owner == Some(id);
             if owner_left {
                 room.owner = None;
             }
-            if was_present {
-                if let Some(key) = key {
-                    if !room.kicked.contains(&key) {
-                        room.reconnect_until.retain(|_, until| *until > now);
-                        room.reconnect_until.insert(key, now + RECONNECT_GRACE);
-                    }
+            if let Some(key) = key {
+                if !room.kicked.contains(&key) {
+                    room.reconnect_until.retain(|_, until| *until > now);
+                    room.reconnect_until.insert(key, now + RECONNECT_GRACE);
                 }
             }
             let remaining = room
@@ -784,18 +931,23 @@ mod tests {
         let owner_ip: IpAddr = "203.0.113.1".parse().unwrap();
         let (a, _ra) = peer();
         let (b, _rb) = peer();
-        rooms.join_as_from("r", a, key("dono"), owner_ip);
-        rooms.join_as_from("r", b, key("chato"), ip);
+        rooms.join_as_from("r", a, key("dono"), None, owner_ip);
+        rooms.join_as_from("r", b, key("chato"), None, ip);
         assert!(rooms.admin("r", 1, Admin::Kick(2)));
         // Changing ?dono= or dropping it from the same IP is still blocked.
         assert_eq!(
-            rooms.join_as_from("r", peer().0, key("chave-nova"), ip),
+            rooms
+                .join_as_from("r", peer().0, key("chave-nova"), None, ip)
+                .0,
             Join::Kicked
         );
-        assert_eq!(rooms.join_as_from("r", peer().0, None, ip), Join::Kicked);
+        assert_eq!(
+            rooms.join_as_from("r", peer().0, None, None, ip).0,
+            Join::Kicked
+        );
         // The owner on the same IP (e.g. local tests or shared Wi-Fi) is never locked out.
         assert!(matches!(
-            rooms.join_as_from("r", peer().0, key("dono"), ip),
+            rooms.join_as_from("r", peer().0, key("dono"), None, ip).0,
             Join::Joined { .. }
         ));
     }
@@ -841,6 +993,83 @@ mod tests {
         assert!(!valid_room_id("bad!id"));
         assert!(!valid_room_id("ção"));
         assert!(!valid_room_id(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn same_session_evicts_previous_room_and_frees_slot() {
+        let rooms = Rooms::new(2);
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+        let (a, mut ra) = peer();
+        let (b, mut rb) = peer();
+        let (a2, _ra2) = peer();
+        let (c, _rc) = peer();
+
+        assert!(matches!(
+            rooms
+                .join_as_from("block-1", a, key("u1"), key("u:1"), ip)
+                .0,
+            Join::Joined { id: 1, .. }
+        ));
+        assert!(matches!(
+            rooms
+                .join_as_from("block-1", b, key("u2"), key("u:2"), ip)
+                .0,
+            Join::Joined { id: 2, .. }
+        ));
+        while rb.try_recv().is_ok() {}
+
+        // Same user jumps into block-2: immediately replaced in block-1.
+        let (joined, evicted) = rooms.join_as_from("block-2", a2, key("u1"), key("u:1"), ip);
+        assert!(matches!(joined, Join::Joined { id: 1, .. }));
+        assert_eq!(evicted, vec![("block-1".to_owned(), 1)]);
+        assert_eq!(next(&mut ra), json!({ "type": "peer-joined", "id": 2 }));
+        assert_eq!(next(&mut ra), json!({ "type": "replaced" }));
+        assert_eq!(next(&mut rb), json!({ "type": "peer-left", "id": 1 }));
+        assert_eq!(
+            rooms.counts(&["block-1", "block-2"]),
+            vec![("block-1", 1), ("block-2", 1)]
+        );
+
+        // Jumping back to block-1 deletes now-empty block-2 immediately.
+        let (a3, _ra3) = peer();
+        let (joined, evicted) = rooms.join_as_from("block-1", a3, key("u1"), key("u:1"), ip);
+        assert!(matches!(joined, Join::Joined { .. }));
+        assert_eq!(evicted, vec![("block-2".to_owned(), 1)]);
+        assert_eq!(
+            rooms.counts(&["block-1", "block-2"]),
+            vec![("block-1", 2), ("block-2", 0)]
+        );
+
+        // Room block-1 is now full (2/2): same user reconnecting replaces their own slot.
+        let (a4, _ra4) = peer();
+        let (joined, evicted) = rooms.join_as_from("block-1", a4, key("u1"), key("u:1"), ip);
+        assert!(matches!(joined, Join::Joined { .. }));
+        assert_eq!(evicted.len(), 1);
+        assert_eq!(rooms.counts(&["block-1"]), vec![("block-1", 2)]);
+
+        // A third distinct user still gets Join::Full.
+        assert_eq!(
+            rooms
+                .join_as_from("block-1", c, key("u3"), key("u:3"), ip)
+                .0,
+            Join::Full
+        );
+    }
+
+    #[test]
+    fn rejected_join_does_not_evict_current_call() {
+        let rooms = Rooms::default();
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+        let (owner, _ro) = peer();
+        let (u1, _ru1) = peer();
+        rooms.join_as_from("locked", owner, key("dono"), key("u:owner"), ip);
+        assert!(rooms.admin("locked", 1, Admin::Lock(true)));
+        rooms.join_as_from("home", u1, key("u1"), key("u:1"), ip);
+
+        let (joined, evicted) = rooms.join_as_from("locked", peer().0, key("u1"), key("u:1"), ip);
+        assert_eq!(joined, Join::Locked);
+        assert!(evicted.is_empty());
+        assert_eq!(rooms.counts(&["home"]), vec![("home", 1)]);
     }
 
     #[test]
