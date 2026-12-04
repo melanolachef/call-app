@@ -191,12 +191,18 @@
     /* Fullscreen (the whole card) and theater (the card covering the page,
        where the browser has no fullscreen: iPhone). The header floats over
        the picture there; on touch screens it hides and a tap brings it back. */
+    .screen-foot { display: none; }
     .screen:fullscreen, .screen.theater { border: 0; border-radius: 0; background: #000; }
-    .screen.theater, .screen.theater:not(.idle) { position: fixed; inset: 0; z-index: 30; height: auto; }
+    .screen.theater, .screen.theater:not(.idle) { position: fixed; inset: 0; z-index: 60; width: 100vw; height: 100dvh; margin: 0; }
+    .screen.theater.rotated, .screen:fullscreen.rotated { top: 50%; left: 50%; right: auto; bottom: auto; width: 100dvh; height: 100vw; transform: translate(-50%, -50%) rotate(90deg); transform-origin: center center; }
+    .screen.fill-mode .frame video { object-fit: cover; }
+    .screen.theater #react-layer, .screen:fullscreen #react-layer { position: absolute; inset: 0; }
+    .screen.theater #react-pop, .screen:fullscreen #react-pop { position: absolute; left: max(12px, env(safe-area-inset-left)); bottom: 68px; z-index: 12; }
     body.in-theater { overflow: hidden; }
-    .screen.theater .screen-head, .screen:fullscreen .screen-head { position: absolute; top: 0; left: 0; right: 0; z-index: 1; height: calc(44px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); border: 0; background: rgb(11 11 12 / .8); }
+    .screen.theater .screen-head, .screen:fullscreen .screen-head { position: absolute; top: 0; left: 0; right: 0; z-index: 4; height: calc(44px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); border: 0; background: linear-gradient(rgb(11 11 12 / .82), transparent); transition: opacity .22s ease; }
     @media (hover: none) {
-      .screen.theater:not(.show-ui) .screen-head, .screen:fullscreen:not(.show-ui) .screen-head { opacity: 0; pointer-events: none; transition: opacity .3s; }
+      .screen.theater:not(.show-ui) .screen-head, .screen:fullscreen:not(.show-ui) .screen-head,
+      .screen.theater:not(.show-ui) .screen-foot, .screen:fullscreen:not(.show-ui) .screen-foot { opacity: 0; pointer-events: none; }
     }
     @media (hover: hover) {
       .screen:fullscreen .screen-head { opacity: 0; transition: opacity .2s; }
@@ -778,32 +784,45 @@
       #screens > .screen:not(.idle):not(.theater) { height: calc(100dvh - 150px); }
     }
 
-    /* ---------- assistindo deitado: o rótulo, o chat e os botões por cima ---------- */
-    @media (pointer: coarse) {
-      .screen.theater .screen-head, .screen:fullscreen .screen-head { top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); right: auto; height: 36px; padding: 0 12px; border-radius: var(--r-lg); background: rgb(11 11 12 / .8); }
-      .screen.theater .screen-actions, .screen:fullscreen .screen-actions, .screen.theater .screen-viewers, .screen:fullscreen .screen-viewers { display: none !important; }
-      .screen.theater .screen-info, .screen:fullscreen .screen-info { display: inline; }
-      .screen.theater .screen-label, .screen:fullscreen .screen-label { max-width: none; }
-      .screen .rail { display: flex; position: absolute; z-index: 2; top: 50%; right: max(12px, env(safe-area-inset-right)); transform: translateY(-50%); flex-direction: column; gap: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: rgb(22 22 24 / .92); transition: opacity .3s; }
-      .rail button { width: 48px; height: 48px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-lg); background: transparent; color: var(--text); }
-      .rail svg { width: 22px; height: 22px; }
-      .rail #rail-mic:not([aria-pressed="true"]) { background: var(--primary); color: var(--on-primary); }
-      .rail #rail-mic[aria-pressed="true"] { background: var(--danger-bg); color: var(--danger); }
-      .rail #rail-chat-btn[aria-pressed="true"] { background: var(--raised-2); }
-      .screen:not(.show-ui) .rail { opacity: 0; pointer-events: none; }
-      body.rail-chat-open .screen .rail { opacity: 1; pointer-events: auto; }
-      .screen .rail-chat { display: flex; position: absolute; z-index: 2; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); width: min(46%, 380px); flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
-      #rail-msgs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-      #rail-msgs li { max-width: 100%; padding: 6px 10px; border-radius: var(--r-md); background: rgb(11 11 12 / .8); color: var(--soft); font-size: 14px; overflow-wrap: anywhere; animation: rail-fade 9s forwards; }
-      #rail-msgs li:last-child { color: var(--text); }
-      #rail-msgs b { color: var(--text); font-weight: 600; }
-      @keyframes rail-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
-      body.rail-chat-open #rail-msgs li { animation: none; }
-      #rail-form { display: none; width: 100%; gap: 6px; pointer-events: auto; }
-      body.rail-chat-open #rail-form { display: flex; }
-      #rail-input:focus { outline: none; border-color: var(--muted); }
-      #rail-input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: rgb(11 11 12 / .9); color: var(--text); font-size: 16px; }
-      #rail-form .btn { height: 40px; }
+    /* ---------- player estilo YouTube/Twitch no celular ---------- */
+    @media (max-width: 760px), (max-height: 540px) and (pointer: coarse) {
+      .screen .rail, .screen .rail-chat { display: none !important; }
+      .screen.watching .screen-head { position: absolute; top: 0; left: 0; right: 0; z-index: 4; height: auto; padding: 10px 10px 24px; border: 0; background: linear-gradient(rgb(0 0 0 / .78), transparent); transition: opacity .22s ease; }
+      .screen.watching:not(.show-ui) .screen-head,
+      .screen.watching:not(.show-ui) .screen-foot { opacity: 0; pointer-events: none; }
+      .screen.watching:has(#react-pop:not([hidden])) .screen-head,
+      .screen.watching:has(#react-pop:not([hidden])) .screen-foot { opacity: 1; pointer-events: auto; }
+      .screen.watching .screen-label { min-width: 0; flex: 0 1 auto; max-width: calc(100% - 80px); display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; background: rgb(11 11 12 / .72); font-size: 13px; font-weight: 600; color: var(--text); }
+      .screen.watching .screen-label::before { content: 'AO VIVO'; width: auto; height: auto; line-height: 1.2; font-size: 10px; font-weight: 700; color: #0B0B0C; background: var(--live); border-radius: 3px; padding: 1px 4px; }
+      .screen.watching .screen-info,
+      .screen.watching .screen-viewers,
+      .screen.watching .screen-actions .sound-btn,
+      .screen.watching .screen-actions .volume,
+      .screen.watching .screen-actions .pip-btn,
+      .screen.watching .screen-actions .full-btn { display: none !important; }
+      .screen.watching .screen-actions { margin-left: auto; display: flex; gap: 6px; }
+      .screen.watching .screen-actions .unwatch-btn { height: 32px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 600; background: rgb(11 11 12 / .76); color: var(--text); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16); }
+      .screen.watching .screen-actions .unwatch-btn .long { display: none; }
+      .screen.watching .screen-actions .unwatch-btn .short { display: inline; }
+      .screen-foot:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 8px; position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; padding: 24px 8px 8px; background: linear-gradient(transparent, rgb(0 0 0 / .84)); transition: opacity .22s ease; }
+      .sf-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
+      .sf-btn { width: 40px; height: 40px; padding: 0; border: 0; border-radius: 8px; background: rgb(11 11 12 / .56); color: #fff; display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
+      .sf-btn.sf-full { width: 44px; height: 44px; background: rgb(11 11 12 / .72); }
+      .sf-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .sf-btn.active { background: var(--primary); color: var(--on-primary); }
+      .sf-btn.off { background: rgb(255 69 58 / .32); color: var(--danger); }
+      .sf-btn[hidden], .sf-fs-only { display: none; }
+      .sf-quality { font-size: 11px; color: rgb(255 255 255 / .82); padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .screen.theater .sf-fs-only:not([hidden]), .screen:fullscreen .sf-fs-only:not([hidden]) { display: inline-flex; }
+      .screen.theater .screen-head, .screen:fullscreen .screen-head { padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 28px max(14px, env(safe-area-inset-left)); }
+      .screen.theater .screen-foot:not([hidden]), .screen:fullscreen .screen-foot:not([hidden]) { padding: 28px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+      .screen.rotated .screen-head { padding: 12px max(16px, env(safe-area-inset-top)) 28px max(16px, env(safe-area-inset-bottom)); }
+      .screen.rotated .screen-foot:not([hidden]) { padding: 28px max(16px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom)); }
+      .screen.theater .frame, .screen:fullscreen .frame { width: 100%; height: 100%; flex: 1; background: #000; overflow: hidden; touch-action: none; }
+      .screen.theater .frame video, .screen:fullscreen .frame video { width: 100%; height: 100%; object-fit: contain; transform-origin: center center; will-change: transform; }
+      .screen.theater.fill-mode .frame video, .screen:fullscreen.fill-mode .frame video { object-fit: cover; }
+      .screen.theater .sf-fit, .screen:fullscreen .sf-fit { background: rgb(11 11 12 / .56); }
+      .screen.fill-mode .sf-fit, .screen.zoomed .sf-fit { background: var(--primary); color: var(--on-primary); }
     }
     /* Cards of who is in the call, like Discord's voice tiles (computer only;
        phones keep their own design). */

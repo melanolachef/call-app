@@ -46,6 +46,11 @@ function setReactPicker(open, anchor = reactBtn) {
   reactPop.hidden = !open;
   reactBtn.setAttribute('aria-expanded', String(open && anchor === reactBtn));
   if (!open) return;
+  if (anchor.closest('.screen')) {
+    reactPop.style.left = '';
+    reactPop.style.bottom = '';
+    return;
+  }
   const rect = anchor.getBoundingClientRect();
   const width = reactPop.offsetWidth;
   if (anchor === reactBtn) {

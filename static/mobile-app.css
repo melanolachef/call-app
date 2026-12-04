@@ -831,9 +831,9 @@
   .m-call-stage #screens:not(:has(> .screen:not([hidden]))) { display: none; }
   .m-call-stage #screens > .screen:not(.theater) {
     flex: 0 0 100%;
-    height: 220px;
+    height: 196px;
     border-radius: 10px;
-    border: 2px solid var(--live);
+    border: 1px solid var(--border);
     background: #17221C;
     position: relative;
     overflow: hidden;
@@ -841,95 +841,35 @@
     display: flex;
     flex-direction: column;
   }
+  .m-call-stage #screens > .screen.watching:not(.theater) {
+    height: auto;
+    aspect-ratio: 16 / 9;
+    min-height: 196px;
+    max-height: 52dvh;
+    border: 1px solid rgb(255 214 10 / .55);
+    background: #000;
+  }
   .m-call-stage #screens.multi > .screen:not(.theater) {
     flex-basis: calc(100% - 24px);
   }
-  .m-call-stage .screen:not(.theater) .screen-head {
-    position: absolute;
-    left: 10px;
-    top: 10px;
-    right: 10px;
-    z-index: 2;
-    height: auto;
-    padding: 0;
-    background: none;
-    border: 0;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    pointer-events: none;
-  }
-  .m-call-stage .screen:not(.theater) .screen-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    max-width: none;
-    background: rgb(11 11 12 / .82);
-    border-radius: 6px;
-    padding: 4px 8px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text);
-    pointer-events: auto;
-  }
-  .m-call-stage .screen:not(.theater) .screen-label::before {
-    content: 'AO VIVO';
-    width: auto;
-    height: auto;
-    line-height: 1.2;
-    font-size: 10px;
-    font-weight: 700;
-    color: var(--bg);
-    background: var(--live);
-    border-radius: 3px;
-    padding: 1px 4px;
-  }
-  .m-call-stage .screen:not(.theater) .screen-info,
-  .m-call-stage .screen:not(.theater) .screen-viewers,
-  .m-call-stage .screen:not(.theater) .screen-actions .volume,
-  .m-call-stage .screen:not(.theater) .pip-btn,
-  .m-call-stage .screen:not(.theater) .full-btn-hide {
-    display: none !important;
-  }
-  .m-call-stage .screen:not(.theater) .screen-actions {
-    margin-left: auto;
-    display: flex;
-    gap: 6px;
-    pointer-events: auto;
-  }
-  .m-call-stage .screen:not(.theater) .screen-actions .btn {
-    height: 28px;
-    padding: 0 8px;
-    font-size: 12px;
-    background: rgb(11 11 12 / .82);
-    color: var(--text);
-    border: 1px solid rgb(255 255 255 / .12);
-  }
   .m-call-stage .screen:not(.theater) .frame {
     flex: 1;
+    min-height: 0;
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #111814;
+    background: #000;
+    overflow: hidden;
   }
   .m-call-stage .screen:not(.theater) video {
     width: 100%;
     height: 100%;
     object-fit: contain;
+    background: #000;
   }
-  .m-call-stage .screen.watching:not(.theater)::after {
-    content: 'Gire o celular para tela cheia';
-    position: absolute;
-    right: 10px;
-    bottom: 10px;
-    z-index: 2;
-    background: rgb(11 11 12 / .82);
-    border-radius: 6px;
-    padding: 4px 8px;
-    font-size: 12px;
-    color: var(--muted);
-    pointer-events: none;
+  .m-call-stage .screen.idle .frame {
+    background: #111814;
   }
   .m-call-stage .screen.idle .waiting {
     flex: 1;
@@ -953,28 +893,42 @@
   .m-call-stage .screens-dots i { width: 6px; height: 3px; border-radius: 1px; background: var(--raised-2); }
   .m-call-stage .screens-dots i.on { width: 16px; background: var(--text); }
 
-  /* Fullscreen / theater viewing on phone */
-  .m-call-stage .screen.theater,
-  .m-call-stage .screen:fullscreen {
+  /* Fullscreen / theater viewing on phone (also works when lifted to document.body) */
+  .screen.theater,
+  .screen:fullscreen {
     position: fixed !important;
     inset: 0 !important;
-    z-index: 50 !important;
+    z-index: 60 !important;
     width: 100vw !important;
     height: 100dvh !important;
     border: 0 !important;
     border-radius: 0 !important;
     background: #000 !important;
   }
-  .m-call-stage .screen.theater .frame,
-  .m-call-stage .screen:fullscreen .frame {
+  .screen.theater.rotated,
+  .screen:fullscreen.rotated {
+    top: 50% !important;
+    left: 50% !important;
+    right: auto !important;
+    bottom: auto !important;
+    width: 100dvh !important;
+    height: 100vw !important;
+    transform: translate(-50%, -50%) rotate(90deg) !important;
+    transform-origin: center center !important;
+  }
+  .screen.theater .frame,
+  .screen:fullscreen .frame {
     width: 100%;
     height: 100%;
+    flex: 1;
+    background: #000;
   }
-  .m-call-stage .screen.theater video,
-  .m-call-stage .screen:fullscreen video {
+  .screen.theater video,
+  .screen:fullscreen video {
     width: 100%;
     height: 100%;
     object-fit: contain;
+    background: #000;
   }
 
   /* Participant cards: 2-column grid of large 150px cards (3-call.html) */
