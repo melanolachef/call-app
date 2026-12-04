@@ -94,4 +94,5 @@ function shareSound(started) {
     osc.stop(t + at + 0.16);
   }
   if (ctx !== voice.ctx) setTimeout(() => ctx.close().catch(() => {}), 700);
+  else if (typeof scheduleSuspendIdleVoiceCtx === 'function') scheduleSuspendIdleVoiceCtx(750);
 }

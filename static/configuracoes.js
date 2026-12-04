@@ -213,18 +213,24 @@ registerSettings('windows', {
       };
       const old = el('p', 'settings-note', 'Atualize o app para ter estas opções (aparece um aviso quando sair versão nova).');
       old.hidden = true;
-      const nativeGpu = settingsSwitch(load('nativeShare') === 'on', 'Captura leve na placa de vídeo (beta)', (on) => {
-        save('nativeShare', on ? 'on' : '');
+      const nativeGpu = settingsSwitch(load('nativeShare') === 'on', 'Seletor nativo na placa de vídeo', (on) => {
+        save('nativeShare', on ? 'on' : 'off');
         window.dispatchEvent(new Event('native-share-pref-changed'));
       });
       const nativeRow = settingsRow(
-        'Captura leve na placa de vídeo (beta)',
-        'Captura a tela principal direto na GPU e envia em H.264 por fora do navegador (sem som por enquanto). Gasta bem menos CPU enquanto você joga.',
+        'Seletor nativo na placa de vídeo',
+        'Escolhe janela ou monitor dentro do app com áudio isolado por aplicativo (sem eco da call) e vídeo H.264 direto pela GPU.',
         nativeGpu,
       );
       nativeRow.hidden = true;
       app.invoke('native_share_available').then((ok) => {
-        if (ok) nativeRow.hidden = false;
+        if (!ok) return;
+        nativeRow.hidden = false;
+        app.invoke('native_share_list_sources').then((list) => {
+          if (list && (Array.isArray(list.windows) || Array.isArray(list.monitors))) {
+            nativeGpu.checked = load('nativeShare') !== 'off';
+          }
+        }).catch(() => {});
       }).catch(() => {});
       box.append(
         settingsRow('Abrir com o Windows', 'Ao ligar o PC, o app abre sozinho perto do relógio, sem janela.', autostart),
