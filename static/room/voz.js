@@ -16,7 +16,7 @@ const ICONS = {
 const SPEAKING_LEVEL = 0.02; // RMS above this counts as talking
 const SPEAKING_HOLD_MS = 300; // keeps the ring steady between words
 const voice = {
-  joined: false, muted: false, deafened: false,
+  joined: false, muted: false, deafened: false, direct: false,
   track: null, mix: null, ctx: null, analyser: null, speaking: false, lastLoud: 0,
   deviceId: load('micId'),
   noise: savedNoiseMode(), // 'forte' | 'leve' | 'browser' | 'off' (ruido.js)
@@ -27,17 +27,37 @@ const voice = {
   keys: { mute: '', deafen: '' }, // mute/deafen shortcuts, loaded by atalhos.js
 };
 
+function isMobileAudio() {
+  return matchMedia('(pointer: coarse)').matches;
+}
+
+// On phones, 'playback' latencyHint gives the audio thread a safer buffer
+// margin against underruns (popping/crackling) while decoding live video.
+function createVoiceContext() {
+  return new AudioContext(isMobileAudio() ? { latencyHint: 'playback' } : undefined);
+}
+
+// On phones without neural denoising or active soundpad, send the raw hardware
+// mic track straight into WebRTC instead of routing through Web Audio. That
+// preserves OS hardware AEC/AGC and avoids AudioContext resampling/underruns.
+function wantsDirectMic() {
+  return isMobileAudio() && !denoiserReady() && !(typeof soundpad === 'object' && soundpad.playing);
+}
+
 // The mic sends unless muted or deafened; with push-to-talk, only while held.
 function micOpen() {
   return !(voice.muted || voice.deafened) && (!voice.ptt || voice.pttHeld);
 }
 
-// Mute, deafen and push-to-talk close the mic with a gain in the mix, never
-// with track.enabled: on iPhones (WebKit) a disabled capture track counts as
-// "muted capture", and the voices that were allowed to play because the mic
-// was on get paused — you had to unmute to hear the call. The capture now
-// stays live and only what goes out is silenced (the soundpad still plays).
+// Mute, deafen and push-to-talk never disable `voice.track.enabled`: on iPhones
+// (WebKit) a disabled capture track counts as "muted capture", pausing remote
+// voices until you unmute. In direct mode we swap the sender track to null
+// (zero renegotiation, capture stays live); in mix mode we ramp micGain to 0.
 function applyTrackEnabled() {
+  if (voice.direct) {
+    peers.forEach(sendVoiceTo);
+    return;
+  }
   if (!voice.mix) return;
   const gain = voice.mix.micGain.gain;
   gain.setTargetAtTime(micOpen() ? 1 : 0, voice.ctx.currentTime, 0.005); // no click
@@ -76,18 +96,24 @@ function broadcastVoice() {
 }
 
 // What goes out to the others: the mic plus the soundpad (soundpad.js),
-// mixed in Web Audio into one track. Mute and push-to-talk close only the
-// mic's gain (applyTrackEnabled), so sounds play even with the mic muted.
+// mixed in Web Audio into one track through a soft limiter so peaks never clip.
 function buildVoiceMix(micTrack) {
   const out = voice.ctx.createMediaStreamDestination();
+  const limiter = voice.ctx.createDynamicsCompressor();
+  limiter.threshold.value = -1;
+  limiter.knee.value = 4;
+  limiter.ratio.value = 12;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.08;
+  limiter.connect(out);
   const sounds = voice.ctx.createGain();
-  sounds.connect(out);
+  sounds.connect(limiter);
   const micGain = voice.ctx.createGain();
   micGain.gain.value = 0; // opened by applyTrackEnabled
-  micGain.connect(out);
+  micGain.connect(limiter);
   const track = out.stream.getAudioTracks()[0];
   track.contentHint = 'speech';
-  voice.mix = { out, sounds, mic: null, micGain, track };
+  voice.mix = { out, limiter, sounds, mic: null, micGain, track };
   plugMic(micTrack);
 }
 
@@ -104,38 +130,85 @@ function dropVoiceMix() {
   voice.mix.mic?.drop();
   voice.mix.micGain.disconnect();
   voice.mix.sounds.disconnect();
+  voice.mix.limiter?.disconnect();
   voice.mix.track.stop();
   voice.mix = null;
+}
+
+// Routes the mic either directly to WebRTC (phones without neural denoising or
+// soundpad) or through the Web Audio mix graph.
+function configureVoicePath(micTrack) {
+  voice.analyser = dropAnalyser(voice.analyser);
+  if (wantsDirectMic()) {
+    dropVoiceMix();
+    voice.direct = true;
+    micTrack.enabled = true;
+  } else {
+    voice.direct = false;
+    dropVoiceMix();
+    buildVoiceMix(micTrack);
+    voice.analyser = analyserFor(voice.mix.mic.out);
+    applyTrackEnabled();
+  }
+  peers.forEach(sendVoiceTo);
+}
+
+// Soundpad on mobile lazily switches from direct mic to Web Audio mix while
+// playing a clip, then returns to direct mic once finished.
+function ensureVoiceMix() {
+  if (!voice.joined || !voice.direct || !voice.track) return;
+  voice.ctx ??= createVoiceContext();
+  if (voice.ctx.state === 'suspended') voice.ctx.resume().catch(() => {});
+  voice.direct = false;
+  dropVoiceMix();
+  buildVoiceMix(voice.track);
+  applyTrackEnabled();
+  peers.forEach(sendVoiceTo);
+}
+
+function releaseSoundpadMix() {
+  if (voice.joined && !voice.direct && wantsDirectMic() && voice.track) {
+    configureVoicePath(voice.track);
+  }
 }
 
 // Voice only flows between two people who are both in the voice channel.
 function sendVoiceTo(peer) {
   const sender = peer.voiceTransceiver?.sender;
   if (!sender) return;
-  const track = voice.joined && peer.voiceIn ? voice.mix.track : null;
+  const activeTrack = voice.direct ? (micOpen() ? voice.track : null) : (voice.mix?.track ?? null);
+  const track = voice.joined && peer.voiceIn ? activeTrack : null;
   if (sender.track !== track) sender.replaceTrack(track).catch((err) => console.warn(err));
 }
 
 // Everyone's voice at the general volume times their own (mixagem.js).
+// Only mutates element properties or calls play()/pause() when the state
+// actually changes: redundant play()/volume writes pop on mobile audio HALs.
 function applyVoiceOutput() {
   peers.forEach((peer) => {
-    if (!peer.voiceAudio) return;
+    const audio = peer.voiceAudio;
+    if (!audio) return;
     const prefs = personAudio(peer);
     const silenced = !voice.joined || voice.deafened || !peer.voiceIn || prefs.muted;
     const level = silenced ? 0 : voice.volume * prefs.voice;
-    peer.voiceAudio.muted = silenced || level > 1; // above 100%, Web Audio plays it
-    peer.voiceAudio.volume = Math.min(1, level);
+    const wantMuted = silenced || level > 1; // above 100%, Web Audio plays it
+    const wantVolume = Math.min(1, level);
+    if (audio.muted !== wantMuted) audio.muted = wantMuted;
+    if (Math.abs(audio.volume - wantVolume) > 0.001) audio.volume = wantVolume;
     setVoiceBoost(peer, level);
-    if (silenced) peer.voiceAudio.pause();
-    else playVoice(peer.voiceAudio);
+    if (silenced) {
+      if (!audio.paused) audio.pause();
+    } else if (audio.paused) {
+      playVoice(audio);
+    }
   });
 }
 
 // Phones (and some browsers) only let sound start from a tap. A friend who
 // joined the voice after you stayed silent until your next tap, which was
 // usually "unmute": it looked like you had to be unmuted to hear. Any tap
-// now resumes the audio and starts every voice that should be playing; if
-// the browser still refuses, a banner asks for one tap.
+// now resumes audio ONLY when something is actually paused/suspended, avoiding
+// glitches on already-playing streams.
 const voiceUnlock = document.body.appendChild(el('button', 'voice-unlock', 'Toque para ouvir a call'));
 voiceUnlock.type = 'button';
 voiceUnlock.hidden = true;
@@ -148,10 +221,21 @@ function playVoice(audio) {
   });
 }
 
+function hasPausedActiveVoice() {
+  if (!voice.joined || voice.deafened) return false;
+  for (const peer of peers.values()) {
+    if (peer.voiceAudio && peer.voiceIn && !personAudio(peer).muted && peer.voiceAudio.paused) return true;
+  }
+  return false;
+}
+
 function unlockVoiceAudio() {
   if (!voice.joined) return;
-  voice.ctx?.resume().catch(() => {});
-  applyVoiceOutput(); // play() again, now inside the gesture
+  const needCtx = voice.ctx?.state === 'suspended';
+  const needAudio = !voiceUnlock.hidden || hasPausedActiveVoice();
+  if (!needCtx && !needAudio) return;
+  if (needCtx) voice.ctx.resume().catch(() => {});
+  if (needAudio) applyVoiceOutput(); // play() again, now inside the gesture
 }
 document.addEventListener('pointerdown', unlockVoiceAudio, true);
 document.addEventListener('keydown', unlockVoiceAudio, true);
@@ -193,7 +277,7 @@ function levelOf(analyser) {
 async function joinVoice() {
   if (voice.joined) return;
   try {
-    voice.ctx ??= new AudioContext(); // created on this click, so it may play
+    voice.ctx ??= createVoiceContext(); // created on this click, so it may play
     await voice.ctx.resume();
     await prepareNoise();
     voice.track = await openMic();
@@ -202,18 +286,15 @@ async function joinVoice() {
     return;
   }
   voice.track.contentHint = 'speech';
-  buildVoiceMix(voice.track);
-  voice.analyser = analyserFor(voice.mix.mic.out);
   voice.joined = true;
   voice.muted = false;
   voice.deafened = false;
   voice.pttHeld = false;
-  applyTrackEnabled(); // push-to-talk starts closed
+  configureVoicePath(voice.track);
   document.body.classList.add('in-voice');
   chime(true);
   addSystem('Você entrou na voz.');
   broadcastVoice();
-  peers.forEach(sendVoiceTo);
   applyVoiceOutput();
   // With microphone permission granted, browsers unlock full ICE candidates:
   // retry any peer whose P2P connection failed or disconnected beforehand.
@@ -227,6 +308,7 @@ async function joinVoice() {
 function leaveVoice() {
   if (!voice.joined) return;
   voice.joined = false;
+  voice.direct = false;
   voiceUnlock.hidden = true;
   voice.pttHeld = false;
   stopSound();
@@ -298,26 +380,80 @@ $('me-deafen').onclick = () => setDeafened(!voice.deafened);
 // live in atalhos.js.
 
 // Speaking rings: a cheap level check 10 times a second, only while in voice.
+// Uses WebRTC native audioLevel (getSynchronizationSources / media-source stats)
+// on phones so remote and local tracks never get pulled into AudioContext just
+// for the green ring (a known source of crackling on Android Chrome & WebKit).
+let localStatsBusy = false;
+function remoteVoiceLevel(peer) {
+  const ssrc = peer.voiceTransceiver?.receiver?.getSynchronizationSources?.();
+  if (Array.isArray(ssrc) && ssrc.length && typeof ssrc[0].audioLevel === 'number') {
+    return ssrc[0].audioLevel;
+  }
+  return null;
+}
+
+function pollDirectLocalLevel() {
+  if (localStatsBusy || !voice.direct || !micOpen()) return;
+  let sender = null;
+  for (const peer of peers.values()) {
+    if (peer.voiceIn && peer.voiceTransceiver?.sender?.track) {
+      sender = peer.voiceTransceiver.sender;
+      break;
+    }
+  }
+  if (!sender?.getStats) return;
+  localStatsBusy = true;
+  sender.getStats().then((stats) => {
+    let level = 0;
+    stats.forEach((s) => {
+      if (s.type === 'media-source' && s.kind === 'audio' && typeof s.audioLevel === 'number') {
+        level = Math.max(level, s.audioLevel);
+      }
+    });
+    if (level > SPEAKING_LEVEL && voice.joined && micOpen()) {
+      const now = Date.now();
+      voice.lastLoud = now;
+      if (!voice.speaking) {
+        voice.speaking = true;
+        updateSpeaking();
+      }
+    }
+  }).catch(() => {}).finally(() => { localStatsBusy = false; });
+}
+
 setInterval(() => {
-  if (!voice.joined || !voice.ctx) return;
+  if (!voice.joined) return;
   const now = Date.now();
   let changed = false;
-  const check = (who, analyser, active) => {
-    if (active && analyser && levelOf(analyser) > SPEAKING_LEVEL) who.lastLoud = now;
+  const checkLevel = (who, level, active) => {
+    if (active && level > SPEAKING_LEVEL) who.lastLoud = now;
     const speaking = active && now - (who.lastLoud ?? 0) < SPEAKING_HOLD_MS;
     if (speaking !== !!who.speaking) {
       who.speaking = speaking;
       changed = true;
     }
   };
-  check(voice, voice.analyser, micOpen()); // the ring shows what the others hear
+  if (voice.analyser) {
+    checkLevel(voice, levelOf(voice.analyser), micOpen());
+  } else {
+    pollDirectLocalLevel();
+    checkLevel(voice, 0, micOpen());
+  }
+  const mobileAudio = isMobileAudio();
   peers.forEach((peer) => {
-    if (peer.voiceIn && peer.voiceTransceiver && !peer.voiceAnalyser) {
+    const active = peer.voiceIn && !peer.voiceMuted && !voice.deafened;
+    const nativeLvl = active ? remoteVoiceLevel(peer) : null;
+    if (nativeLvl !== null || mobileAudio) {
+      if (peer.voiceAnalyser) peer.voiceAnalyser = dropAnalyser(peer.voiceAnalyser);
+      checkLevel(peer, nativeLvl ?? 0, active);
+      return;
+    }
+    if (peer.voiceIn && peer.voiceTransceiver && voice.ctx && !peer.voiceAnalyser) {
       peer.voiceAnalyser = analyserFor(peer.voiceTransceiver.receiver.track);
     } else if (!peer.voiceIn && peer.voiceAnalyser) {
       peer.voiceAnalyser = dropAnalyser(peer.voiceAnalyser);
     }
-    check(peer, peer.voiceAnalyser, peer.voiceIn && !peer.voiceMuted && !voice.deafened);
+    checkLevel(peer, peer.voiceAnalyser ? levelOf(peer.voiceAnalyser) : 0, active);
   });
   if (changed) updateSpeaking();
 }, 100);
@@ -467,10 +603,11 @@ async function openVoiceSettings() {
 async function startVoicePreview() {
   stopVoicePreview();
   try {
-    voice.ctx ??= new AudioContext();
+    voice.ctx ??= createVoiceContext();
     await voice.ctx.resume();
     await prepareNoise();
-    previewAnalyser = analyserFor(voice.joined ? voice.mix.mic.out : previewMic(await openMic()));
+    const src = voice.joined ? (voice.mix ? voice.mix.mic.out : voice.track) : previewMic(await openMic());
+    previewAnalyser = analyserFor(src);
     await fillMicList();
     meterTimer = setInterval(() => {
       $('vs-meter').style.width = `${Math.min(100, Math.round(levelOf(previewAnalyser) * 400))}%`;
@@ -513,17 +650,14 @@ async function switchMic() {
     voice.track.stop();
     voice.track = track;
     track.contentHint = 'speech';
-    applyTrackEnabled();
-    dropAnalyser(voice.analyser);
-    plugMic(track); // the others keep receiving the same mixed track
-    voice.analyser = analyserFor(voice.mix.mic.out);
+    configureVoicePath(track);
   } else if (!previewAnalyser) {
     track.stop(); // no meter showing: nothing needs this mic
     return;
   }
   if (!previewAnalyser) return;
   dropAnalyser(previewAnalyser);
-  previewAnalyser = analyserFor(voice.joined ? voice.mix.mic.out : previewMic(track));
+  previewAnalyser = analyserFor(voice.joined ? (voice.mix ? voice.mix.mic.out : voice.track) : previewMic(track));
 }
 
 $('voice-settings-btn').onclick = openVoiceSettings;

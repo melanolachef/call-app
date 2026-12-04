@@ -41,6 +41,8 @@ function updateUnread() {
   $('tab-badge').textContent = String(unread);
   $('unfold-badge').hidden = unread === 0;
   $('unfold-badge').textContent = String(unread);
+  $('chat-toggle').setAttribute('aria-pressed', String(chatVisible()));
+  $('chat-toggle').setAttribute('aria-label', chatVisible() ? 'Esconder chat' : 'Mostrar chat');
   document.title = unread ? `(${unread}) CPX Call` : 'CPX Call';
 }
 
@@ -163,6 +165,7 @@ function setChatShown(shown) {
 $('chat-toggle').onclick = () => setChatShown(!chatVisible() || (mobile.matches && !document.body.classList.contains('chat-open')));
 $('chat-close').onclick = () => setChatShown(false);
 document.body.classList.toggle('chat-collapsed', load('chat-collapsed') === '1');
+updateUnread();
 wide.addEventListener('change', updateUnread);
 document.addEventListener('visibilitychange', updateUnread);
 mobile.addEventListener('change', updateUnread);
@@ -198,7 +201,6 @@ function goToLobby() {
     go();
   }
 }
-
 // Closing the tab, hitting Back or switching pages via link: close the room
 // WebSocket right away so the server removes us instead of waiting for ping timeout.
 window.addEventListener('pagehide', () => {
@@ -207,7 +209,7 @@ window.addEventListener('pagehide', () => {
   try { ws?.close(1000, 'pagehide'); } catch { /* ignore */ }
   releaseLock?.();
 });
-$('leave').onclick = goToLobby;
+$('leave').onclick = () => { if (okToLeave()) goToLobby(); };
 $('home').onclick = (e) => {
   e.preventDefault();
   if (okToLeave()) goToLobby();

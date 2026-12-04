@@ -411,33 +411,59 @@ async function handleSignal(peer, data) {
 }
 
 // We adjust every description we receive (it only changes what *we* send):
-// - Chrome sends mono Opus unless the other side says it plays stereo. Game
-//   and music audio deserve stereo and a higher bitrate. Only the first Opus
-//   section is touched: that's the screen's sound; voice (the next one) keeps
-//   Chrome's mono speech defaults.
+// - First m=audio section is the screen's sound: Chrome sends mono Opus unless
+//   the other side says it plays stereo, so we request stereo + 128 kbps + FEC.
+// - Second m=audio section is the voice channel: keep mono speech and enable
+//   in-band FEC + DTX so mobile 4G/Wi-Fi packet loss doesn't pop or crackle.
 // - Video starts from a low bandwidth guess, so the picture opened at 180p and
 //   took ~20s to sharpen. A 1.5 Mbps starting guess opens it sharp right away;
 //   if the real connection is worse, the estimate drops within seconds.
 const START_BITRATE_KBPS = 1500;
-function tuneDescription(description) {
-  let sdp = description.sdp ?? '';
-  const opus = [...sdp.matchAll(/a=rtpmap:(\d+) opus\/48000\/2/gi)].map((m) => m[1]);
-  for (const pt of opus) {
-    sdp = sdp.replace(new RegExp(`a=fmtp:${pt} ([^\r\n]*)`), (_, params) => {
-      const kept = params.split(';').filter((p) => p && !/^(stereo|sprop-stereo|maxaveragebitrate)=/.test(p));
-      return `a=fmtp:${pt} ${[...kept, 'stereo=1', 'sprop-stereo=1', 'maxaveragebitrate=128000'].join(';')}`;
+function tuneOpusSection(section, extraParams) {
+  const match = section.match(/a=rtpmap:(\d+) opus\/48000\/2/i);
+  if (!match) return section;
+  const pt = match[1];
+  const dropKeys = new Set(extraParams.map((p) => p.split('=')[0]));
+  const fmtpRe = new RegExp(`a=fmtp:${pt} ([^\r\n]*)`);
+  if (fmtpRe.test(section)) {
+    return section.replace(fmtpRe, (_, params) => {
+      const kept = params.split(';').filter((p) => p && !dropKeys.has(p.split('=')[0]));
+      return `a=fmtp:${pt} ${[...kept, ...extraParams].join(';')}`;
     });
   }
-  const video = [...sdp.matchAll(/a=rtpmap:(\d+) (VP8|VP9|H264|AV1)\/90000/gi)].map((m) => m[1]);
-  for (const pt of new Set(video)) {
-    const fmtp = new RegExp(`a=fmtp:${pt} ([^\r\n]*)`, 'g');
-    if (fmtp.test(sdp)) {
-      sdp = sdp.replace(fmtp, (line, params) => (params.includes('x-google-start-bitrate') ? line : `${line};x-google-start-bitrate=${START_BITRATE_KBPS}`));
-    } else {
-      sdp = sdp.replace(new RegExp(`(a=rtpmap:${pt} [^\r\n]*)`, 'g'), `$1\r\na=fmtp:${pt} x-google-start-bitrate=${START_BITRATE_KBPS}`);
+  return section.replace(
+    new RegExp(`(a=rtpmap:${pt} [^\r\n]*)`),
+    `$1\r\na=fmtp:${pt} ${extraParams.join(';')}`,
+  );
+}
+
+function tuneDescription(description) {
+  const raw = description.sdp ?? '';
+  const parts = raw.split(/(?=m=)/);
+  let audioIndex = 0;
+  for (let i = 0; i < parts.length; i++) {
+    let sec = parts[i];
+    if (sec.startsWith('m=audio ')) {
+      if (audioIndex === 0) {
+        sec = tuneOpusSection(sec, ['stereo=1', 'sprop-stereo=1', 'maxaveragebitrate=128000', 'useinbandfec=1']);
+      } else {
+        sec = tuneOpusSection(sec, ['stereo=0', 'useinbandfec=1', 'usedtx=1']);
+      }
+      audioIndex++;
+    } else if (sec.startsWith('m=video ')) {
+      const video = [...sec.matchAll(/a=rtpmap:(\d+) (VP8|VP9|H264|AV1)\/90000/gi)].map((m) => m[1]);
+      for (const pt of new Set(video)) {
+        const fmtp = new RegExp(`a=fmtp:${pt} ([^\r\n]*)`, 'g');
+        if (fmtp.test(sec)) {
+          sec = sec.replace(fmtp, (line, params) => (params.includes('x-google-start-bitrate') ? line : `${line};x-google-start-bitrate=${START_BITRATE_KBPS}`));
+        } else {
+          sec = sec.replace(new RegExp(`(a=rtpmap:${pt} [^\r\n]*)`, 'g'), `$1\r\na=fmtp:${pt} x-google-start-bitrate=${START_BITRATE_KBPS}`);
+        }
+      }
     }
+    parts[i] = sec;
   }
-  return { type: description.type, sdp };
+  return { type: description.type, sdp: parts.join('') };
 }
 
 function handleProfile(peer, data) {
