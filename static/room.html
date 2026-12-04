@@ -336,7 +336,6 @@
     .icon-btn[aria-pressed="true"] { background: var(--danger-bg); color: var(--danger); }
     .cam-btn.on { background: var(--primary); color: var(--on-primary); }
     .cam-btn.on:hover:not(:disabled) { background: var(--primary); }
-    #invite-bar.copied { background: rgb(48 209 88 / .2); color: var(--online); }
     #leave { background: #FF453A; color: #fff; }
     #leave:hover:not(:disabled) { background: #FF5950; }
     #react-btn { font-size: 18px; line-height: 1; }
@@ -521,12 +520,14 @@
       .person { padding: 7px 12px; border-radius: var(--r-md); }
       .person:hover { background: var(--raised); }
       .voice-panel { display: flex; align-items: center; gap: 8px; margin: auto 0 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); }
+      .voice-panel[hidden] { display: none; }
       .vp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
       .vp-text strong { font-weight: 600; }
       .vp-text strong.online { color: var(--online); }
       .vp-text .mono { font-size: 11px; color: var(--faint); }
       #vp-leave { background: none; color: var(--danger); }
-      .me { margin: 0 -8px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--bg); }
+      .me { margin: auto -8px 0; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--bg); }
+      .voice-panel:not([hidden]) + .me { margin-top: 0; }
       .me .avatar { cursor: pointer; }
       #me-mic, #me-deafen { display: inline-flex; }
       #edit, #voice-leave { display: none !important; }
@@ -593,7 +594,7 @@
       .m-only { display: inline; }
       .m-hide { display: none; }
       .app { display: flex; flex-direction: column; height: auto; min-height: 100dvh; padding: 0 max(16px, env(safe-area-inset-right)) calc(var(--tabbar-h) + 96px) max(16px, env(safe-area-inset-left)); }
-      .side, .mode-pill, .quality-btn, #notify-btn, #live, #net, .seats, .top-end .vsep, #timer, #online, .screen-actions .volume, .pip-btn, #react-btn, #sound-btn, #invite-bar, .ctl-sep, .chat-head, #chat-toggle, #leave, .screen-viewers, .p2p-kind { display: none !important; }
+      .side, .mode-pill, .quality-btn, #notify-btn, #live, #net, .seats, .top-end .vsep, #timer, #online, .screen-actions .volume, .pip-btn, #react-btn, #sound-btn, .ctl-sep, .chat-head, #chat-toggle, #leave, .screen-viewers, .p2p-kind { display: none !important; }
 
       /* Top bar: back, the room's name over "-k3f9x2 · 4/12 · 00:42:10", Convidar. */
       .topbar { flex: none; min-height: 64px; margin: 0 calc(-1 * max(16px, env(safe-area-inset-right))) 0 calc(-1 * max(16px, env(safe-area-inset-left))); padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(6px, env(safe-area-inset-left)); gap: 6px; }
@@ -934,7 +935,7 @@
         <ul class="panel-calls" id="home-calls"></ul>
       </div>
 
-      <div class="voice-panel" id="voice-panel">
+      <div class="voice-panel" id="voice-panel" hidden>
         <span class="vp-text"><strong id="vp-title"></strong><span class="mono" id="vp-sub"></span></span>
         <button type="button" class="btn small ghost" id="vp-back" title="Voltar para as telas e câmeras da call" hidden>Ver call</button>
         <button type="button" class="btn small primary" id="vp-join">Entrar na voz</button>
@@ -1050,7 +1051,6 @@
         <button class="ctl" id="react-btn" title="Reagir" aria-label="Reagir" aria-haspopup="true" aria-expanded="false">😊</button>
         <button class="ctl" id="sound-btn" title="Sons (Soundpad)" aria-label="Sons" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
         <button class="ctl" id="chat-toggle" title="Mostrar ou esconder chat" aria-label="Chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span class="badge" id="chat-badge" hidden></span></button>
-        <button class="ctl" id="invite-bar" title="Copiar o convite da sala" aria-label="Copiar convite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
         <button class="ctl" id="leave" title="Sair da sala" aria-label="Sair da sala"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         <button class="ctl" id="dock-hangup" title="Sair da voz" aria-label="Sair da voz" hidden></button>
         <button class="ctl more-btn" id="more-btn" title="Mais" aria-label="Mais opções" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>

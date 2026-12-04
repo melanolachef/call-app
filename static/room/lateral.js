@@ -226,24 +226,20 @@ async function invite() {
     toast('Convite copiado. É só colar na conversa.');
     // The button itself confirms, as in the design ("✓ Copiado").
     const button = $('invite');
-    const barBtn = $('invite-bar');
     $('invite-desk').textContent = '✓ Copiado';
     $('invite-mob').textContent = '✓ Copiado';
     button.classList.add('copied');
-    barBtn?.classList.add('copied');
     clearTimeout(button.resetTimer);
     button.resetTimer = setTimeout(() => {
       $('invite-desk').textContent = 'Copiar';
       $('invite-mob').textContent = 'Convidar';
       button.classList.remove('copied');
-      barBtn?.classList.remove('copied');
     }, 2000);
   } catch {
     window.prompt('Copie o convite:', `${text} ${url}`); // clipboard needs HTTPS
   }
 }
 $('invite').onclick = invite;
-$('invite-bar').onclick = invite;
 
 const notice = $('notice');
 const RELOAD = { label: 'Entrar de novo', run: () => location.reload() };
