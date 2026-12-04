@@ -32,11 +32,18 @@ let quality = loadQuality();
 // What the others are told ("Jogo" / "Texto") and what the old code reads.
 let shareMode = quality.priority === 'text' ? 'texto' : 'jogo';
 
-// Upload per viewer (one encode each in a mesh): ~0,09 bit per pixel per
-// frame, between 0,8 and 6 Mb/s. 720p30 ≈ 2,5 Mb/s, as before.
-function qualityBitrate(height, fps) {
+// Upload per viewer: ~0.09 bpp for motion (games/video), ~0.075 bpp for text.
+// Ceilings scale with resolution so 1080p60 (8.5 Mb/s) and 1440p60 (12 Mb/s)
+// aren't starved at 6 Mb/s, while browser mesh with 3+ viewers caps at 6 Mb/s
+// per viewer inside encoderSettings().
+function qualityBitrate(height, fps, priority = quality.priority) {
   const width = Math.round((height * 16) / 9);
-  return Math.round(Math.min(6_000_000, Math.max(800_000, width * height * fps * 0.09)));
+  const bpp = priority === 'text' ? 0.075 : 0.09;
+  const cap = priority === 'text' ? 6_000_000
+    : height >= 1440 ? 12_000_000
+    : height >= 1080 ? 8_500_000
+    : 6_000_000;
+  return Math.round(Math.min(cap, Math.max(800_000, width * height * fps * bpp)));
 }
 
 // ---------- ajuste automático (PC no limite) ----------
@@ -80,11 +87,18 @@ function currentCaps() {
   return levelCaps(Math.min(LEVEL_COUNT - 1, adaptLevel + extra));
 }
 
-// What the others see before clicking "Assistir": "720p · 30 fps · Jogo".
-// Sent with every change (mode, automatic step down, 3+ viewers).
+function actualCaptureHeight() {
+  return Math.round(localTrack?.getSettings?.().height || 0);
+}
+
+// What the others see before clicking "Assistir": "720p · 30 fps · Fluidez".
+// Clamped to the real capture height so a 1080p monitor never advertises 1440p.
 function shareInfo() {
   const caps = currentCaps();
-  const height = nativeShare.active && nativeShare.height ? nativeShare.height : caps.maxHeight;
+  const captured = actualCaptureHeight();
+  const height = nativeShare.active && nativeShare.height
+    ? nativeShare.height
+    : captured > 0 ? Math.min(caps.maxHeight, captured) : caps.maxHeight;
   return { sharing: true, audio: !!localAudio, mode: shareMode, height, fps: caps.fps };
 }
 let lastShareInfo = '';
@@ -136,19 +150,61 @@ function adaptQuality(limited) {
   }
 }
 
+// Live outbound encoder telemetry (real height, FPS, codec and Mb/s) shown to
+// the sharer so they see what is actually leaving the PC, not just the target.
+let localShareStats = { height: 0, fps: 0, codec: '', mbps: 0 };
+let localBytesPrev = new Map();
+let adaptTick = 0;
+
+function shortCodecName(stats, codecId) {
+  const mime = codecId ? stats.get(codecId)?.mimeType : '';
+  if (!mime) return '';
+  const name = mime.split('/')[1]?.toUpperCase() || '';
+  return ['H264', 'VP9', 'VP8', 'AV1'].includes(name) ? name : '';
+}
+
 setInterval(async () => {
   if (!localTrack) return;
+  adaptTick = (adaptTick + 1) % 2;
   let limited = false;
   let sending = false;
+  let bestHeight = 0;
+  let bestFps = 0;
+  let bestCodec = '';
+  let bestMbps = 0;
+  const now = performance.now();
   for (const peer of peers.values()) {
     if (!peer.transceiver?.sender.track) continue;
     sending = true;
-    (await peer.transceiver.sender.getStats()).forEach((s) => {
-      if (s.type === 'outbound-rtp' && s.qualityLimitationReason === 'cpu') limited = true;
+    const stats = await peer.transceiver.sender.getStats();
+    stats.forEach((s) => {
+      if (s.type !== 'outbound-rtp') return;
+      if (s.qualityLimitationReason === 'cpu') limited = true;
+      if (s.frameHeight) bestHeight = Math.max(bestHeight, s.frameHeight);
+      if (s.framesPerSecond) bestFps = Math.max(bestFps, Math.round(s.framesPerSecond));
+      const c = shortCodecName(stats, s.codecId);
+      if (c && !bestCodec) bestCodec = c;
+      if (typeof s.bytesSent === 'number') {
+        const prev = localBytesPrev.get(peer.id);
+        if (prev && now > prev.at && s.bytesSent >= prev.bytes) {
+          const mbps = ((s.bytesSent - prev.bytes) * 8) / ((now - prev.at) * 1000);
+          bestMbps = Math.max(bestMbps, mbps);
+        }
+        localBytesPrev.set(peer.id, { bytes: s.bytesSent, at: now });
+      }
     });
   }
-  if (sending) adaptQuality(limited);
-}, ADAPT_EVERY_MS);
+  const nextStats = sending
+    ? { height: bestHeight, fps: bestFps, codec: bestCodec, mbps: bestMbps }
+    : { height: 0, fps: 0, codec: '', mbps: 0 };
+  const changed = nextStats.height !== localShareStats.height
+    || nextStats.fps !== localShareStats.fps
+    || nextStats.codec !== localShareStats.codec
+    || Math.abs(nextStats.mbps - localShareStats.mbps) >= 0.3;
+  localShareStats = nextStats;
+  if (changed) refresh();
+  if (sending && adaptTick === 0) adaptQuality(limited);
+}, ADAPT_EVERY_MS / 2);
 
 function captureConstraints() {
   const caps = currentCaps();
@@ -158,10 +214,18 @@ function captureConstraints() {
 function encoderSettings(sender) {
   const caps = currentCaps();
   const height = sender.track.getSettings().height || caps.maxHeight;
+  let maxBitrate = qualityBitrate(caps.maxHeight, caps.fps, quality.priority);
+  if (!nativeShare.active && viewerCount() >= 3) {
+    maxBitrate = Math.min(maxBitrate, 6_000_000);
+  }
+  // Avoid blurry fractional downscaling when a window is only a few pixels taller.
+  const scaleResolutionDownBy = height > caps.maxHeight + 8
+    ? Math.round((height / caps.maxHeight) * 100) / 100
+    : 1;
   return {
-    maxBitrate: qualityBitrate(caps.maxHeight, caps.fps),
+    maxBitrate,
     maxFramerate: caps.fps,
-    scaleResolutionDownBy: Math.max(1, height / caps.maxHeight),
+    scaleResolutionDownBy,
   };
 }
 
@@ -170,12 +234,15 @@ async function tuneSender(peer) {
   if (!sender?.track) return;
   const params = sender.getParameters();
   if (!params.encodings?.length) return; // not negotiated yet: retried once connected
-  Object.assign(params.encodings[0], encoderSettings(sender));
+  Object.assign(params.encodings[0], encoderSettings(sender), {
+    priority: 'high',
+    networkPriority: 'high',
+  });
   params.degradationPreference = PRIORITY[quality.priority].degradation;
   try {
     await sender.setParameters(params);
   } catch {
-    // Some browsers reject degradationPreference: retry with fresh params without it.
+    // Some browsers reject degradationPreference or priority fields: retry with core caps only.
     const retry = sender.getParameters();
     if (!retry.encodings?.length) return;
     Object.assign(retry.encodings[0], encoderSettings(sender));
@@ -193,6 +260,8 @@ function setQuality(patch) {
   drops = 0;
   strikes = 0;
   calm = 0;
+  localShareStats = { height: 0, fps: 0, codec: '', mbps: 0 };
+  localBytesPrev.clear();
   if (nativeShare.active) {
     updateNativeShareQuality();
     broadcastShareInfo();
@@ -284,7 +353,7 @@ function renderQualityPicker() {
     choiceButton('Fluidez', priority === 'motion', () => setQuality({ priority: 'motion' }), 'Jogos e vídeo: mantém os quadros e baixa a resolução se precisar'),
     choiceButton('Nitidez', priority === 'text', () => setQuality({ priority: 'text' }), 'Código e documentos: mantém a resolução e baixa os quadros se precisar'),
   );
-  const mbps = (qualityBitrate(height, fps) / 1_000_000).toFixed(1).replace('.', ',');
+  const mbps = (qualityBitrate(height, fps, priority) / 1_000_000).toFixed(1).replace('.', ',');
   const heavy = height * fps >= 1080 * 60 || height >= 1440;
   $('q-cost').textContent = `até ${mbps} Mb/s por pessoa assistindo${heavy ? ' · pesa mais no PC e na internet de quem compartilha' : ''}`;
   $('q-cost').classList.toggle('warn', heavy);
@@ -1011,6 +1080,8 @@ function stopShare() {
   drops = 0;
   strikes = 0;
   calm = 0;
+  localShareStats = { height: 0, fps: 0, codec: '', mbps: 0 };
+  localBytesPrev.clear();
   localTrack.onended = null;
   localTrack.stop();
   localTrack = null;
