@@ -100,7 +100,14 @@ function shareInfo() {
     ? nativeShare.height
     : captured > 0 ? Math.min(caps.maxHeight, captured) : caps.maxHeight;
   const audioOn = !!localAudio && localAudio.enabled;
-  return { sharing: true, audio: audioOn, mode: shareMode, height, fps: caps.fps };
+  return {
+    sharing: true,
+    audio: audioOn,
+    audioIsolated: !audioOn || shareAudioIsolated,
+    mode: shareMode,
+    height,
+    fps: caps.fps,
+  };
 }
 let lastShareInfo = '';
 function broadcastShareInfo() {
@@ -980,10 +987,16 @@ function removePeer(id) {
 
 shareBtn.onclick = () => (isSharing() ? stopShare() : openShareDialog());
 
-// What is shared also brings its sound when the browser allows it: a tab, or
-// the whole screen's system audio on Windows. No voice processing (it ruins
-// music and game audio), and restrictOwnAudio keeps what this tab plays (the
-// friends' streams) out of it, so nobody hears an echo of themselves.
+// What is shared also brings its sound when the browser allows it:
+// - Tabs (`displaySurface: 'browser'`) are natively isolated to that tab.
+// - Windows (`windowAudio: 'window'`) capture only that window's process audio
+//   on Chromium 132+ (Windows 11 / macOS), never the call.
+// - Full screens (`systemAudio: 'include'`) ask for `restrictOwnAudio: true` so
+//   the browser excludes CPX Call's own audio from system loopback.
+// When the OS/browser cannot guarantee isolation (e.g. Linux PipeWire, Firefox,
+// older Chrome, or capturing the same browser window), a real-time anti-loopback
+// guard mutes system loopback whenever call voices are playing so viewers never
+// hear themselves echo back.
 const SHARE_AUDIO = {
   echoCancellation: false,
   noiseSuppression: false,
@@ -991,6 +1004,109 @@ const SHARE_AUDIO = {
   restrictOwnAudio: true,
   suppressLocalAudioPlayback: false,
 };
+
+let shareAudioIsolated = true;
+let shareAudioGuard = null; // { ctx, source, gain, dest, track, timer, lastCallAudioAt }
+
+function shareAudioOutboundTrack() {
+  return shareAudioGuard?.track ?? localAudio;
+}
+
+function isSameBrowserWindow(label) {
+  if (!label) return false;
+  const low = label.toLowerCase();
+  if (low.includes('cpx call')) return true;
+  const ua = navigator.userAgent.toLowerCase();
+  if (ua.includes('edg/') && low.includes('edge')) return true;
+  if (ua.includes('firefox') && low.includes('firefox')) return true;
+  if (ua.includes('opr/') && low.includes('opera')) return true;
+  if (ua.includes('vivaldi') && low.includes('vivaldi')) return true;
+  if (navigator.brave && low.includes('brave')) return true;
+  if (ua.includes('chrome') && (low.includes('chrome') || low.includes('brave') || low.includes('chromium'))) return true;
+  return false;
+}
+
+function anyCallAudioPlaying() {
+  if (typeof soundpad === 'object' && soundpad.playing) return true;
+  for (const peer of peers.values()) {
+    if (peer.iWatch && peer.hasAudio && !soundMuted && soundVolume > 0 && personAudio(peer).screen > 0) {
+      return true;
+    }
+    if (!voice.joined || voice.deafened || !peer.voiceIn || peer.voiceMuted) continue;
+    if (personAudio(peer).muted) continue;
+    if (peer.speaking) return true;
+    const nativeLvl = typeof remoteVoiceLevel === 'function' ? remoteVoiceLevel(peer) : null;
+    if (nativeLvl !== null && nativeLvl > 0.003) return true;
+    if (peer.voiceAnalyser && typeof levelOf === 'function' && levelOf(peer.voiceAnalyser) > 0.006) return true;
+  }
+  return false;
+}
+
+function dropShareAudioGuard() {
+  if (!shareAudioGuard) return;
+  const g = shareAudioGuard;
+  shareAudioGuard = null;
+  clearInterval(g.timer);
+  try { g.source.disconnect(); } catch { /* ignore */ }
+  try { g.gain.disconnect(); } catch { /* ignore */ }
+  try { g.track.stop(); } catch { /* ignore */ }
+  g.ctx.close().catch(() => {});
+}
+
+function buildShareAudioGuard(rawAudio) {
+  dropShareAudioGuard();
+  if (typeof AudioContext !== 'function') return null;
+  try {
+    const ctx = new AudioContext({ latencyHint: 'interactive' });
+    const source = ctx.createMediaStreamSource(new MediaStream([rawAudio]));
+    const gain = ctx.createGain();
+    gain.gain.value = rawAudio.enabled ? 1 : 0;
+    const dest = ctx.createMediaStreamDestination();
+    source.connect(gain).connect(dest);
+    const track = dest.stream.getAudioTracks()[0];
+    track.contentHint = 'music';
+    track.enabled = rawAudio.enabled;
+    const guard = { ctx, source, gain, dest, track, timer: null, lastCallAudioAt: 0 };
+    guard.timer = setInterval(() => {
+      if (shareAudioGuard !== guard) return;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const nowMs = performance.now();
+      const userMuted = !localAudio || !localAudio.enabled;
+      if (userMuted) {
+        gain.gain.setTargetAtTime(0, ctx.currentTime, 0.005);
+        return;
+      }
+      if (anyCallAudioPlaying()) {
+        guard.lastCallAudioAt = nowMs;
+        gain.gain.setTargetAtTime(0, ctx.currentTime, 0.005); // 5ms instant mute: zero echo
+      } else if (nowMs - guard.lastCallAudioAt > 340) {
+        gain.gain.setTargetAtTime(1, ctx.currentTime, 0.04); // 40ms smooth restore
+      }
+    }, 20);
+    shareAudioGuard = guard;
+    return guard;
+  } catch (err) {
+    console.warn('shareAudioGuard', err);
+    return null;
+  }
+}
+
+async function detectAudioIsolation(videoTrack, audioTrack) {
+  if (!audioTrack) return true;
+  const surface = videoTrack?.getSettings?.().displaySurface || '';
+  if (surface === 'browser') return true; // tab capture is strictly isolated to that tab
+  let settings = audioTrack.getSettings?.() || {};
+  if (settings.restrictOwnAudio === true) return true;
+  // Explicitly request restrictOwnAudio in case the initial dict was ignored.
+  try {
+    await audioTrack.applyConstraints({ restrictOwnAudio: true });
+    settings = audioTrack.getSettings?.() || {};
+    if (settings.restrictOwnAudio === true) return true;
+  } catch { /* unsupported on this browser/OS */ }
+  // Window capture of a separate app/game (not the same browser) is process-isolated.
+  if (surface === 'window' && !isSameBrowserWindow(videoTrack?.label || '')) return true;
+  return false;
+}
 
 // By default, Chrome and Edge bring the chosen window or tab to the front as
 // soon as sharing starts, which hides the call. A CaptureController asks them
@@ -1007,28 +1123,63 @@ async function getDisplay(options) {
   return stream;
 }
 
-async function captureScreen() {
+async function captureScreen(allowSystemAudio = selectedSurface === 'monitor') {
   const video = captureConstraints(true);
-  if (!wantShareAudio) return getDisplay({ video, audio: false, surfaceSwitching: 'include', preferCurrentTab: false });
+  const base = {
+    video,
+    selfBrowserSurface: 'exclude', // never allow picking the CPX Call tab itself
+    surfaceSwitching: 'include',
+    preferCurrentTab: false,
+  };
+  if (!wantShareAudio) return getDisplay({ ...base, audio: false });
   try {
-    // surfaceSwitching: Chrome/Edge offer "share this tab instead" in their own bar.
-    return await getDisplay({ video, audio: SHARE_AUDIO, systemAudio: 'include', surfaceSwitching: 'include', preferCurrentTab: false });
+    // windowAudio: 'window' requests per-window isolated audio (Chrome 132+).
+    // systemAudio is only enabled when the user explicitly chose Full Screen
+    // (or is switching live), never sneaking system loopback into Window/Tab picks.
+    return await getDisplay({
+      ...base,
+      audio: SHARE_AUDIO,
+      windowAudio: 'window',
+      systemAudio: allowSystemAudio ? 'include' : 'exclude',
+    });
   } catch (err) {
     if (err.name === 'NotAllowedError' || err.name === 'AbortError') throw err; // picker cancelled
-    // A browser that rejects audio capture outright: share without sound.
-    return getDisplay({ video, audio: false });
+    try {
+      return await getDisplay({ ...base, audio: SHARE_AUDIO });
+    } catch (err2) {
+      if (err2.name === 'NotAllowedError' || err2.name === 'AbortError') throw err2;
+      // A browser that rejects audio capture outright: share without sound.
+      return getDisplay({ video: captureConstraints(false), audio: false });
+    }
   }
 }
 
 // A fresh capture's tracks become what we share (first share or a switch).
-function adoptShareTracks(stream) {
+async function adoptShareTracks(stream) {
+  dropShareAudioGuard();
   sharePaused = false;
+  shareAudioIsolated = true;
   localTrack = stream.getVideoTracks()[0];
   localAudio = stream.getAudioTracks()[0] ?? null;
   if (localAudio) {
     localAudio.contentHint = 'music'; // Opus in music mode, not voice
+    shareAudioIsolated = await detectAudioIsolation(localTrack, localAudio);
+    if (!shareAudioIsolated) {
+      // OS/browser did not isolate CPX Call audio: enable browser AEC if accepted
+      // and wrap with the real-time Anti-Loopback Guard so call voices never echo.
+      try {
+        await localAudio.applyConstraints({
+          echoCancellation: true,
+          noiseSuppression: false,
+          autoGainControl: false,
+        });
+      } catch { /* keep raw track under our Web Audio guard */ }
+      buildShareAudioGuard(localAudio);
+    }
     localAudio.onended = () => { // sound stopped but the screen goes on
+      dropShareAudioGuard();
       localAudio = null;
+      shareAudioIsolated = true;
       peers.forEach((peer) => {
         sendScreenTo(peer);
         send(peer.id, shareInfo());
@@ -1043,17 +1194,19 @@ function adoptShareTracks(stream) {
   localTrack.onended = stopShare; // the browser's own "stop sharing" bar
 }
 
-const NO_SOUND_TIP = 'Compartilhando sem som. Para incluir o som, escolha "Tela inteira" e marque "Compartilhar áudio do sistema", ou uma aba do Chrome com "Compartilhar áudio da guia".';
+const NO_SOUND_TIP = 'Compartilhando sem som. Para som isolado sem eco da call, compartilhe uma Aba ou uma Janela (Chrome/Edge atualizado), ou Tela inteira com áudio do sistema.';
+const ANTI_ECHO_TIP = 'Proteção anti-eco ativada: o som da tela silencia automaticamente enquanto alguém fala na call para ninguém se escutar. Para som 100% isolado, compartilhe a janela do jogo ou a aba.';
 
 async function startShare() {
   let stream;
   try {
-    stream = await captureScreen();
+    stream = await captureScreen(selectedSurface === 'monitor');
   } catch {
     return; // usuário cancelou a escolha
   }
-  adoptShareTracks(stream);
+  await adoptShareTracks(stream);
   if (wantShareAudio && !localAudio) toast(NO_SOUND_TIP, 9000);
+  else if (localAudio && !shareAudioIsolated) toast(ANTI_ECHO_TIP, 9000);
   setPreview(previewOn);
   retuneCamera(); // the camera steps down while you share
   lastShareInfo = JSON.stringify(shareInfo());
@@ -1071,7 +1224,7 @@ async function switchShare() {
   switchingShare = true;
   let stream;
   try {
-    stream = await captureScreen();
+    stream = await captureScreen(true);
   } catch {
     return; // cancelled: the current screen goes on
   } finally {
@@ -1084,12 +1237,17 @@ async function switchShare() {
   const old = [localTrack, localAudio].filter(Boolean);
   for (const track of old) track.onended = null; // stopping them must not end the share
   const hadSound = !!localAudio;
-  adoptShareTracks(stream);
+  await adoptShareTracks(stream);
   await Promise.all([...peers.values()].map(sendScreenTo));
   old.forEach((track) => track.stop());
   setPreview(previewOn);
   broadcastShareInfo(); // the sound may have come or gone
-  toast(hadSound && !localAudio ? `Tela trocada. ${NO_SOUND_TIP}` : 'Tela trocada.', hadSound && !localAudio ? 9000 : 2500);
+  toast(
+    hadSound && !localAudio ? `Tela trocada. ${NO_SOUND_TIP}`
+      : localAudio && !shareAudioIsolated ? `Tela trocada. ${ANTI_ECHO_TIP}`
+      : 'Tela trocada.',
+    (hadSound && !localAudio) || (localAudio && !shareAudioIsolated) ? 9000 : 2500,
+  );
   refresh();
 }
 function toggleShareAudioLive() {
@@ -1098,6 +1256,12 @@ function toggleShareAudioLive() {
     return;
   }
   localAudio.enabled = !localAudio.enabled;
+  if (shareAudioGuard) {
+    shareAudioGuard.track.enabled = localAudio.enabled;
+    if (!localAudio.enabled) {
+      shareAudioGuard.gain.gain.setTargetAtTime(0, shareAudioGuard.ctx.currentTime, 0.005);
+    }
+  }
   broadcastShareInfo();
   refresh();
 }
@@ -1327,6 +1491,8 @@ function stopShare() {
     localAudio.stop();
     localAudio = null;
   }
+  dropShareAudioGuard();
+  shareAudioIsolated = true;
   localScreen.video.srcObject = null;
   retuneCamera();
   peers.forEach((peer) => {
