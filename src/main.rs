@@ -1535,4 +1535,29 @@ mod tests {
             Some(Ok(Message::Close(_))) | None
         ));
     }
+
+    #[tokio::test]
+    async fn joining_second_room_replaces_previous_connection_immediately() {
+        let addr = start_server().await;
+        let device = "0123456789abcdef0123456789abcdef";
+        let mut first = connect(&addr, &format!("block-1?aparelho={device}")).await;
+        recv(&mut first).await; // welcome in block-1
+
+        let mut second = connect(&addr, &format!("block-2?aparelho={device}")).await;
+        recv(&mut second).await; // welcome in block-2
+
+        // First socket immediately receives `replaced` and closes.
+        assert_eq!(recv(&mut first).await, json!({ "type": "replaced" }));
+        assert!(matches!(
+            first.next().await,
+            Some(Ok(Message::Close(_))) | None
+        ));
+
+        // Room counts already reflect only the new call (zero ghost in block-1).
+        let (_, body) = http(&addr, "GET", "/api/rooms?ids=block-1,block-2", "", "").await;
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({ "block-1": 0, "block-2": 1 })
+        );
+    }
 }

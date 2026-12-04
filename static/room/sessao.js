@@ -65,12 +65,13 @@ onProfileChangedElsewhere(() => {
   else refresh();
 });
 
-// ---------- uma aba por sala ----------
+// ---------- uma call por navegador ----------
 
-// Opening the same room in a second tab would make you appear twice. One Web
-// Lock per room (shared by all tabs of this browser) detects that: the new tab
-// can "steal" it, which makes the old tab's request reject so it leaves.
-const ROOM_LOCK = `friends-call-room:${roomId}`;
+// Opening any call in a second tab (same room or another room) would put you
+// in two calls at once. One browser-wide Web Lock detects that: the new tab
+// steals it automatically when switching rooms or prompts when opening a
+// duplicate tab, and the old tab tears down its call cleanly.
+const ROOM_LOCK = 'friends-call-active';
 let releaseLock = null;
 
 function enterRoom(takeover = false) {
@@ -80,7 +81,7 @@ function enterRoom(takeover = false) {
   }
   navigator.locks.request(ROOM_LOCK, takeover ? { steal: true } : { ifAvailable: true }, (lock) => {
     if (!lock) {
-      showNotice('Você já está nesta sala', 'Ela está aberta em outra aba deste navegador.', {
+      showNotice('Você já está em uma call', 'Há outra aba deste navegador conectada a uma call.', {
         label: 'Usar esta aba',
         run: () => {
           notice.close();
@@ -93,10 +94,10 @@ function enterRoom(takeover = false) {
     return new Promise((resolve) => (releaseLock = resolve)); // held until we leave
   }).catch((err) => {
     if (err.name !== 'AbortError') return;
-    leaveRoom('Sala aberta em outra aba', 'Você continuou nesta sala em outra aba deste navegador.', {
+    leaveRoom('Você continuou em outra aba', 'Esta call foi aberta em outra aba deste navegador.', {
       label: 'Usar esta aba',
       run: () => {
-        // This page's state is torn down: reload and steal the room back.
+        // This page's state is torn down: reload and steal the call back.
         try { sessionStorage.setItem('takeover', '1'); } catch { /* falls back to the "Usar esta aba" prompt */ }
         location.reload();
       },
@@ -118,6 +119,10 @@ let reconnectAt = 0; // when the next attempt starts (for the countdown)
 
 async function join() {
   hwH264 = await hwH264Ready; // needed before any peer (ICE servers come in the welcome)
+  if (left) return;
+  if (ws && ws.readyState !== WebSocket.CLOSED) {
+    try { ws.close(1000, 'reconnect'); } catch { /* already closing */ }
+  }
   const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/${roomId}?dono=${ownerKey()}&aparelho=${deviceKey()}&nick=${encodeURIComponent(myNick || '')}`);
   ws = socket;
   ws.onmessage = onMessage;
@@ -138,7 +143,15 @@ async function join() {
       myId = null;
       refresh();
       const home = { label: 'Ir para o início', run: () => location.assign('/') };
-      if (why === 'kicked') {
+      if (why === 'replaced') {
+        leaveRoom('Você entrou em outra call', 'Sua conta foi conectada em outra sala ou aparelho, então desconectamos esta aba.', {
+          label: 'Voltar para esta sala',
+          run: () => {
+            try { sessionStorage.setItem('takeover', '1'); } catch { /* ok */ }
+            location.reload();
+          },
+        });
+      } else if (why === 'kicked') {
         left = true; // don't come back by ourselves
         showNotice('Você foi removido da sala', 'O dono tirou você daqui.', home);
       } else if (why === 'forbidden') { // a group room (#189), and you're not in the group
@@ -276,6 +289,7 @@ function onMessage(ev) {
     case 'kicked':
     case 'forbidden': // group room, not a member (#189)
     case 'closed': // the group room was deleted
+    case 'replaced': // same account/device joined another call
       turnedAway = msg.type;
       break;
     case 'room': {
