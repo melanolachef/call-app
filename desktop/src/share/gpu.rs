@@ -172,7 +172,7 @@ impl Converter {
             let mut view = None;
             unsafe {
                 self.video_device.CreateVideoProcessorOutputView(
-                    tex,
+                    &*tex,
                     &enumerator,
                     &view_desc,
                     Some(&mut view),
