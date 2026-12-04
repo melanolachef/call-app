@@ -18,6 +18,12 @@ pub trait AudioOutput: Send {
     fn write_frame(&mut self, stereo: &[f32; FRAME_SAMPLES * 2]) -> bool;
 }
 
+/// Stereo capture device delivering 20 ms interleaved stereo 48 kHz float32 frames
+/// (used for Linux PipeWire/PulseAudio desktop/game audio loopback).
+pub trait StereoAudioInput: Send {
+    fn read_stereo_frame(&mut self, out: &mut [f32; FRAME_SAMPLES * 2]) -> bool;
+}
+
 /// Silent no-op audio backend used in tests or when no audio daemon exists.
 pub struct NullAudio;
 
@@ -59,6 +65,27 @@ pub fn open_default_output() -> Result<Box<dyn AudioOutput>, String> {
     Ok(Box::new(NullAudio))
 }
 
+/// Opens the system desktop/game audio loopback monitor (stereo 48 kHz float32).
+///
+/// On Linux, queries the default PipeWire/PulseAudio sink via `pactl` and opens
+/// its `<sink>.monitor` source through `libpulse-simple.so.0`.
+pub fn open_system_audio_monitor() -> Result<Box<dyn StereoAudioInput>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let monitor = pulse::default_sink_monitor()?;
+        let stream = pulse::PulseStream::open_record_stereo(
+            "CPX Call",
+            "Som da tela",
+            Some(monitor.as_str()),
+        )?;
+        Ok(Box::new(stream))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("captura de som da tela ainda não implementada neste sistema".to_owned())
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod pulse {
     use std::ffi::{c_char, c_int, c_void, CString};
@@ -66,7 +93,37 @@ mod pulse {
 
     use crate::jitter::{FRAME_SAMPLES, SAMPLE_RATE};
 
-    use super::{AudioInput, AudioOutput};
+    use super::{AudioInput, AudioOutput, StereoAudioInput};
+
+    /// Resolves the PulseAudio / PipeWire-Pulse monitor source name for the
+    /// default output sink (e.g. `alsa_output.pci-0000_00_1f.3.analog-stereo.monitor`).
+    pub fn default_sink_monitor() -> Result<String, String> {
+        if let Ok(out) = std::process::Command::new("pactl")
+            .arg("get-default-sink")
+            .output()
+        {
+            if out.status.success() {
+                let sink = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                if !sink.is_empty() && !sink.starts_with("@") {
+                    return Ok(format!("{sink}.monitor"));
+                }
+            }
+        }
+        if let Ok(out) = std::process::Command::new("pactl").arg("info").output() {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                for line in text.lines() {
+                    if let Some(rest) = line.strip_prefix("Default Sink:") {
+                        let sink = rest.trim();
+                        if !sink.is_empty() {
+                            return Ok(format!("{sink}.monitor"));
+                        }
+                    }
+                }
+            }
+        }
+        Err("não foi possível descobrir o monitor de áudio do sistema (pactl)".to_owned())
+    }
 
     const PA_STREAM_PLAYBACK: c_int = 1;
     const PA_STREAM_RECORD: c_int = 2;
@@ -163,17 +220,32 @@ mod pulse {
 
     impl PulseStream {
         pub fn open_record(app: &str, desc: &str) -> Result<Self, String> {
-            Self::open(app, desc, PA_STREAM_RECORD, 1)
+            Self::open(app, desc, None, PA_STREAM_RECORD, 1)
+        }
+
+        pub fn open_record_stereo(
+            app: &str,
+            desc: &str,
+            device: Option<&str>,
+        ) -> Result<Self, String> {
+            Self::open(app, desc, device, PA_STREAM_RECORD, 2)
         }
 
         pub fn open_playback(app: &str, desc: &str) -> Result<Self, String> {
-            Self::open(app, desc, PA_STREAM_PLAYBACK, 2)
+            Self::open(app, desc, None, PA_STREAM_PLAYBACK, 2)
         }
 
-        fn open(app: &str, desc: &str, dir: c_int, channels: u8) -> Result<Self, String> {
+        fn open(
+            app: &str,
+            desc: &str,
+            device: Option<&str>,
+            dir: c_int,
+            channels: u8,
+        ) -> Result<Self, String> {
             let lib = PulseLib::load()?;
             let c_app = CString::new(app).unwrap();
             let c_desc = CString::new(desc).unwrap();
+            let c_dev = device.and_then(|d| CString::new(d).ok());
             let spec = PaSampleSpec {
                 format: PA_SAMPLE_FLOAT32LE,
                 rate: SAMPLE_RATE,
@@ -193,7 +265,7 @@ mod pulse {
                     null(),
                     c_app.as_ptr(),
                     dir,
-                    null(),
+                    c_dev.as_ref().map_or(null(), |d| d.as_ptr()),
                     c_desc.as_ptr(),
                     &spec,
                     null(),
@@ -239,6 +311,21 @@ mod pulse {
                     self.raw,
                     stereo.as_ptr().cast(),
                     std::mem::size_of_val(stereo),
+                    &mut err,
+                )
+            };
+            rc == 0
+        }
+    }
+
+    impl StereoAudioInput for PulseStream {
+        fn read_stereo_frame(&mut self, out: &mut [f32; FRAME_SAMPLES * 2]) -> bool {
+            let mut err: c_int = 0;
+            let rc = unsafe {
+                (self.lib.read)(
+                    self.raw,
+                    out.as_mut_ptr().cast(),
+                    std::mem::size_of_val(out),
                     &mut err,
                 )
             };

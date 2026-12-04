@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=CPX Call
+GenericName=Chamada de Voz e Compartilhamento de Tela
+Comment=Compartilhe a tela com a galera, leve e 100% nativo em Rust
+Exec=cpx-call %u
+Icon=cpx-call
+Terminal=false
+Categories=Network;AudioVideo;Chat;
+Keywords=call;voice;voz;tela;screen;share;jogos;discord;
+StartupNotify=true
+StartupWMClass=cpx-app

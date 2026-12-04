@@ -1,12 +1,81 @@
 //! Cross-platform real screen capture for the native `cpx-app` client.
 //!
-//! - **Linux:** dynamically loads `libX11.so.6` + `libXext.so.6` at runtime
-//!   (zero `-dev` headers required) and uses MIT-SHM (`XShmGetImage`) for fast
-//!   zero-socket-copy root-window capture, falling back to `XGetImage`.
+//! - **Linux (Wayland):** negotiates `org.freedesktop.portal.ScreenCast` via
+//!   `libdbus-1.so.3` and reads PipeWire frames through `gst-launch-1.0`.
+//! - **Linux (X11):** dynamically loads `libX11.so.6`, `libXext.so.6` and
+//!   `libXrandr.so.2` at runtime (zero `-dev` headers required) to enumerate
+//!   individual monitors and open windows (`_NET_CLIENT_LIST`) and capture via
+//!   MIT-SHM (`XShmGetImage`) or `XGetImage`.
 //! - **Windows:** uses Win32 GDI (`BitBlt` + `GetDIBits` top-down 32-bit BGRX)
 //!   via `user32`/`gdi32` with zero external crate dependencies.
-//! - **Headless / unavailable:** returns `None` from [`ScreenCapture::open`] so
-//!   the caller can fall back gracefully (e.g. in CI or Wayland without X11).
+//! - **Headless / unavailable:** returns `Err` from [`ScreenCapture::open`] so
+//!   the caller can fall back gracefully (e.g. in CI).
+
+/// Kind of screen/window target that can be captured and shared.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaptureSourceKind {
+    /// Captures the full virtual desktop (or primary display on Windows).
+    Desktop,
+    /// Captures one physical monitor rectangle on the virtual desktop.
+    Monitor {
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+    },
+    /// Captures a single top-level X11 window by its XID.
+    Window { xid: u64 },
+    /// Interactive Wayland ScreenCast portal (`org.freedesktop.portal.ScreenCast`).
+    WaylandPortal,
+}
+
+/// User-selectable capture source shown in the share picker modal.
+#[derive(Clone, Debug)]
+pub struct CaptureSource {
+    pub id: String,
+    pub label: String,
+    pub detail: String,
+    pub kind: CaptureSourceKind,
+}
+
+/// Lists available screens/monitors/windows on the current machine.
+pub fn list_capture_sources() -> Vec<CaptureSource> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut sources = Vec::new();
+        if crate::wayland_portal::is_wayland_session() {
+            sources.push(CaptureSource {
+                id: "wayland-portal".to_owned(),
+                label: "Portal Wayland (monitor ou janela)".to_owned(),
+                detail: "PipeWire · escolha pelo sistema".to_owned(),
+                kind: CaptureSourceKind::WaylandPortal,
+            });
+        }
+        sources.extend(linux_x11::list_sources());
+        if sources.is_empty() {
+            sources.push(CaptureSource {
+                id: "desktop".to_owned(),
+                label: "Tela principal".to_owned(),
+                detail: "Padrão".to_owned(),
+                kind: CaptureSourceKind::Desktop,
+            });
+        }
+        sources
+    }
+    #[cfg(windows)]
+    {
+        vec![CaptureSource {
+            id: "desktop".to_owned(),
+            label: "Tela principal".to_owned(),
+            detail: "Windows GDI".to_owned(),
+            kind: CaptureSourceKind::Desktop,
+        }]
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        Vec::new()
+    }
+}
 
 /// Computes an aspect-ratio-preserving target size capped at `max_height` (and
 /// 1920 px width so dual-monitor virtual desktops stay fast to encode), never
@@ -84,6 +153,8 @@ pub struct ScreenCapture {
 enum Backend {
     #[cfg(target_os = "linux")]
     LinuxX11(linux_x11::X11Capturer),
+    #[cfg(target_os = "linux")]
+    LinuxWayland(crate::wayland_portal::WaylandCapturer),
     #[cfg(windows)]
     WindowsGdi(windows_gdi::GdiCapturer),
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -94,18 +165,66 @@ impl ScreenCapture {
     /// Tries to open the primary desktop screen for capture. Returns `Err` when
     /// no display server is reachable (e.g. headless CI).
     pub fn open() -> Result<Self, String> {
+        let default_src = CaptureSource {
+            id: "desktop".to_owned(),
+            label: "Tela principal".to_owned(),
+            detail: String::new(),
+            kind: CaptureSourceKind::Desktop,
+        };
+        Self::open_source(&default_src, 1080)
+    }
+
+    /// Opens a specific monitor, window, desktop, or Wayland portal source.
+    pub fn open_source(source: &CaptureSource, max_height: u32) -> Result<Self, String> {
         #[cfg(target_os = "linux")]
         {
-            let cap = linux_x11::X11Capturer::open()?;
-            let (src_w, src_h) = cap.dimensions();
-            Ok(Self {
-                backend: Backend::LinuxX11(cap),
-                src_w,
-                src_h,
-            })
+            match &source.kind {
+                CaptureSourceKind::WaylandPortal => {
+                    let cap = crate::wayland_portal::WaylandCapturer::open(max_height)?;
+                    let (src_w, src_h) = cap.dimensions();
+                    Ok(Self {
+                        backend: Backend::LinuxWayland(cap),
+                        src_w,
+                        src_h,
+                    })
+                }
+                CaptureSourceKind::Desktop => {
+                    let cap = linux_x11::X11Capturer::open()?;
+                    let (src_w, src_h) = cap.dimensions();
+                    Ok(Self {
+                        backend: Backend::LinuxX11(cap),
+                        src_w,
+                        src_h,
+                    })
+                }
+                CaptureSourceKind::Monitor {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => {
+                    let cap = linux_x11::X11Capturer::open_region(*x, *y, *width, *height)?;
+                    let (src_w, src_h) = cap.dimensions();
+                    Ok(Self {
+                        backend: Backend::LinuxX11(cap),
+                        src_w,
+                        src_h,
+                    })
+                }
+                CaptureSourceKind::Window { xid } => {
+                    let cap = linux_x11::X11Capturer::open_window(*xid)?;
+                    let (src_w, src_h) = cap.dimensions();
+                    Ok(Self {
+                        backend: Backend::LinuxX11(cap),
+                        src_w,
+                        src_h,
+                    })
+                }
+            }
         }
         #[cfg(windows)]
         {
+            let _ = (source, max_height);
             let cap = windows_gdi::GdiCapturer::open()?;
             let (src_w, src_h) = cap.dimensions();
             Ok(Self {
@@ -116,7 +235,7 @@ impl ScreenCapture {
         }
         #[cfg(not(any(target_os = "linux", windows)))]
         {
-            let _ = Backend::Unsupported;
+            let _ = (source, max_height, Backend::Unsupported);
             Err("captura de tela nativa não suportada neste sistema".to_owned())
         }
     }
@@ -129,6 +248,8 @@ impl ScreenCapture {
         match &self.backend {
             #[cfg(target_os = "linux")]
             Backend::LinuxX11(c) => c.backend_name(),
+            #[cfg(target_os = "linux")]
+            Backend::LinuxWayland(_) => "Wayland Portal · PipeWire",
             #[cfg(windows)]
             Backend::WindowsGdi(_) => "Windows GDI",
             #[cfg(not(any(target_os = "linux", windows)))]
@@ -147,6 +268,8 @@ impl ScreenCapture {
         match &mut self.backend {
             #[cfg(target_os = "linux")]
             Backend::LinuxX11(c) => c.capture_rgb(dst_w as usize, dst_h as usize, rgb_out),
+            #[cfg(target_os = "linux")]
+            Backend::LinuxWayland(c) => c.capture_rgb(dst_w as usize, dst_h as usize, rgb_out),
             #[cfg(windows)]
             Backend::WindowsGdi(c) => c.capture_rgb(dst_w as usize, dst_h as usize, rgb_out),
             #[cfg(not(any(target_os = "linux", windows)))]
@@ -157,10 +280,11 @@ impl ScreenCapture {
 
 #[cfg(target_os = "linux")]
 mod linux_x11 {
-    use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+    use std::ffi::{c_char, c_int, c_long, c_uchar, c_uint, c_ulong, c_void, CStr};
     use std::ptr::{null, null_mut};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    use super::bgra_to_rgb_scaled;
+    use super::{bgra_to_rgb_scaled, CaptureSource, CaptureSourceKind};
 
     const RTLD_NOW: c_int = 2;
     const ZPIXMAP: c_int = 2;
@@ -168,6 +292,57 @@ mod linux_x11 {
     const IPC_PRIVATE: c_int = 0;
     const IPC_CREAT: c_int = 0o1000;
     const IPC_RMID: c_int = 0;
+    const IS_VIEWABLE: c_int = 2;
+    const ANY_PROPERTY_TYPE: c_ulong = 0;
+
+    static X11_HAD_ERROR: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "C" fn silent_x11_error_handler(_dpy: *mut c_void, _err: *mut c_void) -> c_int {
+        X11_HAD_ERROR.store(true, Ordering::Relaxed);
+        0
+    }
+
+    #[repr(C)]
+    struct XRRMonitorInfo {
+        name: c_ulong,
+        primary: c_int,
+        automatic: c_int,
+        noutput: c_int,
+        x: c_int,
+        y: c_int,
+        width: c_int,
+        height: c_int,
+        mwidth: c_int,
+        mheight: c_int,
+        outputs: *mut c_ulong,
+    }
+
+    #[repr(C)]
+    struct XWindowAttributes {
+        x: c_int,
+        y: c_int,
+        width: c_int,
+        height: c_int,
+        border_width: c_int,
+        depth: c_int,
+        visual: *mut c_void,
+        root: c_ulong,
+        class: c_int,
+        bit_gravity: c_int,
+        win_gravity: c_int,
+        backing_store: c_int,
+        backing_planes: c_ulong,
+        backing_pixel: c_ulong,
+        save_under: c_int,
+        colormap: c_ulong,
+        map_installed: c_int,
+        map_state: c_int,
+        all_event_masks: c_long,
+        your_event_mask: c_long,
+        do_not_propagate_mask: c_long,
+        override_redirect: c_int,
+        screen: *mut c_void,
+    }
 
     #[repr(C)]
     struct XImage {
@@ -227,6 +402,32 @@ mod linux_x11 {
         c_int,
     ) -> *mut XImage;
     type FnXDestroyImage = unsafe extern "C" fn(*mut XImage) -> c_int;
+    type FnXFree = unsafe extern "C" fn(*mut c_void) -> c_int;
+    type FnXInternAtom = unsafe extern "C" fn(*mut c_void, *const c_char, c_int) -> c_ulong;
+    type FnXGetAtomName = unsafe extern "C" fn(*mut c_void, c_ulong) -> *mut c_char;
+    type FnXGetWindowProperty = unsafe extern "C" fn(
+        *mut c_void,
+        c_ulong,
+        c_ulong,
+        c_long,
+        c_long,
+        c_int,
+        c_ulong,
+        *mut c_ulong,
+        *mut c_int,
+        *mut c_ulong,
+        *mut c_ulong,
+        *mut *mut c_uchar,
+    ) -> c_int;
+    type FnXGetWindowAttributes =
+        unsafe extern "C" fn(*mut c_void, c_ulong, *mut XWindowAttributes) -> c_int;
+    type FnXSetErrorHandler = unsafe extern "C" fn(
+        Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>,
+    ) -> *mut c_void;
+
+    type FnXRRGetMonitors =
+        unsafe extern "C" fn(*mut c_void, c_ulong, c_int, *mut c_int) -> *mut XRRMonitorInfo;
+    type FnXRRFreeMonitors = unsafe extern "C" fn(*mut XRRMonitorInfo);
 
     type FnXShmQueryExtension = unsafe extern "C" fn(*mut c_void) -> c_int;
     type FnXShmCreateImage = unsafe extern "C" fn(
@@ -256,14 +457,265 @@ mod linux_x11 {
     pub struct X11Capturer {
         x11: *mut c_void,
         display: *mut c_void,
-        root: c_ulong,
+        drawable: c_ulong,
+        src_x: i32,
+        src_y: i32,
         width: u32,
         height: u32,
+        is_window: bool,
         shm: Option<ShmState>,
         x_close_display: FnXCloseDisplay,
         x_sync: FnXSync,
         x_get_image: FnXGetImage,
         x_destroy_image: FnXDestroyImage,
+        x_get_win_attrs: Option<FnXGetWindowAttributes>,
+    }
+
+    /// Enumerates physical XRandR monitors, the full desktop, and open X11
+    /// windows (`_NET_CLIENT_LIST`). Returns empty when no X11 display is reachable.
+    pub fn list_sources() -> Vec<CaptureSource> {
+        // SAFETY: dynamic loading of standard X11 / XRandR shared libraries.
+        unsafe {
+            let x11 = dlopen(c"libX11.so.6".as_ptr(), RTLD_NOW);
+            if x11.is_null() {
+                return Vec::new();
+            }
+            let Ok(x_open) = sym::<FnXOpenDisplay>(x11, b"XOpenDisplay\0") else {
+                dlclose(x11);
+                return Vec::new();
+            };
+            let Ok(x_close) = sym::<FnXCloseDisplay>(x11, b"XCloseDisplay\0") else {
+                dlclose(x11);
+                return Vec::new();
+            };
+            let Ok(x_default_screen) = sym::<FnXDefaultScreen>(x11, b"XDefaultScreen\0") else {
+                dlclose(x11);
+                return Vec::new();
+            };
+            let Ok(x_default_root) = sym::<FnXDefaultRootWindow>(x11, b"XDefaultRootWindow\0")
+            else {
+                dlclose(x11);
+                return Vec::new();
+            };
+            let Ok(x_display_w) = sym::<FnXDisplayWidth>(x11, b"XDisplayWidth\0") else {
+                dlclose(x11);
+                return Vec::new();
+            };
+            let Ok(x_display_h) = sym::<FnXDisplayHeight>(x11, b"XDisplayHeight\0") else {
+                dlclose(x11);
+                return Vec::new();
+            };
+            let display = x_open(null());
+            if display.is_null() {
+                dlclose(x11);
+                return Vec::new();
+            }
+            if let Ok(set_err) = sym::<FnXSetErrorHandler>(x11, b"XSetErrorHandler\0") {
+                set_err(Some(silent_x11_error_handler));
+            }
+
+            let screen = x_default_screen(display);
+            let root = x_default_root(display);
+            let root_w = x_display_w(display, screen).max(0) as u32;
+            let root_h = x_display_h(display, screen).max(0) as u32;
+
+            let mut out = Vec::new();
+            let mut monitor_count = 0usize;
+
+            // 1. XRandR physical monitors (libXrandr.so.2)
+            let xrandr = dlopen(c"libXrandr.so.2".as_ptr(), RTLD_NOW);
+            if !xrandr.is_null() {
+                if let (Ok(get_mon), Ok(free_mon), Ok(get_atom_name), Ok(x_free)) = (
+                    sym::<FnXRRGetMonitors>(xrandr, b"XRRGetMonitors\0"),
+                    sym::<FnXRRFreeMonitors>(xrandr, b"XRRFreeMonitors\0"),
+                    sym::<FnXGetAtomName>(x11, b"XGetAtomName\0"),
+                    sym::<FnXFree>(x11, b"XFree\0"),
+                ) {
+                    let mut n: c_int = 0;
+                    let ptr = get_mon(display, root, 1, &mut n);
+                    if !ptr.is_null() && n > 0 {
+                        let slice = std::slice::from_raw_parts(ptr, n as usize);
+                        for (idx, m) in slice.iter().enumerate() {
+                            if m.width <= 0 || m.height <= 0 {
+                                continue;
+                            }
+                            let name_ptr = get_atom_name(display, m.name);
+                            let name = if name_ptr.is_null() {
+                                format!("Monitor {}", idx + 1)
+                            } else {
+                                let s = CStr::from_ptr(name_ptr).to_string_lossy().into_owned();
+                                x_free(name_ptr.cast());
+                                s
+                            };
+                            let primary_tag = if m.primary != 0 { " · Principal" } else { "" };
+                            out.push(CaptureSource {
+                                id: format!("mon:{idx}"),
+                                label: format!("Monitor {} ({name}){primary_tag}", idx + 1),
+                                detail: format!("{}×{} · X11 SHM", m.width, m.height),
+                                kind: CaptureSourceKind::Monitor {
+                                    x: m.x,
+                                    y: m.y,
+                                    width: m.width as u32,
+                                    height: m.height as u32,
+                                },
+                            });
+                            monitor_count += 1;
+                        }
+                        free_mon(ptr);
+                    }
+                }
+                // Note: close display before dlclose(xrandr) just like libXext.
+            }
+
+            if root_w > 0 && root_h > 0 && monitor_count != 1 {
+                out.push(CaptureSource {
+                    id: "desktop".to_owned(),
+                    label: if monitor_count > 1 {
+                        "Todas as telas (área inteira)".to_owned()
+                    } else {
+                        "Tela inteira".to_owned()
+                    },
+                    detail: format!("{root_w}×{root_h} · X11 SHM"),
+                    kind: CaptureSourceKind::Desktop,
+                });
+            }
+
+            // 2. Open viewable top-level windows (_NET_CLIENT_LIST)
+            if let (Ok(intern), Ok(get_prop), Ok(get_attrs), Ok(x_free)) = (
+                sym::<FnXInternAtom>(x11, b"XInternAtom\0"),
+                sym::<FnXGetWindowProperty>(x11, b"XGetWindowProperty\0"),
+                sym::<FnXGetWindowAttributes>(x11, b"XGetWindowAttributes\0"),
+                sym::<FnXFree>(x11, b"XFree\0"),
+            ) {
+                let atom_clients = intern(display, c"_NET_CLIENT_LIST".as_ptr(), 1);
+                let atom_wm_name = intern(display, c"_NET_WM_NAME".as_ptr(), 1);
+                let atom_legacy_name = intern(display, c"WM_NAME".as_ptr(), 1);
+                if atom_clients != 0 {
+                    let mut actual_type: c_ulong = 0;
+                    let mut actual_fmt: c_int = 0;
+                    let mut nitems: c_ulong = 0;
+                    let mut bytes_after: c_ulong = 0;
+                    let mut prop: *mut c_uchar = null_mut();
+                    let ok = get_prop(
+                        display,
+                        root,
+                        atom_clients,
+                        0,
+                        256,
+                        0,
+                        ANY_PROPERTY_TYPE,
+                        &mut actual_type,
+                        &mut actual_fmt,
+                        &mut nitems,
+                        &mut bytes_after,
+                        &mut prop,
+                    );
+                    if ok == 0 && !prop.is_null() && actual_fmt == 32 && nitems > 0 {
+                        let wins = std::slice::from_raw_parts(
+                            prop.cast::<c_ulong>(),
+                            (nitems as usize).min(64),
+                        );
+                        let mut added = 0usize;
+                        for &win in wins {
+                            if added >= 24 {
+                                break;
+                            }
+                            let mut attrs: XWindowAttributes = std::mem::zeroed();
+                            X11_HAD_ERROR.store(false, Ordering::Relaxed);
+                            if get_attrs(display, win, &mut attrs) == 0
+                                || X11_HAD_ERROR.load(Ordering::Relaxed)
+                            {
+                                continue;
+                            }
+                            if attrs.map_state != IS_VIEWABLE
+                                || attrs.width < 120
+                                || attrs.height < 80
+                            {
+                                continue;
+                            }
+                            let title = read_window_title(
+                                display,
+                                win,
+                                atom_wm_name,
+                                atom_legacy_name,
+                                get_prop,
+                                x_free,
+                            );
+                            let Some(title) = title else {
+                                continue;
+                            };
+                            if title.is_empty() || title.starts_with("CPX Call") {
+                                continue;
+                            }
+                            let short: String = title.chars().take(42).collect();
+                            out.push(CaptureSource {
+                                id: format!("win:{win}"),
+                                label: short,
+                                detail: format!("Janela · {}×{}", attrs.width, attrs.height),
+                                kind: CaptureSourceKind::Window { xid: win },
+                            });
+                            added += 1;
+                        }
+                        x_free(prop.cast());
+                    }
+                }
+            }
+
+            x_close(display);
+            if !xrandr.is_null() {
+                dlclose(xrandr);
+            }
+            dlclose(x11);
+            out
+        }
+    }
+
+    unsafe fn read_window_title(
+        display: *mut c_void,
+        win: c_ulong,
+        atom_net_wm_name: c_ulong,
+        atom_wm_name: c_ulong,
+        get_prop: FnXGetWindowProperty,
+        x_free: FnXFree,
+    ) -> Option<String> {
+        for atom in [atom_net_wm_name, atom_wm_name] {
+            if atom == 0 {
+                continue;
+            }
+            let mut actual_type: c_ulong = 0;
+            let mut actual_fmt: c_int = 0;
+            let mut nitems: c_ulong = 0;
+            let mut bytes_after: c_ulong = 0;
+            let mut prop: *mut c_uchar = null_mut();
+            let rc = get_prop(
+                display,
+                win,
+                atom,
+                0,
+                128,
+                0,
+                ANY_PROPERTY_TYPE,
+                &mut actual_type,
+                &mut actual_fmt,
+                &mut nitems,
+                &mut bytes_after,
+                &mut prop,
+            );
+            if rc == 0 && !prop.is_null() && actual_fmt == 8 && nitems > 0 {
+                let bytes = std::slice::from_raw_parts(prop, nitems as usize);
+                let text = String::from_utf8_lossy(bytes)
+                    .trim_matches('\0')
+                    .trim()
+                    .to_owned();
+                x_free(prop.cast());
+                if !text.is_empty() {
+                    return Some(text);
+                }
+            } else if !prop.is_null() {
+                x_free(prop.cast());
+            }
+        }
+        None
     }
 
     // SAFETY: `X11Capturer` owns its private X11 `Display` connection and is
@@ -281,6 +733,21 @@ mod linux_x11 {
 
     impl X11Capturer {
         pub fn open() -> Result<Self, String> {
+            Self::open_internal(None, None)
+        }
+
+        pub fn open_region(x: i32, y: i32, width: u32, height: u32) -> Result<Self, String> {
+            Self::open_internal(Some((x, y, width, height)), None)
+        }
+
+        pub fn open_window(xid: u64) -> Result<Self, String> {
+            Self::open_internal(None, Some(xid as c_ulong))
+        }
+
+        fn open_internal(
+            region: Option<(i32, i32, u32, u32)>,
+            window: Option<c_ulong>,
+        ) -> Result<Self, String> {
             // SAFETY: dynamic loading of standard system X11 libraries.
             unsafe {
                 let x11 = dlopen(c"libX11.so.6".as_ptr(), RTLD_NOW);
@@ -365,46 +832,94 @@ mod linux_x11 {
                         return Err(e);
                     }
                 };
+                let x_get_win_attrs =
+                    sym::<FnXGetWindowAttributes>(x11, b"XGetWindowAttributes\0").ok();
 
                 let display = x_open(null());
                 if display.is_null() {
                     dlclose(x11);
                     return Err("DISPLAY X11 indisponível".to_owned());
                 }
+                if let Ok(set_err) = sym::<FnXSetErrorHandler>(x11, b"XSetErrorHandler\0") {
+                    set_err(Some(silent_x11_error_handler));
+                }
 
                 let screen = x_default_screen(display);
                 let root = x_default_root(display);
-                let width = x_display_width(display, screen);
-                let height = x_display_height(display, screen);
-                if width <= 0 || height <= 0 {
+                let root_w = x_display_width(display, screen);
+                let root_h = x_display_height(display, screen);
+                if root_w <= 0 || root_h <= 0 {
                     x_close_display(display);
                     dlclose(x11);
                     return Err("resolução X11 inválida".to_owned());
                 }
 
+                let (drawable, src_x, src_y, width, height, is_window) = if let Some(win) = window {
+                    let Some(get_attrs) = x_get_win_attrs else {
+                        x_close_display(display);
+                        dlclose(x11);
+                        return Err("XGetWindowAttributes indisponível".to_owned());
+                    };
+                    let mut attrs: XWindowAttributes = std::mem::zeroed();
+                    X11_HAD_ERROR.store(false, Ordering::Relaxed);
+                    if get_attrs(display, win, &mut attrs) == 0
+                        || X11_HAD_ERROR.load(Ordering::Relaxed)
+                        || attrs.width <= 0
+                        || attrs.height <= 0
+                    {
+                        x_close_display(display);
+                        dlclose(x11);
+                        return Err("janela selecionada não está mais acessível".to_owned());
+                    }
+                    (win, 0, 0, attrs.width as u32, attrs.height as u32, true)
+                } else if let Some((rx, ry, rw, rh)) = region {
+                    let clamped_x = rx.clamp(0, root_w.saturating_sub(2));
+                    let clamped_y = ry.clamp(0, root_h.saturating_sub(2));
+                    let max_w = (root_w - clamped_x).max(2) as u32;
+                    let max_h = (root_h - clamped_y).max(2) as u32;
+                    (
+                        root,
+                        clamped_x,
+                        clamped_y,
+                        rw.clamp(2, max_w),
+                        rh.clamp(2, max_h),
+                        false,
+                    )
+                } else {
+                    (root, 0, 0, root_w as u32, root_h as u32, false)
+                };
+
                 let visual = x_default_visual(display, screen);
                 let depth = x_default_depth(display, screen);
-                let shm = try_open_shm(
-                    display,
-                    visual,
-                    depth as c_uint,
-                    width as c_uint,
-                    height as c_uint,
-                    x_sync,
-                    x_destroy_image,
-                );
+                let shm = if is_window {
+                    None // Windows can resize dynamically; XGetImage handles resizes safely.
+                } else {
+                    try_open_shm(
+                        display,
+                        visual,
+                        depth as c_uint,
+                        width as c_uint,
+                        height as c_uint,
+                        x_sync,
+                        x_destroy_image,
+                    )
+                };
 
                 Ok(Self {
                     x11,
                     display,
-                    root,
-                    width: width as u32,
-                    height: height as u32,
+                    drawable,
+                    src_x,
+                    src_y,
+                    width,
+                    height,
+                    is_window,
                     shm,
                     x_close_display,
                     x_sync,
                     x_get_image,
                     x_destroy_image,
+                    x_get_win_attrs,
                 })
             }
         }
@@ -414,7 +929,9 @@ mod linux_x11 {
         }
 
         pub fn backend_name(&self) -> &'static str {
-            if self.shm.is_some() {
+            if self.is_window {
+                "X11 Janela"
+            } else if self.shm.is_some() {
                 "X11 SHM"
             } else {
                 "X11"
@@ -429,10 +946,34 @@ mod linux_x11 {
         ) -> Result<(), String> {
             // SAFETY: X11 display and SHM/XImage pointers are owned by `self`.
             unsafe {
+                if self.is_window {
+                    if let Some(get_attrs) = self.x_get_win_attrs {
+                        let mut attrs: XWindowAttributes = std::mem::zeroed();
+                        X11_HAD_ERROR.store(false, Ordering::Relaxed);
+                        if get_attrs(self.display, self.drawable, &mut attrs) == 0
+                            || X11_HAD_ERROR.load(Ordering::Relaxed)
+                            || attrs.map_state != IS_VIEWABLE
+                            || attrs.width <= 0
+                            || attrs.height <= 0
+                        {
+                            return Err("janela minimizada ou fechada".to_owned());
+                        }
+                        self.width = attrs.width as u32;
+                        self.height = attrs.height as u32;
+                    }
+                }
+
                 if let Some(shm) = self.shm.as_mut() {
-                    let ok =
-                        (shm.shm_get_image)(self.display, self.root, shm.image, 0, 0, ALL_PLANES);
-                    if ok != 0 {
+                    X11_HAD_ERROR.store(false, Ordering::Relaxed);
+                    let ok = (shm.shm_get_image)(
+                        self.display,
+                        self.drawable,
+                        shm.image,
+                        self.src_x,
+                        self.src_y,
+                        ALL_PLANES,
+                    );
+                    if ok != 0 && !X11_HAD_ERROR.load(Ordering::Relaxed) {
                         let img = &*shm.image;
                         if img.bits_per_pixel == 32 && img.bytes_per_line > 0 {
                             let stride = img.bytes_per_line as usize;
@@ -454,17 +995,21 @@ mod linux_x11 {
                     }
                 }
 
+                X11_HAD_ERROR.store(false, Ordering::Relaxed);
                 let img_ptr = (self.x_get_image)(
                     self.display,
-                    self.root,
-                    0,
-                    0,
+                    self.drawable,
+                    self.src_x,
+                    self.src_y,
                     self.width as c_uint,
                     self.height as c_uint,
                     ALL_PLANES,
                     ZPIXMAP,
                 );
-                if img_ptr.is_null() {
+                if img_ptr.is_null() || X11_HAD_ERROR.load(Ordering::Relaxed) {
+                    if !img_ptr.is_null() {
+                        (self.x_destroy_image)(img_ptr);
+                    }
                     return Err("XGetImage falhou".to_owned());
                 }
                 let img = &*img_ptr;
@@ -841,6 +1386,15 @@ mod tests {
         // Downscale 2x2 -> 1x1 picks (0,0) = red
         bgra_to_rgb_scaled(&src, 2, 2, 8, 1, 1, &mut out);
         assert_eq!(out, vec![255, 0, 0]);
+    }
+
+    #[test]
+    fn list_capture_sources_returns_at_least_default_source() {
+        let sources = list_capture_sources();
+        assert!(!sources.is_empty());
+        assert!(sources
+            .iter()
+            .all(|s| !s.id.is_empty() && !s.label.is_empty()));
     }
 
     #[test]

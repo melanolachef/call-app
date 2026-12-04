@@ -11,9 +11,12 @@ pub mod jitter;
 pub mod mixer;
 pub mod noise;
 
-pub use codec::{OpusVoiceDecoder, OpusVoiceEncoder};
-pub use engine::{VoiceEngine, VoiceEvent};
-pub use io::{open_default_input, open_default_output, AudioInput, AudioOutput, NullAudio};
+pub use codec::{OpusStereoDecoder, OpusStereoEncoder, OpusVoiceDecoder, OpusVoiceEncoder};
+pub use engine::{synth_tone, VoiceEngine, VoiceEvent};
+pub use io::{
+    open_default_input, open_default_output, open_system_audio_monitor, AudioInput, AudioOutput,
+    NullAudio, StereoAudioInput,
+};
 pub use jitter::{JitterBuffer, PlayoutAction, FRAME_RTP_TICKS, FRAME_SAMPLES, SAMPLE_RATE};
 pub use mixer::{frame_rms, AudioMixer, SoundpadMixer, Vad};
 pub use noise::{NoiseMode, VoiceProcessor};

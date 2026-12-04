@@ -13,7 +13,7 @@ use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use rustls_pki_types::ServerName;
 use serde_json::{json, Value};
 use tungstenite::client::IntoClientRequest;
-use tungstenite::http::header::ORIGIN;
+use tungstenite::http::header::{COOKIE, ORIGIN};
 use tungstenite::{Error as WsError, Message, WebSocket};
 use url::Url;
 
@@ -33,6 +33,8 @@ pub struct RoomJoinParams {
     pub room_id: String,
     pub owner_key: String,
     pub device_key: String,
+    /// Optional signed-in Google account session cookie (`cpx_sessao`).
+    pub session_token: Option<String>,
     pub profile: PeerProfile,
     /// `Some(friend_secret)` to announce presence, `None` when invisible.
     pub friend_secret: Option<String>,
@@ -445,6 +447,16 @@ fn connect_ws(
         .map_err(|e| format!("requisição WS: {e}"))?;
     if let Ok(val) = origin.parse() {
         req.headers_mut().insert(ORIGIN, val);
+    }
+    if let Some(tok) = params
+        .session_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        if let Ok(val) = format!("cpx_sessao={tok}").parse() {
+            req.headers_mut().insert(COOKIE, val);
+        }
     }
 
     let (ws, _) = tungstenite::client::client(req, transport)
