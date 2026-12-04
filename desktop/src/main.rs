@@ -90,6 +90,7 @@ fn main() {
             update::update_status,
             update::install_update,
             native_share::native_share_available,
+            native_share::native_share_list_sources,
             native_share::native_share_start,
             native_share::native_share_stop,
             native_share::native_share_update_quality,

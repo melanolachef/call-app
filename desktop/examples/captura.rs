@@ -19,7 +19,7 @@ fn main() {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use share::{h264, Config, Sharer};
+    use share::{h264, CaptureTarget, Config, Sharer};
 
     const SECONDS: u64 = 12;
     let config = Config {
@@ -27,6 +27,7 @@ fn main() {
         height: 720,
         fps: 30,
         bitrate: 4_000_000,
+        target: CaptureTarget::PrimaryMonitor,
     };
     let path = std::env::args()
         .nth(1)

@@ -5,6 +5,7 @@
 //! `crate::native_share` wires both to Tauri commands.
 
 pub mod h264;
+pub mod sources;
 
 #[cfg(windows)]
 mod gpu;
@@ -22,8 +23,44 @@ pub use cpx_rtc::{
     Frame, FramePusher, ScreenSender, ShareConfig, ShareSession, SignalEvent, Str0mSender,
 };
 
-/// What to encode. The screen is scaled to `width`×`height`; when `width` is
-/// 0, `Sharer` fits the monitor's aspect ratio to `height` without upscaling.
+/// Which display surface the GPU capturer targets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CaptureTarget {
+    #[default]
+    PrimaryMonitor,
+    Monitor(usize),
+    Window(usize),
+}
+
+impl CaptureTarget {
+    /// Parses a source id produced by `sources::list_sources` (`"window:<hwnd>"`
+    /// or `"monitor:<hmonitor>"`). Unknown or missing ids fall back to the
+    /// primary monitor.
+    pub fn parse(source_id: Option<&str>) -> Self {
+        let Some(raw) = source_id.map(str::trim) else {
+            return Self::PrimaryMonitor;
+        };
+        if let Some(hwnd) = raw
+            .strip_prefix("window:")
+            .and_then(|rest| rest.parse::<usize>().ok())
+            .filter(|&n| n != 0)
+        {
+            return Self::Window(hwnd);
+        }
+        if let Some(hmonitor) = raw
+            .strip_prefix("monitor:")
+            .and_then(|rest| rest.parse::<usize>().ok())
+            .filter(|&n| n != 0)
+        {
+            return Self::Monitor(hmonitor);
+        }
+        Self::PrimaryMonitor
+    }
+}
+
+/// What to encode. The screen or window is scaled to `width`×`height`; when
+/// `width` is 0, `Sharer` fits the target's aspect ratio to `height` without
+/// upscaling.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     pub width: u32,
@@ -31,6 +68,7 @@ pub struct Config {
     pub fps: u32,
     /// Target bitrate in bits per second; changeable live (`set_bitrate`).
     pub bitrate: u32,
+    pub target: CaptureTarget,
 }
 
 /// One encoded frame, ready for RTP packetization.
@@ -99,7 +137,7 @@ pub fn fit_dimensions(src_w: u32, src_h: u32, target_h: u32) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{fit_dimensions, rtp_time};
+    use super::{fit_dimensions, rtp_time, CaptureTarget};
 
     #[test]
     fn converts_media_foundation_time_to_rtp_clock() {
@@ -116,5 +154,30 @@ mod tests {
         assert_eq!(fit_dimensions(1920, 1080, 1440), (1920, 1080));
         // Preserves ultrawide 21:9 ratio with even width.
         assert_eq!(fit_dimensions(2560, 1080, 720), (1706, 720));
+    }
+
+    #[test]
+    fn parses_capture_target_ids() {
+        assert_eq!(CaptureTarget::parse(None), CaptureTarget::PrimaryMonitor);
+        assert_eq!(
+            CaptureTarget::parse(Some("")),
+            CaptureTarget::PrimaryMonitor
+        );
+        assert_eq!(
+            CaptureTarget::parse(Some("window:0")),
+            CaptureTarget::PrimaryMonitor
+        );
+        assert_eq!(
+            CaptureTarget::parse(Some("window:123456")),
+            CaptureTarget::Window(123456)
+        );
+        assert_eq!(
+            CaptureTarget::parse(Some("monitor:65537")),
+            CaptureTarget::Monitor(65537)
+        );
+        assert_eq!(
+            CaptureTarget::parse(Some("bogus:42")),
+            CaptureTarget::PrimaryMonitor
+        );
     }
 }

@@ -837,7 +837,7 @@ function refresh() {
       return av;
     }));
     $('lp-viewers-text').textContent = `${watchingMe.length} assistindo`;
-    $('lp-switch').hidden = nativeShare.active;
+    $('lp-switch').hidden = nativeShare.active && !nativePicker.available;
     const lpAudio = $('lp-audio');
     const soundActive = !nativeShare.active && !!localAudio && localAudio.enabled;
     lpAudio.hidden = nativeShare.active;

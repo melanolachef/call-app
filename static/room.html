@@ -473,45 +473,37 @@
     .sh-app-link { flex: none; height: 34px; padding: 0 14px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); text-decoration: none; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; }
     .sh-app-link:hover { background: var(--raised); }
 
-    /* Native 2-step Discord-style tabs & source grid (Tauri desktop) */
+    /* Native 1-step Discord-style tabs, thumbnails & compact quality strip (Tauri desktop) */
     .sh-tabs { flex: none; display: flex; align-items: flex-end; gap: 18px; padding: 0 20px; border-bottom: 1px solid var(--border); }
     .sh-tabs[hidden] { display: none; }
     .sh-tab { height: 36px; padding: 0 4px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-size: 15px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
     .sh-tab[aria-selected="true"] { border-bottom-color: var(--text); color: var(--text); font-weight: 600; }
     .sh-tab .mono { font-size: 11px; color: var(--faint); }
-    .sh-search { margin-left: auto; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; height: 30px; width: 220px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); padding: 0 10px; color: var(--faint); }
+    .sh-search { margin-left: auto; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; height: 30px; width: 210px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); padding: 0 10px; color: var(--faint); }
     .sh-search svg { width: 14px; height: 14px; flex: none; }
     .sh-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: 13px; outline: none; }
     .sh-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
     .sh-sources.monitors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .sh-source { text-align: left; border-radius: 8px; border: 1px solid var(--border); background: #161618; padding: 0; color: var(--text); overflow: hidden; display: flex; flex-direction: column; }
-    .sh-source[aria-checked="true"] { border: 2px solid var(--text); box-shadow: 0 0 0 4px rgb(237 237 239 / .12); }
-    .sh-thumb { height: 124px; background: #1A1C22; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 12px; }
-    .sh-sources.monitors .sh-thumb { height: 170px; }
+    .sh-source { text-align: left; border-radius: 8px; border: 1px solid var(--border); background: #161618; padding: 0; color: var(--text); overflow: hidden; display: flex; flex-direction: column; transition: border-color .12s, box-shadow .12s, background .12s; }
+    .sh-source:hover { background: #1A1A1E; border-color: #3A3A40; }
+    .sh-source[aria-checked="true"] { border: 2px solid var(--text); box-shadow: 0 0 0 3px rgb(237 237 239 / .14); }
+    .sh-thumb { aspect-ratio: 16 / 9; background: #14161A; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 12px; }
     .sh-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .sh-source-meta { display: flex; align-items: center; gap: 8px; padding: 10px; min-width: 0; }
+    .sh-source-meta { display: flex; align-items: center; gap: 8px; padding: 9px 10px; min-width: 0; }
     .sh-source-meta strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .sh-source-meta .mono { margin-left: auto; flex: none; font-size: 12px; color: var(--muted); }
-    .sh-note-box { margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; line-height: 1.45; color: var(--muted); }
-    .sh-note-box[hidden] { display: none; }
-    .sh-step2 { display: flex; gap: 20px; }
-    .sh-step2[hidden] { display: none; }
-    .sh-step2-left { width: 340px; flex: none; display: flex; flex-direction: column; gap: 10px; }
-    .sh-preview-box { border-radius: 8px; overflow: hidden; border: 1px solid var(--border); background: #1A1C22; height: 192px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
-    .sh-preview-box img { width: 100%; height: 100%; object-fit: cover; }
-    .sh-picked-row { display: flex; align-items: center; gap: 10px; }
-    .sh-picked-meta { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-    .sh-picked-meta strong { font-size: 15px; font-weight: 600; }
-    .sh-picked-meta span { font-size: 12px; color: var(--muted); }
-    .sh-step2-right { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
-    .sh-radio-card { text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 11px 12px; border-radius: 8px; border: 1px solid var(--border); background: #161618; color: var(--text); }
-    .sh-radio-card[aria-checked="true"] { border-color: var(--text); }
-    .sh-radio-card .sh-rc-head { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
-    .sh-radio-card .sh-dot { width: 14px; height: 14px; border-radius: 7px; border: 1.5px solid var(--faint); flex: none; }
-    .sh-radio-card[aria-checked="true"] .sh-dot { border: 4px solid var(--text); }
-    .sh-radio-card .sh-rc-sub { font-size: 12px; color: var(--muted); padding-left: 22px; line-height: 1.35; }
+    .sh-source-meta .mono { margin-left: auto; flex: none; font-size: 11px; color: var(--muted); }
+    .sh-empty { margin: 24px 0; text-align: center; font-size: 13px; color: var(--muted); }
+    .sh-native-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: #161618; }
+    .sh-native-group { display: flex; align-items: center; gap: 8px; }
+    .sh-native-group > span { font-size: 12px; color: var(--muted); }
+    .sh-native-group .sh-seg button { height: 30px; padding: 0 10px; font-size: 12px; }
+    .sh-native-bar .sh-upload { margin: 0 0 0 auto; font-size: 12px; }
+    .sh-fallback-btn { padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+    .sh-fallback-btn:hover { color: var(--text); }
+    .sh-fallback-btn[hidden] { display: none; }
     .sh-foot { flex: none; margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border); background: #0F0F11; }
     .sh-dest { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); min-width: 0; }
+    .sh-dest[hidden] { display: none; }
     .sh-dest svg { flex: none; width: 15px; height: 15px; color: var(--online); }
     .sh-dest b { color: var(--text); font-weight: 600; }
     .sh-foot-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
@@ -521,8 +513,7 @@
     @media (max-width: 760px) {
       .share-dialog { width: calc(100vw - 16px); max-height: 90dvh; }
       .sh-surfaces, .sh-grid, .sh-sources, .sh-sources.monitors { grid-template-columns: minmax(0, 1fr); }
-      .sh-step2 { flex-direction: column; }
-      .sh-step2-left { width: auto; }
+      .sh-native-bar .sh-upload { margin-left: 0; }
       .sh-app-banner { display: none !important; }
       .sh-dest { display: none; }
     }
@@ -1378,9 +1369,9 @@
     </header>
 
     <div class="sh-tabs" id="sd-native-tabs" role="tablist" hidden>
-      <button type="button" class="sh-tab" id="sd-tab-windows" role="tab" aria-selected="true">Janelas <span class="mono" id="sd-tab-windows-count">0</span></button>
+      <button type="button" class="sh-tab" id="sd-tab-windows" role="tab" aria-selected="true">Aplicativos <span class="mono" id="sd-tab-windows-count">0</span></button>
       <button type="button" class="sh-tab" id="sd-tab-monitors" role="tab" aria-selected="false">Telas <span class="mono" id="sd-tab-monitors-count">0</span></button>
-      <label class="sh-search"><span class="sr-only">Buscar janela</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="sd-search" placeholder="Buscar janela" autocomplete="off"></label>
+      <label class="sh-search"><span class="sr-only">Buscar</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="sd-search" placeholder="Buscar..." autocomplete="off"></label>
     </div>
 
     <div class="sh-body" id="sd-web-body">
@@ -1445,51 +1436,30 @@
       </div>
     </div>
 
-    <div class="sh-body" id="sd-native-step1" hidden>
+    <div class="sh-body" id="sd-native-body" hidden>
       <div class="sh-sources" id="sd-sources" role="radiogroup" aria-label="Fontes disponíveis"></div>
-      <p class="sh-note-box" id="sd-monitor-note" hidden>Mostrando a tela inteira, notificações e outras janelas também aparecem. Para mostrar só o jogo, use a aba <b>Janelas</b>.</p>
-    </div>
-
-    <div class="sh-body" id="sd-native-step2" hidden>
-      <div class="sh-step2">
-        <div class="sh-step2-left">
-          <div class="sh-preview-box" id="sd-preview-box">Prévia da fonte selecionada</div>
-          <div class="sh-picked-row">
-            <span class="sh-picked-meta">
-              <strong class="ellipsis" id="sd-picked-name">Tela principal</strong>
-              <span id="sd-picked-sub">tela · GPU</span>
-            </span>
-            <button type="button" class="btn small ghost" id="sd-picked-change">Trocar</button>
-          </div>
-          <p class="sh-upload">Captura pela placa de vídeo: quase não pesa no jogo. Se você minimizar a janela, a galera vê uma tela de pausa.</p>
+      <div class="sh-native-bar">
+        <div class="sh-native-group">
+          <span>Resolução</span>
+          <div class="sh-seg" id="sd-n-res" role="radiogroup" aria-label="Resolução"></div>
         </div>
-        <div class="sh-step2-right">
-          <section class="sh-sec">
-            <h3>Som</h3>
-            <div id="sd-native-audio" role="radiogroup" aria-label="Som da transmissão" style="display:flex;flex-direction:column;gap:8px"></div>
-          </section>
-          <section class="sh-sec">
-            <h3>Qualidade</h3>
-            <div class="sh-qgrid">
-              <span>Resolução</span>
-              <div class="sh-seg" id="sd-n-res" role="radiogroup" aria-label="Resolução"></div>
-              <span>Quadros</span>
-              <div class="sh-seg" id="sd-n-fps" role="radiogroup" aria-label="Quadros por segundo"></div>
-            </div>
-            <p class="sh-upload" id="sd-n-upload"></p>
-          </section>
+        <div class="sh-native-group">
+          <span>FPS</span>
+          <div class="sh-seg" id="sd-n-fps" role="radiogroup" aria-label="Quadros por segundo"></div>
         </div>
+        <p class="sh-upload" id="sd-n-upload"></p>
       </div>
     </div>
 
     <footer class="sh-foot">
+      <button type="button" class="sh-fallback-btn" id="sd-web-fallback" hidden>Precisa de áudio? Usar captura com som</button>
       <span class="sh-dest" id="sd-dest">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg>
         <span>Para <b id="sd-room-name">sala</b> · <span id="sd-room-count">1 pessoa</span></span>
       </span>
       <div class="sh-foot-actions">
         <button type="button" class="btn ghost" id="sd-cancel">Cancelar</button>
-        <button type="button" class="btn primary" id="sd-go"><span class="sh-live-dot" id="sd-live-dot" hidden></span><span id="sd-go-label">Escolher a janela</span></button>
+        <button type="button" class="btn primary" id="sd-go"><span class="sh-live-dot" id="sd-live-dot" hidden></span><span id="sd-go-label">Ao vivo</span></button>
       </div>
     </footer>
   </dialog>

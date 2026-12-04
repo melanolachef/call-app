@@ -58,6 +58,9 @@ pub struct Converter {
     video_context: ID3D11VideoContext,
     enumerator: ID3D11VideoProcessorEnumerator,
     processor: ID3D11VideoProcessor,
+    out_w: u32,
+    out_h: u32,
+    fps: u32,
     pub ring: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
     inputs: HashMap<usize, ID3D11VideoProcessorInputView>, // per capture texture
     next: usize,
@@ -131,10 +134,56 @@ impl Converter {
             video_context,
             enumerator,
             processor,
+            out_w: config.width,
+            out_h: config.height,
+            fps: config.fps,
             ring,
             inputs: HashMap::new(),
             next: 0,
         })
+    }
+
+    /// Rebuilds the video processor when a captured window is resized, keeping
+    /// the same NV12 output ring textures so the H.264 encoder keeps running.
+    pub fn resize_input(&mut self, in_w: u32, in_h: u32) -> Result<()> {
+        let rate = DXGI_RATIONAL {
+            Numerator: self.fps,
+            Denominator: 1,
+        };
+        let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
+            InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+            InputFrameRate: rate,
+            InputWidth: in_w.max(2),
+            InputHeight: in_h.max(2),
+            OutputFrameRate: rate,
+            OutputWidth: self.out_w,
+            OutputHeight: self.out_h,
+            Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+        };
+        let enumerator = unsafe { self.video_device.CreateVideoProcessorEnumerator(&desc)? };
+        let processor = unsafe { self.video_device.CreateVideoProcessor(&enumerator, 0)? };
+        let view_desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+            ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
+                Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
+            },
+        };
+        for (tex, slot_view) in &mut self.ring {
+            let mut view = None;
+            unsafe {
+                self.video_device.CreateVideoProcessorOutputView(
+                    tex,
+                    &enumerator,
+                    &view_desc,
+                    Some(&mut view),
+                )?;
+            }
+            *slot_view = view.unwrap();
+        }
+        self.enumerator = enumerator;
+        self.processor = processor;
+        self.inputs.clear();
+        Ok(())
     }
 
     /// Converts `input` into the next ring texture and returns its index.

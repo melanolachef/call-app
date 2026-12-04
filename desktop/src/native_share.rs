@@ -21,7 +21,7 @@ use cpx_rtc::{SignalEvent, TurnServer};
 use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 
 #[cfg(windows)]
-use crate::share::{Config, Sharer, SharerControl};
+use crate::share::{CaptureTarget, Config, Sharer, SharerControl};
 
 #[cfg(windows)]
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(0);
@@ -29,6 +29,7 @@ static NEXT_SESSION: AtomicU64 = AtomicU64::new(0);
 #[cfg(windows)]
 struct ActiveShare {
     session_id: u64,
+    target: CaptureTarget,
     target_height: u32,
     fps: u32,
     // Declared BEFORE `session` so Rust drops `Sharer` (GPU capture thread)
@@ -58,6 +59,7 @@ impl NativeShare {
 /// Sanitized quality/network options parsed from the page's JSON payload.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ShareOptions {
+    source_id: Option<String>,
     height: u32,
     fps: u32,
     bitrate: u32,
@@ -68,6 +70,12 @@ struct ShareOptions {
 }
 
 fn parse_options(value: &serde_json::Value) -> ShareOptions {
+    let source_id = value
+        .get("sourceId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     let u32_field = |key: &str, default: u32| -> u32 {
         value
             .get(key)
@@ -107,6 +115,7 @@ fn parse_options(value: &serde_json::Value) -> ShareOptions {
         })
         .unwrap_or_default();
     ShareOptions {
+        source_id,
         height,
         fps,
         bitrate,
@@ -178,6 +187,16 @@ pub fn native_share_available() -> bool {
     cfg!(windows)
 }
 
+/// Lists open windows and connected monitors with live BMP thumbnails for the
+/// in-app Discord-style picker. Runs on a blocking thread so GDI/PrintWindow
+/// never stalls the WebView.
+#[tauri::command]
+pub async fn native_share_list_sources() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| crate::share::sources::list_sources().to_json())
+        .await
+        .map_err(|err| format!("não deu para listar as telas: {err}"))
+}
+
 /// Starts GPU capture + H.264 encoding of the primary monitor and a `str0m`
 /// WebRTC session. Returns `{ sessionId, encoder, width, height }`.
 #[tauri::command]
@@ -247,13 +266,15 @@ fn start_windows<R: Runtime>(
         },
     )?;
 
+    let target = CaptureTarget::parse(opts.source_id.as_deref());
     let pusher = session.frame_pusher();
     let sharer = Sharer::start(
         Config {
-            width: 0, // fit monitor aspect ratio to target height without upscaling
+            width: 0, // fit monitor or window aspect ratio to target height without upscaling
             height: opts.height,
             fps: opts.fps,
             bitrate: opts.bitrate,
+            target,
         },
         move |unit| {
             pusher.push(unit.into_frame(Instant::now()));
@@ -271,6 +292,7 @@ fn start_windows<R: Runtime>(
         .map_err(|_| "estado de captura indisponível".to_owned())?;
     *guard = Some(ActiveShare {
         session_id,
+        target,
         target_height: opts.height,
         fps: opts.fps,
         sharer: Some(sharer),
@@ -336,7 +358,14 @@ fn update_quality_windows(
         active
             .session
             .set_bitrate_bounds(opts.min_bitrate, opts.max_bitrate);
-        if active.target_height == opts.height && active.fps == opts.fps {
+        let next_target = match opts.source_id.as_deref() {
+            Some(id) => CaptureTarget::parse(Some(id)),
+            None => active.target,
+        };
+        if active.target == next_target
+            && active.target_height == opts.height
+            && active.fps == opts.fps
+        {
             if let Some(sharer) = active.sharer.as_ref() {
                 sharer.set_bitrate(opts.bitrate);
                 let (width, height) = sharer.dimensions();
@@ -350,12 +379,13 @@ fn update_quality_windows(
         }
         (
             active.session_id,
+            next_target,
             active.sharer.take(),
             active.session.frame_pusher(),
         )
     };
 
-    let (session_id, old_sharer, pusher) = restart;
+    let (session_id, next_target, old_sharer, pusher) = restart;
     drop(old_sharer);
 
     let new_sharer = Sharer::start(
@@ -364,6 +394,7 @@ fn update_quality_windows(
             height: opts.height,
             fps: opts.fps,
             bitrate: opts.bitrate,
+            target: next_target,
         },
         move |unit| {
             pusher.push(unit.into_frame(Instant::now()));
@@ -380,6 +411,7 @@ fn update_quality_windows(
             *ctrl = Some(new_sharer.control());
         }
         new_sharer.request_keyframe();
+        active.target = next_target;
         active.target_height = opts.height;
         active.fps = opts.fps;
         active.sharer = Some(new_sharer);
@@ -464,6 +496,7 @@ mod tests {
     #[test]
     fn parses_and_clamps_share_options() {
         let parsed = parse_options(&serde_json::json!({
+            "sourceId": "window:98765",
             "height": 721,
             "fps": 200,
             "bitrate": 99_000_000,
@@ -471,6 +504,7 @@ mod tests {
             "maxBitrate": 3_000_000,
             "stunServers": ["stun:stun.l.google.com:19302"],
         }));
+        assert_eq!(parsed.source_id.as_deref(), Some("window:98765"));
         assert_eq!(parsed.height, 720);
         assert_eq!(parsed.fps, 120);
         assert_eq!(parsed.min_bitrate, 100_000);
