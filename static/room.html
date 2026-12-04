@@ -318,30 +318,39 @@
     .emoji-choice { height: 36px; border-radius: var(--r-md); background: transparent; font-size: 22px; line-height: 1; }
     .emoji-choice:hover, .emoji-choice:focus-visible, .emoji-tab:hover { background: var(--raised); opacity: 1; }
 
-    /* ---------- barra de controles: retangular, agrupada ---------- */
+    /* ---------- barra de controles: pílula flutuante (estilo README) ---------- */
     .dock { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; padding: 0 16px; border-top: 1px solid var(--line); min-width: 0; }
-    .controls { display: flex; align-items: center; gap: 4px; padding: 4px; max-width: 100%; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); }
-    .ctl { position: relative; flex: none; height: 40px; min-width: 40px; padding: 0 12px; border-radius: var(--r-md); background: transparent; color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; white-space: nowrap; }
+    .controls { display: flex; align-items: center; gap: 6px; padding: 6px; max-width: 100%; border: 1px solid var(--border); border-radius: 999px; background: var(--card); box-shadow: 0 8px 28px rgb(0 0 0 / .42); }
+    .ctl { position: relative; flex: none; height: 40px; min-width: 40px; padding: 0; border-radius: 999px; background: var(--raised); color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; white-space: nowrap; transition: background .12s, filter .12s; }
     .ctl svg { width: 18px; height: 18px; }
-    .ctl:hover:not(:disabled) { background: var(--raised); }
-    .ctl.wide { font-weight: 600; }
-    #share { background: var(--primary); color: var(--on-primary); padding: 0 16px; }
-    #share:hover:not(:disabled) { background: var(--primary); filter: brightness(.9); }
+    .ctl:hover:not(:disabled) { background: var(--raised-2); }
+    .ctl.wide { padding: 0 18px; font-weight: 600; }
+    #share { background: var(--primary); color: var(--on-primary); padding: 0 18px; }
+    #share:hover:not(:disabled) { background: var(--primary); filter: brightness(.92); }
     #share.sharing { background: var(--live); color: #000; }
-    .voice-join { color: var(--online); }
+    .voice-join { padding: 0 16px; background: rgb(48 209 88 / .16); color: var(--online); }
+    .voice-join:hover:not(:disabled) { background: rgb(48 209 88 / .24); }
     .ctl[aria-pressed="true"] { background: var(--danger-bg); color: var(--danger); }
+    #chat-toggle[aria-pressed="true"] { background: var(--raised-2); color: var(--text); }
     .ctl.talking, .icon-btn.talking { background: rgb(48 209 88 / .18); color: var(--online); box-shadow: inset 0 0 0 1px var(--online); } /* push-to-talk held */
     .icon-btn[aria-pressed="true"] { background: var(--danger-bg); color: var(--danger); }
     .cam-btn.on { background: var(--primary); color: var(--on-primary); }
     .cam-btn.on:hover:not(:disabled) { background: var(--primary); }
-    #leave { color: var(--danger); }
+    #invite-bar.copied { background: rgb(48 209 88 / .2); color: var(--online); }
+    #leave { background: #FF453A; color: #fff; }
+    #leave:hover:not(:disabled) { background: #FF5950; }
     #react-btn { font-size: 18px; line-height: 1; }
-    .ctl-sep { flex: none; width: 1px; height: 24px; margin: 0 4px; background: var(--border); }
-    .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-sm); background: var(--live); color: #000; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
-    .quality-btn { gap: 6px; padding: 0 10px 0 12px; border: 1px solid var(--border); font-size: 13px; }
-    .quality-btn svg { width: 14px; height: 14px; color: var(--muted); }
-    .quality-btn[aria-expanded="true"] { background: var(--raised); }
-    .share-q-btn { width: auto; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+    .ctl-sep { display: none; }
+    .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--live); color: #000; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+    #chat-toggle .badge { position: absolute; top: -3px; right: -3px; min-width: 17px; height: 17px; padding: 0 4px; border: 2px solid var(--card); }
+    .mode-pill { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 40px; padding: 3px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
+    .mode-btn { height: 32px; padding: 0 13px; border-radius: 999px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; }
+    .mode-btn:hover { color: var(--text); }
+    .mode-btn[aria-pressed="true"] { background: var(--raised-2); color: var(--text); font-weight: 600; }
+    .mode-more { width: 28px; height: 32px; padding: 0; border-radius: 999px; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
+    .mode-more:hover, .mode-more[aria-expanded="true"] { background: var(--raised); color: var(--text); }
+    .mode-more svg { width: 14px; height: 14px; }
+    .share-q-btn { width: auto; padding: 0 12px; font-size: 12px; white-space: nowrap; }
     .quality-pop { position: fixed; z-index: 9; width: min(360px, calc(100vw - 16px)); padding: 12px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
     .quality-pop h2 { margin: 0; font-size: 13px; font-weight: 600; }
     .q-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
@@ -529,9 +538,12 @@
       .chat, body.chat-collapsed .chat { grid-area: chat; margin: 0; border-width: 0 0 0 1px; border-radius: 0; }
       body.chat-collapsed .chat { display: none; }
       .chat-head { display: none; }
-      #voice-join, #mic, #deafen, .quality-btn, #invite-bar, #chat-toggle, #leave, .ctl-sep { display: none !important; }
-      .more-btn { display: inline-flex; }
+      .more-btn, .ctl-sep { display: none !important; }
       .controls { gap: 6px; }
+    }
+    @media (min-width: 1200px) and (max-width: 1380px) {
+      #share .long { display: none; }
+      #share .short { display: inline; }
     }
 
 
@@ -581,7 +593,7 @@
       .m-only { display: inline; }
       .m-hide { display: none; }
       .app { display: flex; flex-direction: column; height: auto; min-height: 100dvh; padding: 0 max(16px, env(safe-area-inset-right)) calc(var(--tabbar-h) + 96px) max(16px, env(safe-area-inset-left)); }
-      .side, .quality-btn, #notify-btn, #live, #net, .seats, .top-end .vsep, #timer, #online, .screen-actions .volume, .pip-btn, #react-btn, #sound-btn, #invite-bar, .ctl-sep, .chat-head, #chat-toggle, #leave, .screen-viewers, .p2p-kind { display: none !important; }
+      .side, .mode-pill, .quality-btn, #notify-btn, #live, #net, .seats, .top-end .vsep, #timer, #online, .screen-actions .volume, .pip-btn, #react-btn, #sound-btn, #invite-bar, .ctl-sep, .chat-head, #chat-toggle, #leave, .screen-viewers, .p2p-kind { display: none !important; }
 
       /* Top bar: back, the room's name over "-k3f9x2 · 4/12 · 00:42:10", Convidar. */
       .topbar { flex: none; min-height: 64px; margin: 0 calc(-1 * max(16px, env(safe-area-inset-right))) 0 calc(-1 * max(16px, env(safe-area-inset-left))); padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(6px, env(safe-area-inset-left)); gap: 6px; }
@@ -1030,14 +1042,16 @@
         </button>
         <button type="button" class="ctl" id="share-switch" title="Trocar a tela compartilhada (outra janela ou monitor), sem parar" aria-label="Trocar a tela compartilhada" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg></button>
         <button type="button" class="ctl share-q-btn mono" id="share-quality" title="Mudar resolução, FPS ou prioridade ao vivo" hidden></button>
-        <button class="ctl quality-btn" id="quality-btn" aria-haspopup="true" aria-expanded="false"><span class="q-label mono"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
-        <span class="ctl-sep" aria-hidden="true"></span>
-        <button class="ctl" id="invite-bar" title="Copiar o convite da sala">Convidar</button>
+        <div class="mode-pill" id="mode-pill" role="group" aria-label="Modo de transmissão">
+          <button type="button" class="mode-btn" id="mode-jogo" aria-pressed="true" title="Modo Jogo: prioriza fluidez (FPS)">Jogo</button>
+          <button type="button" class="mode-btn" id="mode-texto" aria-pressed="false" title="Modo Texto: prioriza nitidez (1080p)">Texto</button>
+          <button type="button" class="mode-more quality-btn" id="quality-btn" title="Escolher resolução e FPS" aria-label="Qualidade da transmissão" aria-haspopup="true" aria-expanded="false"><span class="q-label mono sr-only"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+        </div>
         <button class="ctl" id="react-btn" title="Reagir" aria-label="Reagir" aria-haspopup="true" aria-expanded="false">😊</button>
-        <button class="ctl" id="sound-btn" title="Sons" aria-label="Sons" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
-        <button class="ctl" id="chat-toggle" title="Chat" aria-label="Mostrar chat"><span class="long" aria-hidden="true">Chat</span><svg class="short" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span class="badge" id="chat-badge" hidden></span></button>
-        <span class="ctl-sep" aria-hidden="true"></span>
-        <button class="ctl" id="leave" title="Sair da sala">Sair</button>
+        <button class="ctl" id="sound-btn" title="Sons (Soundpad)" aria-label="Sons" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
+        <button class="ctl" id="chat-toggle" title="Mostrar ou esconder chat" aria-label="Chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span class="badge" id="chat-badge" hidden></span></button>
+        <button class="ctl" id="invite-bar" title="Copiar o convite da sala" aria-label="Copiar convite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
+        <button class="ctl" id="leave" title="Sair da sala" aria-label="Sair da sala"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         <button class="ctl" id="dock-hangup" title="Sair da voz" aria-label="Sair da voz" hidden></button>
         <button class="ctl more-btn" id="more-btn" title="Mais" aria-label="Mais opções" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>
       </div>
