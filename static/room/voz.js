@@ -20,13 +20,46 @@ const voice = {
 };
 
 function isMobileAudio() {
-  return matchMedia('(pointer: coarse)').matches;
+  return matchMedia('(pointer: coarse)').matches || /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent);
 }
 
 // On phones, 'playback' latencyHint gives the audio thread a safer buffer
 // margin against underruns (popping/crackling) while decoding live video.
 function createVoiceContext() {
   return new AudioContext(isMobileAudio() ? { latencyHint: 'playback' } : undefined);
+}
+
+// On phones, keeping an AudioContext running alongside WebRTC voice causes
+// Android AudioFlinger / iOS CoreAudio to run two competing pipelines (and
+// often mismatch sample rates), producing audible pops/crackles. Whenever
+// nothing actively needs Web Audio (direct mic, no boost, no preview), suspend
+// the context once short chimes finish.
+let idleCtxTimer = null;
+function hasActiveVoiceBoost() {
+  for (const peer of peers.values()) {
+    if (peer.voiceBoost) return true;
+  }
+  return false;
+}
+function voiceContextBusy() {
+  return !!(voice.mix || previewAnalyser || hasActiveVoiceBoost() || (typeof soundpad === 'object' && soundpad.playing));
+}
+function wakeVoiceContext() {
+  clearTimeout(idleCtxTimer);
+  idleCtxTimer = null;
+  voice.ctx ??= createVoiceContext();
+  if (voice.ctx.state === 'suspended') voice.ctx.resume().catch(() => {});
+  return voice.ctx;
+}
+function scheduleSuspendIdleVoiceCtx(delayMs = 650) {
+  if (!isMobileAudio() || !voice.ctx) return;
+  clearTimeout(idleCtxTimer);
+  idleCtxTimer = setTimeout(() => {
+    idleCtxTimer = null;
+    if (voice.ctx && voice.ctx.state === 'running' && !voiceContextBusy()) {
+      voice.ctx.suspend().catch(() => {});
+    }
+  }, delayMs);
 }
 
 // On phones without neural denoising or active soundpad, send the raw hardware
@@ -135,8 +168,10 @@ function configureVoicePath(micTrack) {
     dropVoiceMix();
     voice.direct = true;
     micTrack.enabled = true;
+    scheduleSuspendIdleVoiceCtx(650);
   } else {
     voice.direct = false;
+    wakeVoiceContext();
     dropVoiceMix();
     buildVoiceMix(micTrack);
     voice.analyser = analyserFor(voice.mix.mic.out);
@@ -149,8 +184,7 @@ function configureVoicePath(micTrack) {
 // playing a clip, then returns to direct mic once finished.
 function ensureVoiceMix() {
   if (!voice.joined || !voice.direct || !voice.track) return;
-  voice.ctx ??= createVoiceContext();
-  if (voice.ctx.state === 'suspended') voice.ctx.resume().catch(() => {});
+  wakeVoiceContext();
   voice.direct = false;
   dropVoiceMix();
   buildVoiceMix(voice.track);
@@ -165,12 +199,34 @@ function releaseSoundpadMix() {
 }
 
 // Voice only flows between two people who are both in the voice channel.
+function tuneVoiceSender(peer) {
+  const sender = peer.voiceTransceiver?.sender;
+  if (!sender?.track) return;
+  const params = sender.getParameters();
+  if (!params.encodings?.length) return;
+  Object.assign(params.encodings[0], {
+    maxBitrate: 48_000,
+    priority: 'high',
+    networkPriority: 'high',
+  });
+  sender.setParameters(params).catch(() => {
+    const retry = sender.getParameters();
+    if (!retry.encodings?.length) return;
+    retry.encodings[0].maxBitrate = 48_000;
+    sender.setParameters(retry).catch(() => {});
+  });
+}
+
 function sendVoiceTo(peer) {
   const sender = peer.voiceTransceiver?.sender;
   if (!sender) return;
   const activeTrack = voice.direct ? (micOpen() ? voice.track : null) : (voice.mix?.track ?? null);
   const track = voice.joined && peer.voiceIn ? activeTrack : null;
-  if (sender.track !== track) sender.replaceTrack(track).catch((err) => console.warn(err));
+  if (sender.track !== track) {
+    sender.replaceTrack(track)
+      .then(() => track && tuneVoiceSender(peer))
+      .catch((err) => console.warn(err));
+  }
 }
 
 // Everyone's voice at the general volume times their own (mixagem.js).
@@ -223,7 +279,7 @@ function hasPausedActiveVoice() {
 
 function unlockVoiceAudio() {
   if (!voice.joined) return;
-  const needCtx = voice.ctx?.state === 'suspended';
+  const needCtx = voice.ctx?.state === 'suspended' && voiceContextBusy();
   const needAudio = !voiceUnlock.hidden || hasPausedActiveVoice();
   if (!needCtx && !needAudio) return;
   if (needCtx) voice.ctx.resume().catch(() => {});
@@ -269,9 +325,11 @@ function levelOf(analyser) {
 async function joinVoice() {
   if (voice.joined) return;
   try {
-    voice.ctx ??= createVoiceContext(); // created on this click, so it may play
-    await voice.ctx.resume();
-    await prepareNoise();
+    if (!isMobileAudio() || isNeuralMode()) {
+      wakeVoiceContext(); // created on this click, so it may play
+      await voice.ctx.resume();
+      await prepareNoise();
+    }
     voice.track = await openMic();
   } catch (err) {
     toast(await mediaErrorMessage(err, 'microphone'), 8000);
@@ -376,6 +434,7 @@ $('me-deafen').onclick = () => setDeafened(!voice.deafened);
 // on phones so remote and local tracks never get pulled into AudioContext just
 // for the green ring (a known source of crackling on Android Chrome & WebKit).
 let localStatsBusy = false;
+let lastLocalStatsAt = 0;
 function remoteVoiceLevel(peer) {
   const ssrc = peer.voiceTransceiver?.receiver?.getSynchronizationSources?.();
   if (Array.isArray(ssrc) && ssrc.length && typeof ssrc[0].audioLevel === 'number') {
@@ -386,6 +445,11 @@ function remoteVoiceLevel(peer) {
 
 function pollDirectLocalLevel() {
   if (localStatsBusy || !voice.direct || !micOpen()) return;
+  const now = performance.now();
+  // Throttle getStats() on phones: calling it 10x/s stalls WebRTC's worker
+  // thread and causes periodic audio crackles.
+  if (now - lastLocalStatsAt < 350) return;
+  lastLocalStatsAt = now;
   let sender = null;
   for (const peer of peers.values()) {
     if (peer.voiceIn && peer.voiceTransceiver?.sender?.track) {
@@ -505,22 +569,25 @@ function renderVoiceUi() {
 
 // Two soft synthesized notes: up when someone joins the voice, down on leave.
 function chime(up) {
-  if (!voice.ctx) return;
-  if (voice.ctx.state === 'suspended') voice.ctx.resume().catch(() => {});
-  const t = voice.ctx.currentTime;
-  const gain = voice.ctx.createGain();
-  gain.connect(voice.ctx.destination);
+  const ctx = voice.ctx || (typeof AudioContext === 'function' ? wakeVoiceContext() : null);
+  if (!ctx) return;
+  clearTimeout(idleCtxTimer);
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  const t = ctx.currentTime;
+  const gain = ctx.createGain();
+  gain.connect(ctx.destination);
   // Loud enough to notice over a game (it was 0.05 and easy to miss).
   gain.gain.setValueAtTime(0.0001, t);
   gain.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
   gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
-  const osc = voice.ctx.createOscillator();
+  const osc = ctx.createOscillator();
   osc.type = 'triangle'; // fuller than a sine at the same level
   osc.frequency.setValueAtTime(up ? 523 : 659, t);
   osc.frequency.setValueAtTime(up ? 659 : 523, t + 0.14);
   osc.connect(gain);
   osc.start(t);
   osc.stop(t + 0.45);
+  scheduleSuspendIdleVoiceCtx(650);
 }
 
 // Energetic wake-up poke sound (#267): three quick bright chimes to catch the
@@ -547,26 +614,31 @@ function wakeAlarm() {
     osc.stop(t + at + 0.15);
   }
   if (ctx !== voice.ctx) setTimeout(() => ctx.close().catch(() => {}), 800);
+  else scheduleSuspendIdleVoiceCtx(800);
 }
 
 // Short click so you know you muted, even with a fullscreen game in front
 // (Ctrl+Shift+M): falling for mute, rising for unmute, low double for "Fone".
 // Plays even when deafened: it's your own confirmation, not someone's voice.
 function blip(kind) {
-  if (!voice.ctx) return;
-  const t = voice.ctx.currentTime;
+  const ctx = voice.ctx || (typeof AudioContext === 'function' ? wakeVoiceContext() : null);
+  if (!ctx) return;
+  clearTimeout(idleCtxTimer);
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  const t = ctx.currentTime;
   const notes = kind === 'down' ? [[620, 0], [440, 0.07]] : kind === 'deaf' ? [[392, 0], [294, 0.09]] : [[440, 0], [620, 0.07]];
-  const gain = voice.ctx.createGain();
-  gain.connect(voice.ctx.destination);
+  const gain = ctx.createGain();
+  gain.connect(ctx.destination);
   gain.gain.setValueAtTime(0.0001, t);
   gain.gain.exponentialRampToValueAtTime(0.06, t + 0.01);
   gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
-  const osc = voice.ctx.createOscillator();
+  const osc = ctx.createOscillator();
   osc.type = 'triangle';
   for (const [freq, at] of notes) osc.frequency.setValueAtTime(freq, t + at);
   osc.connect(gain);
   osc.start(t);
   osc.stop(t + 0.22);
+  scheduleSuspendIdleVoiceCtx(400);
 }
 
 // ---------- configurações de voz ----------
@@ -660,6 +732,7 @@ function stopVoicePreview() {
   previewChain = null;
   previewTrack?.stop();
   previewTrack = null;
+  scheduleSuspendIdleVoiceCtx(150);
 }
 $('voice-settings').onclose = stopVoicePreview;
 $('vs-mic').onchange = () => {
@@ -670,6 +743,7 @@ $('vs-mic').onchange = () => {
 $('vs-ns').onchange = () => {
   voice.noise = $('vs-ns').value;
   save('noiseMode', voice.noise);
+  save('noiseModeExplicit', '1');
   save('noiseSuppression', ''); // the old switch, replaced by noiseMode
   switchMic();
 };

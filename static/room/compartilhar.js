@@ -958,7 +958,8 @@ function setSoundMuted(muted) {
 function setWatch(peer, watch) {
   peer.iWatch = watch;
   if (watch) {
-    // The click on "Assistir" lets the browser play sound: unmute right here.
+    // The click on "Assistir" lets the browser play sound: attach & unmute right here.
+    attachScreenStream(peer);
     const video = peer.screen.video;
     video.volume = soundVolume * personAudio(peer).screen;
     video.muted = soundMuted;
@@ -968,6 +969,7 @@ function setWatch(peer, watch) {
     if (isFullscreen(peer.screen.card)) exitFullscreen();
     else resetVideoZoom(peer.screen.card);
     closeNativePc(peer);
+    attachScreenStream(peer);
   }
   send(peer.id, { watch });
   refresh(); // also tells everyone else (broadcastWatching)

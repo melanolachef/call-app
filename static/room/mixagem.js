@@ -43,20 +43,22 @@ function setPersonAudio(peer, patch) {
 // Above 100%: the voice through a gain node + soft limiter so speakers don't
 // clip/distort ("estourar"); at or below, nothing here.
 function setVoiceBoost(peer, level) {
-  if (level <= 1 || !voice.ctx || !peer.voiceTransceiver) {
+  if (level <= 1 || !peer.voiceTransceiver) {
     dropVoiceBoost(peer);
     return;
   }
+  const ctx = typeof wakeVoiceContext === 'function' ? wakeVoiceContext() : voice.ctx;
+  if (!ctx) return;
   if (!peer.voiceBoost) {
-    const source = voice.ctx.createMediaStreamSource(new MediaStream([peer.voiceTransceiver.receiver.track]));
-    const gain = voice.ctx.createGain();
-    const limiter = voice.ctx.createDynamicsCompressor();
+    const source = ctx.createMediaStreamSource(new MediaStream([peer.voiceTransceiver.receiver.track]));
+    const gain = ctx.createGain();
+    const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -3;
     limiter.knee.value = 6;
     limiter.ratio.value = 12;
     limiter.attack.value = 0.003;
     limiter.release.value = 0.1;
-    source.connect(gain).connect(limiter).connect(voice.ctx.destination);
+    source.connect(gain).connect(limiter).connect(ctx.destination);
     peer.voiceBoost = { source, gain, limiter };
   }
   peer.voiceBoost.gain.gain.value = level;
@@ -68,6 +70,7 @@ function dropVoiceBoost(peer) {
   peer.voiceBoost.gain.disconnect();
   peer.voiceBoost.limiter?.disconnect();
   peer.voiceBoost = null;
+  if (typeof scheduleSuspendIdleVoiceCtx === 'function') scheduleSuspendIdleVoiceCtx(150);
 }
 
 // ---------- no cartão de perfil ----------

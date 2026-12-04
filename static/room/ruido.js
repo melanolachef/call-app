@@ -27,11 +27,18 @@ function isNeuralMode(mode = voice.noise) {
 }
 
 function savedNoiseMode() {
+  const isMobile = matchMedia('(pointer: coarse)').matches || /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent);
   const mode = load('noiseMode');
+  // Migrate older mobile sessions that defaulted to neural GTCRN ('forte'/'ia')
+  // back to hardware DSP ('browser'), unless the user explicitly picked a mode.
+  if (isMobile && load('noiseModeExplicit') !== '1' && ['forte', 'leve', 'ia'].includes(mode)) {
+    save('noiseMode', 'browser');
+    return 'browser';
+  }
   if (['forte', 'leve', 'browser', 'off'].includes(mode)) return mode;
-  if (mode === 'ia') return 'forte'; // the first version's single neural mode
+  if (mode === 'ia') return isMobile ? 'browser' : 'forte';
   if (load('noiseSuppression') === 'off') return 'off'; // the old on/off switch
-  return matchMedia('(pointer: coarse)').matches ? 'browser' : 'forte';
+  return isMobile ? 'browser' : 'forte';
 }
 
 // Why a neural mode can't run here, or '' when it can.

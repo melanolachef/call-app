@@ -103,6 +103,7 @@ function createPeer(id, initiator) {
       peer.autoRetries = 0;
       tuneSender(peer);
       tuneCamSender(peer);
+      if (typeof tuneVoiceSender === 'function') tuneVoiceSender(peer);
     } else if (state === 'failed') {
       clearAutoRetry(peer);
       peer.retrying = false;
@@ -211,15 +212,30 @@ function preferCodecs(transceiver, peer) {
   }
 }
 
+// On phones, WebRTC's default ~15 ms audio jitter buffer underruns on Wi-Fi/4G
+// jitter (especially while decoding live video), causing crackling/popping.
+// Raising jitterBufferTarget / playoutDelayHint to 80–120 ms absorbs jitter.
+function tuneAudioReceiver(receiver, targetMs) {
+  if (!receiver || typeof isMobileAudio !== 'function' || !isMobileAudio()) return;
+  try {
+    if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = targetMs;
+    if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = targetMs / 1000;
+  } catch { /* unsupported browser */ }
+}
+
 function attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver, camTransceiver) {
   peer.transceiver = transceiver;
   peer.audioTransceiver = audioTransceiver ?? null;
   peer.voiceTransceiver = voiceTransceiver ?? null;
+  if (audioTransceiver) tuneAudioReceiver(audioTransceiver.receiver, 120);
   if (voiceTransceiver) {
+    tuneAudioReceiver(voiceTransceiver.receiver, 80);
     // Voices play through one hidden <audio> per person (Chrome also needs the
     // element playing for Web Audio to see a remote stream). Start muted without
     // autoplay so people outside voice never trigger mobile audio playback.
     peer.voiceAudio ??= document.body.appendChild(el('audio'));
+    peer.voiceAudio.playsInline = true;
+    peer.voiceAudio.setAttribute('playsinline', '');
     peer.voiceAudio.muted = true;
     peer.voiceAudio.srcObject = new MediaStream([voiceTransceiver.receiver.track]);
     sendVoiceTo(peer);
@@ -235,7 +251,16 @@ function attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver
 // Puts either the native H.264 video track (from the Windows app's str0m
 // connection) or the regular browser transceiver track into the peer's screen
 // <video>, always keeping the shared screen audio track attached.
+// On phones, don't keep live WebRTC MediaStreams attached to hidden unwatched
+// <video> elements — idle media pipelines starve mobile audio HAL buffers.
 function attachScreenStream(peer) {
+  if (!peer.iWatch && typeof isMobileAudio === 'function' && isMobileAudio()) {
+    if (peer.screen.video.srcObject) {
+      if (!peer.screen.video.paused) peer.screen.video.pause();
+      peer.screen.video.srcObject = null;
+    }
+    return;
+  }
   const video = peer.nativeVideo || peer.transceiver?.receiver.track || null;
   const audio = peer.nativeAudio || peer.audioTransceiver?.receiver.track || null;
   const tracks = [];
@@ -282,8 +307,10 @@ async function handleNativeSignal(peer, msg) {
     npc.ontrack = (e) => {
       if (peer.nativePc !== npc) return;
       if (e.track.kind === 'video') peer.nativeVideo = e.track;
-      else if (e.track.kind === 'audio') peer.nativeAudio = e.track;
-      else return;
+      else if (e.track.kind === 'audio') {
+        peer.nativeAudio = e.track;
+        tuneAudioReceiver(e.receiver, 120);
+      } else return;
       attachScreenStream(peer);
       refresh();
     };
@@ -472,7 +499,9 @@ function tuneDescription(description) {
       if (audioIndex === 0) {
         sec = tuneOpusSection(sec, ['stereo=1', 'sprop-stereo=1', 'maxaveragebitrate=128000', 'useinbandfec=1']);
       } else {
-        sec = tuneOpusSection(sec, ['stereo=0', 'useinbandfec=1', 'usedtx=1']);
+        // Keep in-band FEC for mobile packet loss, but avoid DTX (usedtx=1),
+        // which cuts RTP between syllables and causes popping/chopping on phones.
+        sec = tuneOpusSection(sec, ['stereo=0', 'useinbandfec=1', 'maxaveragebitrate=48000']);
       }
       audioIndex++;
     } else if (sec.startsWith('m=video ')) {
