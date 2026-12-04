@@ -325,7 +325,7 @@
     .emoji-choice:hover, .emoji-choice:focus-visible, .emoji-tab:hover { background: var(--raised); opacity: 1; }
 
     /* ---------- barra de controles: pílula flutuante (estilo README) ---------- */
-    .dock { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; padding: 0 16px; border-top: 1px solid var(--line); min-width: 0; }
+    .dock { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; padding: 0 16px; border-top: 1px solid var(--line); min-width: 0; container-type: inline-size; container-name: dock; }
     .controls { display: flex; align-items: center; gap: 6px; padding: 6px; max-width: 100%; border: 1px solid var(--border); border-radius: 999px; background: var(--card); box-shadow: 0 8px 28px rgb(0 0 0 / .42); }
     .ctl { position: relative; flex: none; height: 40px; min-width: 40px; padding: 0; border-radius: 999px; background: var(--raised); color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; white-space: nowrap; transition: background .12s, filter .12s; }
     .ctl svg { width: 18px; height: 18px; }
@@ -358,11 +358,12 @@
     body.is-sharing .dock #share, body.is-sharing .dock #mode-pill { display: none; }
 
     /* ---------- barra Ao vivo (substitui Compartilhar tela enquanto transmite) ---------- */
-    .live-pill { display: flex; align-items: center; gap: 6px; height: 40px; padding: 3px 4px 3px 10px; border-radius: 999px; border: 1px solid var(--live, #FFD60A); background: #161618; min-width: 0; max-width: 100%; }
+    .live-pill { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; height: 40px; padding: 3px 4px 3px 6px; border-radius: 999px; border: 1px solid var(--live, #FFD60A); background: #161618; overflow: hidden; }
     .live-pill[hidden] { display: none; }
     .lp-badge { flex: none; font-size: 10px; font-weight: 700; letter-spacing: .02em; color: #0B0B0C; background: var(--live, #FFD60A); border-radius: 4px; padding: 2px 5px; line-height: 1.2; }
-    .lp-info { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 240px; padding: 2px 6px 2px 2px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; line-height: 1.2; }
+    .lp-info { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 6px 2px 4px; border: 0; border-radius: 999px; background: transparent; color: var(--text); text-align: left; line-height: 1.2; }
     .lp-info:hover { background: rgb(255 255 255 / .06); }
+    .lp-info-text { display: flex; flex-direction: column; min-width: 0; max-width: 190px; }
     .lp-info strong { font-size: 13px; font-weight: 600; max-width: 100%; }
     .lp-info .mono { font-size: 11px; color: var(--muted); max-width: 100%; }
     .lp-viewers { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-left: 1px solid var(--border); font-size: 12px; color: var(--muted); white-space: nowrap; }
@@ -372,15 +373,29 @@
     .lp-faces .avatar + .avatar { margin-left: -4px; }
     .lp-btn { flex: none; height: 32px; padding: 0 11px; border-radius: 999px; background: var(--raised); color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; }
     .lp-btn:hover { background: var(--raised-2); }
+    .lp-short { display: none; }
     .lp-icon { flex: none; width: 32px; height: 32px; border-radius: 999px; background: var(--raised); color: var(--text); display: inline-flex; align-items: center; justify-content: center; }
     .lp-icon:hover { background: var(--raised-2); }
     .lp-icon svg { width: 16px; height: 16px; }
     .lp-icon[aria-pressed="true"] { background: var(--danger-bg); color: var(--danger); }
     .lp-stop { flex: none; height: 32px; padding: 0 13px; border-radius: 999px; background: #3A1416; color: #FF6961; font-size: 12px; font-weight: 600; white-space: nowrap; }
     .lp-stop:hover { background: #4D1A1D; }
-    @media (max-width: 1180px) {
+    @container dock (max-width: 920px) {
       .lp-viewers { display: none; }
-      .lp-info { max-width: 170px; }
+      .lp-info-text { max-width: 150px; }
+    }
+    @container dock (max-width: 780px) {
+      .lp-info-text { display: none; }
+      .lp-long { display: none; }
+      .lp-short { display: inline; }
+      .lp-btn { padding: 0 10px; }
+      .lp-stop { padding: 0 11px; }
+    }
+    @container dock (max-width: 620px) {
+      .controls { gap: 4px; padding: 5px; }
+      body.is-sharing .voice-join { padding: 0; width: 40px; }
+      body.is-sharing .voice-join .long { display: none; }
+      .live-pill { gap: 4px; padding: 3px 4px; }
     }
 
     /* Aviso âmbar quando a janela compartilhada é minimizada/pausada */
@@ -420,7 +435,8 @@
     .sh-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px 18px; display: flex; flex-direction: column; gap: 18px; }
     .sh-body[hidden] { display: none; }
     .sh-surfaces { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-    .sh-surfaces[hidden] { display: none; }
+    .sh-surfaces.two-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sh-surfaces[hidden], .sh-surface[hidden] { display: none; }
     .sh-surface { text-align: left; border-radius: 8px; border: 1px solid var(--border); background: #161618; padding: 16px; color: var(--text); display: flex; flex-direction: column; gap: 10px; transition: border-color .12s, box-shadow .12s, background .12s; }
     .sh-surface:hover { background: #1A1A1E; }
     .sh-surface[aria-checked="true"] { border: 2px solid var(--text); padding: 15px; box-shadow: 0 0 0 4px rgb(237 237 239 / .10); }
@@ -1198,16 +1214,18 @@
           <span class="long" id="share-long">Compartilhar tela</span><span class="short" id="share-short">Compartilhar</span>
         </button>
         <div class="live-pill" id="live-pill" hidden>
-          <span class="lp-badge">AO VIVO</span>
           <button type="button" class="lp-info" id="lp-info" title="Ajustar qualidade da transmissão">
-            <strong class="ellipsis" id="lp-title">Sua tela</strong>
-            <span class="mono ellipsis" id="lp-sub"></span>
+            <span class="lp-badge">AO VIVO</span>
+            <span class="lp-info-text">
+              <strong class="ellipsis" id="lp-title">Sua tela</strong>
+              <span class="mono ellipsis" id="lp-sub"></span>
+            </span>
           </button>
           <span class="lp-viewers" id="lp-viewers">
             <span class="lp-faces" id="lp-faces" aria-hidden="true"></span>
             <span id="lp-viewers-text">0 assistindo</span>
           </span>
-          <button type="button" class="lp-btn" id="lp-switch" title="Trocar a janela ou tela compartilhada sem parar">Trocar tela</button>
+          <button type="button" class="lp-btn" id="lp-switch" title="Trocar a janela ou tela compartilhada sem parar"><span class="lp-long">Trocar tela</span><span class="lp-short">Trocar</span></button>
           <button type="button" class="lp-icon" id="lp-audio" title="Som da transmissão" aria-label="Som da transmissão"></button>
           <button type="button" class="lp-stop" id="lp-stop">Parar</button>
         </div>
@@ -1389,7 +1407,7 @@
           <label class="sh-toggle-card" id="sd-audio-row">
             <span class="sh-toggle-text">
               <strong>Mandar o som junto</strong>
-              <span>Isola o som do jogo/aba automaticamente para ninguém se escutar na call.</span>
+              <span id="sd-audio-hint">Na próxima janela, ative a chavinha "Compartilhar também o áudio" antes de confirmar.</span>
             </span>
             <input type="checkbox" role="switch" id="sd-audio">
           </label>

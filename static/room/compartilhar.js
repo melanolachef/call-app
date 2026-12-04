@@ -508,18 +508,29 @@ function renderShareDialogMode() {
       renderNativeStep2();
     }
   } else {
+    const isDesktopApp = !!nativeDesktop;
+    if (isDesktopApp && selectedSurface === 'browser') selectedSurface = 'window';
     $('sd-title').textContent = 'Compartilhar tela';
     $('sd-subtitle').textContent = nativeSelected
       ? 'Captura direta na placa de vídeo (tela principal).'
-      : 'Primeiro diga o que vai mostrar. Depois o navegador abre a lista dele já na opção certa.';
+      : isDesktopApp
+        ? 'Escolha janela ou tela inteira. Para mandar som, ligue também a chavinha de áudio na próxima janela.'
+        : 'Primeiro diga o que vai mostrar. Depois o navegador abre a lista dele já na opção certa.';
     $('sd-surfaces').hidden = nativeSelected;
+    $('sd-surfaces').classList.toggle('two-cols', isDesktopApp);
     $('sd-audio-sec').hidden = false;
     $('sd-config-grid').classList.remove('single');
     $('sd-native-row').hidden = !nativeShare.supported;
     $('sd-native').checked = wantNativeShare;
     $('sd-audio-row').hidden = nativeSelected;
     $('sd-audio').checked = wantShareAudio;
-    $('sd-app-banner').hidden = !!nativeDesktop;
+    const audioHint = $('sd-audio-hint');
+    if (audioHint) {
+      audioHint.textContent = selectedSurface === 'browser'
+        ? 'Só o som da aba escolhida vai para a call (sem eco). Na próxima tela, confira se o áudio da guia está ligado.'
+        : 'Na próxima janela, ligue a chavinha "Compartilhar também o áudio" lá embaixo antes de clicar em Compartilhar.';
+    }
+    $('sd-app-banner').hidden = isDesktopApp;
     $('sd-cancel').hidden = false;
     $('sd-cancel').textContent = 'Cancelar';
     $('sd-live-dot').hidden = !nativeSelected;
@@ -527,6 +538,7 @@ function renderShareDialogMode() {
       ? 'Ao vivo'
       : (SURFACE_CTA[selectedSurface] || 'Escolher a tela');
     for (const btn of $('sd-surfaces').querySelectorAll('.sh-surface')) {
+      btn.hidden = isDesktopApp && btn.dataset.surface === 'browser';
       btn.setAttribute('aria-checked', String(btn.dataset.surface === selectedSurface));
     }
   }
@@ -1016,13 +1028,21 @@ function isSameBrowserWindow(label) {
   if (!label) return false;
   const low = label.toLowerCase();
   if (low.includes('cpx call')) return true;
+  // In the Windows Tauri app (WebView2), the app runs in its own process, so
+  // sharing Chrome/Edge/Brave/games is always a completely separate process.
+  if (nativeDesktop) return false;
   const ua = navigator.userAgent.toLowerCase();
-  if (ua.includes('edg/') && low.includes('edge')) return true;
-  if (ua.includes('firefox') && low.includes('firefox')) return true;
-  if (ua.includes('opr/') && low.includes('opera')) return true;
-  if (ua.includes('vivaldi') && low.includes('vivaldi')) return true;
-  if (navigator.brave && low.includes('brave')) return true;
-  if (ua.includes('chrome') && (low.includes('chrome') || low.includes('brave') || low.includes('chromium'))) return true;
+  const isEdge = ua.includes('edg/');
+  const isOpera = ua.includes('opr/');
+  const isVivaldi = ua.includes('vivaldi');
+  const isBrave = !!navigator.brave;
+  const isFirefox = ua.includes('firefox');
+  if (isEdge) return low.includes('edge');
+  if (isFirefox) return low.includes('firefox');
+  if (isOpera) return low.includes('opera');
+  if (isVivaldi) return low.includes('vivaldi');
+  if (isBrave) return low.includes('brave');
+  if (ua.includes('chrome')) return low.includes('chrome') || low.includes('chromium');
   return false;
 }
 
@@ -1194,7 +1214,7 @@ async function adoptShareTracks(stream) {
   localTrack.onended = stopShare; // the browser's own "stop sharing" bar
 }
 
-const NO_SOUND_TIP = 'Compartilhando sem som. Para som isolado sem eco da call, compartilhe uma Aba ou uma Janela (Chrome/Edge atualizado), ou Tela inteira com áudio do sistema.';
+const NO_SOUND_TIP = 'Sem som: na janela de escolha, ative a chavinha "Compartilhar também o áudio" antes de clicar em Compartilhar. Clique em "Trocar" para ativar.';
 const ANTI_ECHO_TIP = 'Proteção anti-eco ativada: o som da tela silencia automaticamente enquanto alguém fala na call para ninguém se escutar. Para som 100% isolado, compartilhe a janela do jogo ou a aba.';
 
 async function startShare() {
