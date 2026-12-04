@@ -32,6 +32,7 @@ windows-sys = { version = "0.61", features = [
 
 # Native screen sharing (src/share): capture and H.264 on the GPU. The same
 # version Tauri already uses, so it isn't compiled twice.
+windows-core = "0.62"
 windows = { version = "0.62", features = [
   "Foundation",
   "Graphics",

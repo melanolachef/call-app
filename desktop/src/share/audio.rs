@@ -144,6 +144,7 @@ impl OpusFramer {
 }
 
 #[cfg(windows)]
+#[allow(unused_imports)] // examples/captura.rs doesn't use AudioCapturer
 pub use win::AudioCapturer;
 
 #[cfg(windows)]
