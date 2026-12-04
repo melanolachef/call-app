@@ -685,6 +685,7 @@
       ns.value = IS_ROOM && typeof voice === 'object' ? voice.noise : (load('noiseMode') || (load('noiseSuppression') === 'off' ? 'off' : 'browser'));
       ns.onchange = () => {
         save('noiseMode', ns.value);
+        save('noiseModeExplicit', '1');
         save('noiseSuppression', '');
         if (IS_ROOM && typeof voice === 'object') {
           voice.noise = ns.value;
