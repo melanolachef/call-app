@@ -740,14 +740,14 @@ function refresh() {
     const realH = Math.min(caps.maxHeight, capturedH);
     liveParts.push(`${realH}p · ${caps.fps} fps${capturedH < caps.maxHeight ? ' (tela)' : ''}`);
   }
-  liveParts.push(localAudio ? 'com som' : 'sem som');
+  const audioLabel = localAudio ? (localAudio.enabled ? 'com som' : 'som mudo') : 'sem som';
+  liveParts.push(audioLabel);
   if (caps.fps < quality.fps || caps.maxHeight < quality.height) {
     liveParts.push(`${caps.maxHeight}p ${caps.fps} FPS (ajuste automático)`);
   }
   const browserHint = liveParts.join(' · ');
   const showPreview = !!localTrack && previewOn;
   localScreen.watchBtn.hidden = nativeShare.active;
-  for (const btn of localSwitchBtns) btn.hidden = nativeShare.active;
   showScreen(localScreen, {
     visible: isSharing(),
     watching: showPreview,
@@ -806,12 +806,48 @@ function refresh() {
   renderWideSide(people);
   renderRoomLock();
 
-  $('share-long').textContent = isSharing() ? 'Parar compartilhamento' : 'Compartilhar tela';
-  $('share-switch').hidden = !localTrack;
-  $('share-quality').hidden = !isSharing();
-  $('share-short').textContent = isSharing() ? 'Parar' : 'Compartilhar';
-  $('share').classList.toggle('sharing', isSharing());
+  const sharing = isSharing();
+  document.body.classList.toggle('is-sharing', sharing);
+  $('share-long').textContent = sharing ? 'Parar compartilhamento' : 'Compartilhar tela';
+  $('share-short').textContent = sharing ? 'Parar' : 'Compartilhar';
+  $('share').classList.toggle('sharing', sharing);
 
+  const livePill = $('live-pill');
+  livePill.hidden = !sharing;
+  if (sharing) {
+    const watchingMe = list.filter((p) => p.watchesMe).map(personOf);
+    const liveH = nativeShare.active && nativeShare.height
+      ? nativeShare.height
+      : localShareStats.height || (capturedH > 0 ? Math.min(caps.maxHeight, capturedH) : caps.maxHeight);
+    const liveFps = localShareStats.fps || caps.fps;
+    $('lp-title').textContent = sharedSourceLabel();
+    $('lp-sub').textContent = [
+      `${liveH}p`,
+      `${liveFps} fps`,
+      nativeShare.active ? 'GPU · sem som' : audioLabel,
+    ].join(' · ');
+    $('lp-viewers').hidden = watchingMe.length === 0;
+    $('lp-faces').replaceChildren(...watchingMe.slice(0, 3).map((p) => {
+      const av = el('span', 'avatar');
+      paintAvatar(av, p.name, p.id, p.photo);
+      return av;
+    }));
+    $('lp-viewers-text').textContent = `${watchingMe.length} assistindo`;
+    $('lp-switch').hidden = nativeShare.active;
+    const lpAudio = $('lp-audio');
+    const soundActive = !nativeShare.active && !!localAudio && localAudio.enabled;
+    lpAudio.hidden = nativeShare.active;
+    lpAudio.innerHTML = soundActive ? PLAYER_ICONS.volOn : PLAYER_ICONS.volOff;
+    lpAudio.setAttribute('aria-pressed', String(!soundActive));
+    lpAudio.title = !localAudio
+      ? 'Transmitindo sem som (troque para tela inteira ou aba com áudio)'
+      : soundActive ? 'Silenciar som da transmissão' : 'Voltar som da transmissão';
+  }
+  const pausedBar = $('share-paused');
+  pausedBar.hidden = !sharing || !sharePaused;
+  if (!pausedBar.hidden) {
+    $('share-paused-text').textContent = `A janela ${sharedSourceLabel()} foi minimizada. A galera está vendo a tela de pausa.`;
+  }
 }
 
 
