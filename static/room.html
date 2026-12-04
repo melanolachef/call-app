@@ -355,7 +355,39 @@
     .mode-more { width: 28px; height: 32px; padding: 0; border-radius: 999px; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
     .mode-more:hover, .mode-more[aria-expanded="true"] { background: var(--raised); color: var(--text); }
     .mode-more svg { width: 14px; height: 14px; }
-    .share-q-btn { width: auto; padding: 0 12px; font-size: 12px; white-space: nowrap; }
+    body.is-sharing .dock #share, body.is-sharing .dock #mode-pill { display: none; }
+
+    /* ---------- barra Ao vivo (substitui Compartilhar tela enquanto transmite) ---------- */
+    .live-pill { display: flex; align-items: center; gap: 6px; height: 40px; padding: 3px 4px 3px 10px; border-radius: 999px; border: 1px solid var(--live, #FFD60A); background: #161618; min-width: 0; max-width: 100%; }
+    .live-pill[hidden] { display: none; }
+    .lp-badge { flex: none; font-size: 10px; font-weight: 700; letter-spacing: .02em; color: #0B0B0C; background: var(--live, #FFD60A); border-radius: 4px; padding: 2px 5px; line-height: 1.2; }
+    .lp-info { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 240px; padding: 2px 6px 2px 2px; border: 0; border-radius: 6px; background: transparent; color: var(--text); text-align: left; line-height: 1.2; }
+    .lp-info:hover { background: rgb(255 255 255 / .06); }
+    .lp-info strong { font-size: 13px; font-weight: 600; max-width: 100%; }
+    .lp-info .mono { font-size: 11px; color: var(--muted); max-width: 100%; }
+    .lp-viewers { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-left: 1px solid var(--border); font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .lp-viewers[hidden] { display: none; }
+    .lp-faces { display: inline-flex; }
+    .lp-faces .avatar { width: 18px; height: 18px; border-radius: 4px; font-size: 9px; border: 1.5px solid #161618; }
+    .lp-faces .avatar + .avatar { margin-left: -4px; }
+    .lp-btn { flex: none; height: 32px; padding: 0 11px; border-radius: 999px; background: var(--raised); color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; }
+    .lp-btn:hover { background: var(--raised-2); }
+    .lp-icon { flex: none; width: 32px; height: 32px; border-radius: 999px; background: var(--raised); color: var(--text); display: inline-flex; align-items: center; justify-content: center; }
+    .lp-icon:hover { background: var(--raised-2); }
+    .lp-icon svg { width: 16px; height: 16px; }
+    .lp-icon[aria-pressed="true"] { background: var(--danger-bg); color: var(--danger); }
+    .lp-stop { flex: none; height: 32px; padding: 0 13px; border-radius: 999px; background: #3A1416; color: #FF6961; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .lp-stop:hover { background: #4D1A1D; }
+    @media (max-width: 1180px) {
+      .lp-viewers { display: none; }
+      .lp-info { max-width: 170px; }
+    }
+
+    /* Aviso âmbar quando a janela compartilhada é minimizada/pausada */
+    .share-paused { flex: none; align-self: center; display: flex; align-items: center; gap: 10px; padding: 9px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: #1F1A0B; color: var(--text); font-size: 13px; }
+    .share-paused[hidden] { display: none; }
+    .share-paused svg { flex: none; width: 18px; height: 18px; color: var(--live, #FFD60A); }
+
     .quality-pop { position: fixed; z-index: 9; width: min(360px, calc(100vw - 16px)); padding: 12px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
     .quality-pop h2 { margin: 0; font-size: 13px; font-weight: 600; }
     .q-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
@@ -372,12 +404,111 @@
     .q-cost { margin: 0; font-size: 11px; color: var(--muted); }
     .q-cost.warn { color: var(--warn); }
     .quality-pop > .q-note { margin: 0; font-size: 11px; color: var(--faint); }
-    .share-dialog { width: min(440px, calc(100vw - 24px)); }
-    .sd-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-    .sd-head h2 { margin: 0; font-size: 16px; }
-    .sd-sub { margin: 2px 0 0; font-size: 12px; }
-    .sd-quality { display: flex; flex-direction: column; gap: 10px; }
-    .sd-quality .q-note { margin: 0; font-size: 11px; color: var(--faint); }
+
+    /* ---------- seletor de compartilhamento (novo design) ---------- */
+    .share-dialog { width: min(880px, calc(100vw - 24px)); max-height: min(680px, calc(100dvh - 24px)); padding: 0; border-radius: 10px; border: 1px solid var(--border); background: #121214; color: var(--text); box-shadow: 0 30px 80px rgb(0 0 0 / .72); overflow: hidden; }
+    .share-dialog[open] { display: flex; flex-direction: column; }
+    .share-dialog::backdrop { background: rgb(0 0 0 / .72); }
+    .sh-head { flex: none; display: flex; align-items: flex-start; gap: 12px; padding: 20px 20px 14px; }
+    .sh-head-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .sh-head h2 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.25; }
+    .sh-sub { margin: 0; font-size: 14px; color: var(--muted); }
+    .sh-head-right { margin-left: auto; flex: none; display: flex; align-items: center; gap: 10px; }
+    .sh-step { font-size: 11px; color: var(--faint); }
+    .sh-close { width: 36px; height: 36px; border-radius: 6px; background: transparent; color: var(--muted); }
+    .sh-close:hover { background: var(--raised); color: var(--text); }
+    .sh-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px 18px; display: flex; flex-direction: column; gap: 18px; }
+    .sh-body[hidden] { display: none; }
+    .sh-surfaces { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .sh-surfaces[hidden] { display: none; }
+    .sh-surface { text-align: left; border-radius: 8px; border: 1px solid var(--border); background: #161618; padding: 16px; color: var(--text); display: flex; flex-direction: column; gap: 10px; transition: border-color .12s, box-shadow .12s, background .12s; }
+    .sh-surface:hover { background: #1A1A1E; }
+    .sh-surface[aria-checked="true"] { border: 2px solid var(--text); padding: 15px; box-shadow: 0 0 0 4px rgb(237 237 239 / .10); }
+    .sh-surface-icon { width: 40px; height: 40px; border-radius: 8px; background: var(--raised); display: flex; align-items: center; justify-content: center; color: var(--text); }
+    .sh-surface-icon svg { width: 22px; height: 22px; }
+    .sh-surface strong { font-size: 15px; font-weight: 600; }
+    .sh-surface span.sh-desc { font-size: 13px; line-height: 1.4; color: var(--muted); }
+    .sh-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .sh-grid.single { grid-template-columns: minmax(0, 1fr); }
+    .sh-sec { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .sh-sec[hidden] { display: none; }
+    .sh-sec h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+    .sh-toggle-card { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: #161618; cursor: pointer; }
+    .sh-toggle-card[hidden] { display: none; }
+    .sh-toggle-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+    .sh-toggle-text strong { font-size: 14px; font-weight: 600; }
+    .sh-toggle-text span { font-size: 12px; color: var(--muted); line-height: 1.35; }
+    .sh-qgrid { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px 12px; align-items: center; }
+    .sh-qgrid > span { font-size: 13px; color: var(--soft); }
+    .sh-seg { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: #161618; }
+    .sh-seg button { flex: 1; height: 36px; border: 0; background: transparent; color: var(--muted); font-size: 13px; font-weight: 400; padding: 0 8px; white-space: nowrap; }
+    .sh-seg button + button { border-left: 1px solid var(--border); }
+    .sh-seg button:hover { color: var(--text); }
+    .sh-seg button[aria-checked="true"] { background: #2A2A2D; color: var(--text); font-weight: 600; }
+    .sh-upload { margin: 2px 0 0; font-size: 12px; color: var(--faint); }
+    .sh-upload.warn { color: var(--warn); }
+    .sh-app-banner { display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: #0F0F11; }
+    .sh-app-banner[hidden] { display: none; }
+    .sh-app-banner img { flex: none; width: 36px; height: 36px; border-radius: 6px; }
+    .sh-app-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+    .sh-app-text strong { font-size: 14px; font-weight: 600; }
+    .sh-app-text span { font-size: 13px; color: var(--muted); }
+    .sh-app-link { flex: none; height: 34px; padding: 0 14px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); text-decoration: none; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; }
+    .sh-app-link:hover { background: var(--raised); }
+
+    /* Native 2-step Discord-style tabs & source grid (Tauri desktop) */
+    .sh-tabs { flex: none; display: flex; align-items: flex-end; gap: 18px; padding: 0 20px; border-bottom: 1px solid var(--border); }
+    .sh-tabs[hidden] { display: none; }
+    .sh-tab { height: 36px; padding: 0 4px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-size: 15px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
+    .sh-tab[aria-selected="true"] { border-bottom-color: var(--text); color: var(--text); font-weight: 600; }
+    .sh-tab .mono { font-size: 11px; color: var(--faint); }
+    .sh-search { margin-left: auto; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; height: 30px; width: 220px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); padding: 0 10px; color: var(--faint); }
+    .sh-search svg { width: 14px; height: 14px; flex: none; }
+    .sh-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: 13px; outline: none; }
+    .sh-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .sh-sources.monitors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sh-source { text-align: left; border-radius: 8px; border: 1px solid var(--border); background: #161618; padding: 0; color: var(--text); overflow: hidden; display: flex; flex-direction: column; }
+    .sh-source[aria-checked="true"] { border: 2px solid var(--text); box-shadow: 0 0 0 4px rgb(237 237 239 / .12); }
+    .sh-thumb { height: 124px; background: #1A1C22; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 12px; }
+    .sh-sources.monitors .sh-thumb { height: 170px; }
+    .sh-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .sh-source-meta { display: flex; align-items: center; gap: 8px; padding: 10px; min-width: 0; }
+    .sh-source-meta strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sh-source-meta .mono { margin-left: auto; flex: none; font-size: 12px; color: var(--muted); }
+    .sh-note-box { margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+    .sh-note-box[hidden] { display: none; }
+    .sh-step2 { display: flex; gap: 20px; }
+    .sh-step2[hidden] { display: none; }
+    .sh-step2-left { width: 340px; flex: none; display: flex; flex-direction: column; gap: 10px; }
+    .sh-preview-box { border-radius: 8px; overflow: hidden; border: 1px solid var(--border); background: #1A1C22; height: 192px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
+    .sh-preview-box img { width: 100%; height: 100%; object-fit: cover; }
+    .sh-picked-row { display: flex; align-items: center; gap: 10px; }
+    .sh-picked-meta { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+    .sh-picked-meta strong { font-size: 15px; font-weight: 600; }
+    .sh-picked-meta span { font-size: 12px; color: var(--muted); }
+    .sh-step2-right { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+    .sh-radio-card { text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 11px 12px; border-radius: 8px; border: 1px solid var(--border); background: #161618; color: var(--text); }
+    .sh-radio-card[aria-checked="true"] { border-color: var(--text); }
+    .sh-radio-card .sh-rc-head { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+    .sh-radio-card .sh-dot { width: 14px; height: 14px; border-radius: 7px; border: 1.5px solid var(--faint); flex: none; }
+    .sh-radio-card[aria-checked="true"] .sh-dot { border: 4px solid var(--text); }
+    .sh-radio-card .sh-rc-sub { font-size: 12px; color: var(--muted); padding-left: 22px; line-height: 1.35; }
+    .sh-foot { flex: none; margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border); background: #0F0F11; }
+    .sh-dest { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); min-width: 0; }
+    .sh-dest svg { flex: none; width: 15px; height: 15px; color: var(--online); }
+    .sh-dest b { color: var(--text); font-weight: 600; }
+    .sh-foot-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    .sh-foot .btn { height: 40px; padding: 0 16px; border-radius: 6px; font-size: 14px; }
+    .sh-live-dot { width: 8px; height: 8px; border-radius: 2px; background: var(--live, #FFD60A); display: inline-block; }
+    .sh-live-dot[hidden] { display: none; }
+    @media (max-width: 760px) {
+      .share-dialog { width: calc(100vw - 16px); max-height: 90dvh; }
+      .sh-surfaces, .sh-grid, .sh-sources, .sh-sources.monitors { grid-template-columns: minmax(0, 1fr); }
+      .sh-step2 { flex-direction: column; }
+      .sh-step2-left { width: auto; }
+      .sh-app-banner { display: none !important; }
+      .sh-dest { display: none; }
+    }
 
     .react-pop { position: fixed; z-index: 9; display: grid; grid-template-columns: repeat(6, 40px); gap: 4px; padding: 8px; box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
     .react-choice { width: 40px; height: 40px; border-radius: var(--r-md); background: transparent; font-size: 22px; line-height: 1; }
@@ -714,6 +845,8 @@
       .voice-join .long { display: inline !important; }
       .voice-join .short { display: none !important; }
       .controls #share { flex: none; width: 44px; padding: 0; background: var(--raised); color: var(--text); }
+      body.is-sharing .dock #share { display: inline-flex; }
+      .live-pill { display: none !important; }
       .controls #share.sharing { background: var(--live); color: #000; }
       #share .long, #share .short { display: none !important; }
       @media (max-width: 400px) { .vb-faces { display: none; } }
@@ -988,6 +1121,10 @@
         <button class="btn small ghost" id="rc-now">Tentar agora</button>
         <span class="rc-bar" id="rc-bar" aria-hidden="true"></span>
       </div>
+      <div class="share-paused" id="share-paused" role="status" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>
+        <span id="share-paused-text">A janela compartilhada foi minimizada. A galera está vendo a tela de pausa.</span>
+      </div>
       <div class="content" id="content">
         <div class="screens-head"><h2>Telas</h2><span id="screens-pos"></span></div>
         <section id="screens" aria-label="Telas compartilhadas"></section>
@@ -1060,8 +1197,20 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
           <span class="long" id="share-long">Compartilhar tela</span><span class="short" id="share-short">Compartilhar</span>
         </button>
-        <button type="button" class="ctl" id="share-switch" title="Trocar a tela compartilhada (outra janela ou monitor), sem parar" aria-label="Trocar a tela compartilhada" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg></button>
-        <button type="button" class="ctl share-q-btn mono" id="share-quality" title="Mudar resolução, FPS ou prioridade ao vivo" hidden></button>
+        <div class="live-pill" id="live-pill" hidden>
+          <span class="lp-badge">AO VIVO</span>
+          <button type="button" class="lp-info" id="lp-info" title="Ajustar qualidade da transmissão">
+            <strong class="ellipsis" id="lp-title">Sua tela</strong>
+            <span class="mono ellipsis" id="lp-sub"></span>
+          </button>
+          <span class="lp-viewers" id="lp-viewers">
+            <span class="lp-faces" id="lp-faces" aria-hidden="true"></span>
+            <span id="lp-viewers-text">0 assistindo</span>
+          </span>
+          <button type="button" class="lp-btn" id="lp-switch" title="Trocar a janela ou tela compartilhada sem parar">Trocar tela</button>
+          <button type="button" class="lp-icon" id="lp-audio" title="Som da transmissão" aria-label="Som da transmissão"></button>
+          <button type="button" class="lp-stop" id="lp-stop">Parar</button>
+        </div>
         <div class="mode-pill" id="mode-pill" role="group" aria-label="Modo de transmissão">
           <button type="button" class="mode-btn" id="mode-jogo" aria-pressed="true" title="Modo Jogo: prioriza fluidez (FPS)">Jogo</button>
           <button type="button" class="mode-btn" id="mode-texto" aria-pressed="false" title="Modo Texto: prioriza nitidez (1080p)">Texto</button>
@@ -1198,28 +1347,132 @@
   </dialog>
 
   <dialog id="share-dialog" class="share-dialog" aria-labelledby="sd-title">
-    <div class="dialog-body">
-      <div class="sd-head">
-        <div>
-          <h2 id="sd-title">Compartilhar tela</h2>
-          <p class="muted sd-sub mono" id="sd-summary"></p>
-        </div>
-        <button type="button" class="icon-btn" id="sd-close" aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    <header class="sh-head">
+      <div class="sh-head-text">
+        <h2 id="sd-title">Compartilhar tela</h2>
+        <p class="sh-sub" id="sd-subtitle">Primeiro diga o que vai mostrar. Depois o navegador abre a lista dele já na opção certa.</p>
       </div>
-      <div class="sd-quality" id="sd-quality"></div>
-      <label class="switch-row" id="sd-native-row" hidden>
-        <span>Captura leve na placa de vídeo <span class="muted">(beta · tela principal)</span></span>
-        <input type="checkbox" role="switch" id="sd-native">
-      </label>
-      <label class="switch-row" id="sd-audio-row">
-        <span>Compartilhar som da tela</span>
-        <input type="checkbox" role="switch" id="sd-audio">
-      </label>
-      <div class="actions">
-        <button type="button" class="btn ghost" id="sd-cancel">Cancelar</button>
-        <button type="button" class="btn primary" id="sd-go">Escolher tela e transmitir</button>
+      <div class="sh-head-right">
+        <span class="sh-step mono" id="sd-step" hidden>1 de 2</span>
+        <button type="button" class="icon-btn sh-close" id="sd-close" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+    </header>
+
+    <div class="sh-tabs" id="sd-native-tabs" role="tablist" hidden>
+      <button type="button" class="sh-tab" id="sd-tab-windows" role="tab" aria-selected="true">Janelas <span class="mono" id="sd-tab-windows-count">0</span></button>
+      <button type="button" class="sh-tab" id="sd-tab-monitors" role="tab" aria-selected="false">Telas <span class="mono" id="sd-tab-monitors-count">0</span></button>
+      <label class="sh-search"><span class="sr-only">Buscar janela</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="sd-search" placeholder="Buscar janela" autocomplete="off"></label>
+    </div>
+
+    <div class="sh-body" id="sd-web-body">
+      <div class="sh-surfaces" id="sd-surfaces" role="radiogroup" aria-label="O que compartilhar">
+        <button type="button" class="sh-surface" data-surface="window" role="radio" aria-checked="true">
+          <span class="sh-surface-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg></span>
+          <strong>Uma janela</strong>
+          <span class="sh-desc">Só o jogo ou o app, com som isolado da janela (sem eco da call).</span>
+        </button>
+        <button type="button" class="sh-surface" data-surface="monitor" role="radio" aria-checked="false">
+          <span class="sh-surface-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></span>
+          <strong>A tela inteira</strong>
+          <span class="sh-desc">Tudo no monitor, com bloqueio automático do som da call.</span>
+        </button>
+        <button type="button" class="sh-surface" data-surface="browser" role="radio" aria-checked="false">
+          <span class="sh-surface-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg></span>
+          <strong>Uma aba</strong>
+          <span class="sh-desc">Só o vídeo ou site aberto na aba, com som 100% isolado.</span>
+        </button>
+      </div>
+
+      <div class="sh-grid" id="sd-config-grid">
+        <section class="sh-sec" id="sd-audio-sec">
+          <h3>Som</h3>
+          <label class="sh-toggle-card" id="sd-audio-row">
+            <span class="sh-toggle-text">
+              <strong>Mandar o som junto</strong>
+              <span>Isola o som do jogo/aba automaticamente para ninguém se escutar na call.</span>
+            </span>
+            <input type="checkbox" role="switch" id="sd-audio">
+          </label>
+          <label class="sh-toggle-card" id="sd-native-row" hidden>
+            <span class="sh-toggle-text">
+              <strong>Captura leve na placa de vídeo</strong>
+              <span>Beta · codifica uma vez na GPU para todos (tela principal, sem som).</span>
+            </span>
+            <input type="checkbox" role="switch" id="sd-native">
+          </label>
+        </section>
+
+        <section class="sh-sec">
+          <h3>Qualidade</h3>
+          <div class="sh-qgrid">
+            <span>Resolução</span>
+            <div class="sh-seg" id="sd-res" role="radiogroup" aria-label="Resolução"></div>
+            <span>Quadros</span>
+            <div class="sh-seg" id="sd-fps" role="radiogroup" aria-label="Quadros por segundo"></div>
+            <span>Prioridade</span>
+            <div class="sh-seg" id="sd-prio" role="radiogroup" aria-label="Prioridade da transmissão"></div>
+          </div>
+          <p class="sh-upload" id="sd-upload"></p>
+        </section>
+      </div>
+
+      <div class="sh-app-banner" id="sd-app-banner">
+        <img src="/favicon.svg" alt="" width="36" height="36">
+        <span class="sh-app-text">
+          <strong>No app para Windows você escolhe a janela aqui mesmo</strong>
+          <span>e manda só o som do jogo, sem a música do PC.</span>
+        </span>
+        <a class="sh-app-link" href="https://github.com/melanolachef/call-app/releases/latest/download/CPX-Call-Windows.exe" target="_blank" rel="noopener">Baixar app</a>
       </div>
     </div>
+
+    <div class="sh-body" id="sd-native-step1" hidden>
+      <div class="sh-sources" id="sd-sources" role="radiogroup" aria-label="Fontes disponíveis"></div>
+      <p class="sh-note-box" id="sd-monitor-note" hidden>Mostrando a tela inteira, notificações e outras janelas também aparecem. Para mostrar só o jogo, use a aba <b>Janelas</b>.</p>
+    </div>
+
+    <div class="sh-body" id="sd-native-step2" hidden>
+      <div class="sh-step2">
+        <div class="sh-step2-left">
+          <div class="sh-preview-box" id="sd-preview-box">Prévia da fonte selecionada</div>
+          <div class="sh-picked-row">
+            <span class="sh-picked-meta">
+              <strong class="ellipsis" id="sd-picked-name">Tela principal</strong>
+              <span id="sd-picked-sub">tela · GPU</span>
+            </span>
+            <button type="button" class="btn small ghost" id="sd-picked-change">Trocar</button>
+          </div>
+          <p class="sh-upload">Captura pela placa de vídeo: quase não pesa no jogo. Se você minimizar a janela, a galera vê uma tela de pausa.</p>
+        </div>
+        <div class="sh-step2-right">
+          <section class="sh-sec">
+            <h3>Som</h3>
+            <div id="sd-native-audio" role="radiogroup" aria-label="Som da transmissão" style="display:flex;flex-direction:column;gap:8px"></div>
+          </section>
+          <section class="sh-sec">
+            <h3>Qualidade</h3>
+            <div class="sh-qgrid">
+              <span>Resolução</span>
+              <div class="sh-seg" id="sd-n-res" role="radiogroup" aria-label="Resolução"></div>
+              <span>Quadros</span>
+              <div class="sh-seg" id="sd-n-fps" role="radiogroup" aria-label="Quadros por segundo"></div>
+            </div>
+            <p class="sh-upload" id="sd-n-upload"></p>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <footer class="sh-foot">
+      <span class="sh-dest" id="sd-dest">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg>
+        <span>Para <b id="sd-room-name">sala</b> · <span id="sd-room-count">1 pessoa</span></span>
+      </span>
+      <div class="sh-foot-actions">
+        <button type="button" class="btn ghost" id="sd-cancel">Cancelar</button>
+        <button type="button" class="btn primary" id="sd-go"><span class="sh-live-dot" id="sd-live-dot" hidden></span><span id="sd-go-label">Escolher a janela</span></button>
+      </div>
+    </footer>
   </dialog>
 
   <dialog id="sound-editor" aria-labelledby="se-title">

@@ -1,7 +1,7 @@
 // ---------- perfil ----------
 
 function profileMsg() {
-  return { nick: myNick, photo: myPhoto, hwH264, banner: validBannerColor(load('bannerColor')) };
+  return { nick: myNick, photo: myPhoto, hwH264, hwCodecs, banner: validBannerColor(load('bannerColor')) };
 }
 
 // The banner image goes in a message of its own (photo + banner together
@@ -118,7 +118,8 @@ let reconnectAttempt = 0;
 let reconnectAt = 0; // when the next attempt starts (for the countdown)
 
 async function join() {
-  hwH264 = await hwH264Ready; // needed before any peer (ICE servers come in the welcome)
+  hwCodecs = await hwCodecsReady; // needed before any peer (ICE servers come in the welcome)
+  hwH264 = hwCodecs.h264;
   if (left) return;
   if (ws && ws.readyState !== WebSocket.CLOSED) {
     try { ws.close(1000, 'reconnect'); } catch { /* already closing */ }

@@ -725,10 +725,31 @@ function refresh() {
     nativeShare.height ? `${nativeShare.height}p · ${quality.fps} fps` : `${quality.height}p · ${quality.fps} fps`,
     'sem som',
   ].join(' · ');
-  const browserHint = `${viewersText} · ${localAudio ? 'com som' : 'sem som'}${currentCaps().fps < quality.fps || currentCaps().maxHeight < quality.height ? ` · ${currentCaps().maxHeight}p ${currentCaps().fps} FPS (ajuste automático)` : ''}`;
+  const caps = currentCaps();
+  const capturedH = actualCaptureHeight();
+  const liveParts = [viewersText];
+  if (localShareStats.height) {
+    const rate = localShareStats.mbps >= 0.1 ? `${localShareStats.mbps.toFixed(1).replace('.', ',')} Mb/s` : '';
+    liveParts.push([
+      `${localShareStats.height}p`,
+      localShareStats.fps ? `${localShareStats.fps} fps` : '',
+      localShareStats.codec,
+      rate,
+    ].filter(Boolean).join(' · '));
+  } else if (capturedH > 0) {
+    const realH = Math.min(caps.maxHeight, capturedH);
+    liveParts.push(`${realH}p · ${caps.fps} fps${capturedH < caps.maxHeight ? ' (tela)' : ''}`);
+  }
+  const audioLabel = localAudio
+    ? !localAudio.enabled ? 'som mudo' : shareAudioIsolated ? 'com som' : 'com som · anti-eco'
+    : 'sem som';
+  liveParts.push(audioLabel);
+  if (caps.fps < quality.fps || caps.maxHeight < quality.height) {
+    liveParts.push(`${caps.maxHeight}p ${caps.fps} FPS (ajuste automático)`);
+  }
+  const browserHint = liveParts.join(' · ');
   const showPreview = !!localTrack && previewOn;
   localScreen.watchBtn.hidden = nativeShare.active;
-  for (const btn of localSwitchBtns) btn.hidden = nativeShare.active;
   showScreen(localScreen, {
     visible: isSharing(),
     watching: showPreview,
@@ -757,7 +778,9 @@ function refresh() {
       failedText: failed ? (peer.retrying ? 'Tentando conectar de novo…' : `Não foi possível conectar com ${name}`) : '',
     });
     peer.screen.retryBtn.hidden = !!peer.retrying;
-    const wantScreenVol = soundVolume * personAudio(peer).screen;
+    const wantScreenVol = !peer.shareAudioIsolated && viewerSelfEchoShieldActive()
+      ? 0
+      : soundVolume * personAudio(peer).screen;
     const wantScreenMuted = !peer.iWatch || soundMuted;
     if (Math.abs(peer.screen.video.volume - wantScreenVol) > 0.001) peer.screen.video.volume = wantScreenVol;
     if (peer.screen.video.muted !== wantScreenMuted) peer.screen.video.muted = wantScreenMuted;
@@ -787,25 +810,101 @@ function refresh() {
   renderWideSide(people);
   renderRoomLock();
 
-  $('share-long').textContent = isSharing() ? 'Parar compartilhamento' : 'Compartilhar tela';
-  $('share-switch').hidden = !localTrack;
-  $('share-quality').hidden = !isSharing();
-  $('share-short').textContent = isSharing() ? 'Parar' : 'Compartilhar';
-  $('share').classList.toggle('sharing', isSharing());
+  const sharing = isSharing();
+  document.body.classList.toggle('is-sharing', sharing);
+  $('share-long').textContent = sharing ? 'Parar compartilhamento' : 'Compartilhar tela';
+  $('share-short').textContent = sharing ? 'Parar' : 'Compartilhar';
+  $('share').classList.toggle('sharing', sharing);
 
+  const livePill = $('live-pill');
+  livePill.hidden = !sharing;
+  if (sharing) {
+    const watchingMe = list.filter((p) => p.watchesMe).map(personOf);
+    const liveH = nativeShare.active && nativeShare.height
+      ? nativeShare.height
+      : localShareStats.height || (capturedH > 0 ? Math.min(caps.maxHeight, capturedH) : caps.maxHeight);
+    const liveFps = localShareStats.fps || caps.fps;
+    $('lp-title').textContent = sharedSourceLabel();
+    $('lp-sub').textContent = [
+      `${liveH}p`,
+      `${liveFps} fps`,
+      nativeShare.active ? 'GPU · sem som' : audioLabel,
+    ].join(' · ');
+    $('lp-viewers').hidden = watchingMe.length === 0;
+    $('lp-faces').replaceChildren(...watchingMe.slice(0, 3).map((p) => {
+      const av = el('span', 'avatar');
+      paintAvatar(av, p.name, p.id, p.photo);
+      return av;
+    }));
+    $('lp-viewers-text').textContent = `${watchingMe.length} assistindo`;
+    $('lp-switch').hidden = nativeShare.active;
+    const lpAudio = $('lp-audio');
+    const soundActive = !nativeShare.active && !!localAudio && localAudio.enabled;
+    lpAudio.hidden = nativeShare.active;
+    lpAudio.innerHTML = soundActive ? PLAYER_ICONS.volOn : PLAYER_ICONS.volOff;
+    lpAudio.setAttribute('aria-pressed', String(!soundActive));
+    lpAudio.title = !localAudio
+      ? 'Transmitindo sem som (troque para tela inteira, janela ou aba com áudio)'
+      : soundActive
+        ? shareAudioIsolated
+          ? 'Silenciar som da transmissão'
+          : 'Silenciar som da transmissão (anti-eco ativo: silencia quando falam na call)'
+        : 'Voltar som da transmissão';
+  }
+  const pausedBar = $('share-paused');
+  pausedBar.hidden = !sharing || !sharePaused;
+  if (!pausedBar.hidden) {
+    $('share-paused-text').textContent = `A janela ${sharedSourceLabel()} foi minimizada. A galera está vendo a tela de pausa.`;
+  }
 }
 
 
-// "1080p · 30 fps" on the screens you watch: the receiver's own numbers, read
-// every 2 s and only for screens being watched (nothing runs otherwise).
+// Viewer-side self-echo shield: when watching a full-screen share whose OS/browser
+// could not isolate CPX Call's own audio (`shareAudioIsolated === false`), duck the
+// watched screen's volume to 0 while *I* am speaking (+480 ms RTT tail) so I never
+// hear my own voice echoing back. Does nothing for isolated tab/window/Chrome shares.
+let viewerLastSpokeAt = 0;
+function viewerSelfEchoShieldActive() {
+  return performance.now() - viewerLastSpokeAt < 480;
+}
+setInterval(() => {
+  let watchingUnisolated = false;
+  for (const peer of peers.values()) {
+    if (peer.iWatch && peer.sharing && peer.hasAudio && peer.shareAudioIsolated === false) {
+      watchingUnisolated = true;
+      break;
+    }
+  }
+  if (!watchingUnisolated) return;
+  const speakingNow = voice.joined && micOpen() && (
+    voice.speaking
+    || (voice.analyser && typeof levelOf === 'function' && levelOf(voice.analyser) > 0.006)
+  );
+  if (speakingNow) viewerLastSpokeAt = performance.now();
+  const shielded = viewerSelfEchoShieldActive();
+  for (const peer of peers.values()) {
+    if (!peer.iWatch || !peer.sharing || !peer.hasAudio || peer.shareAudioIsolated !== false) continue;
+    const targetVol = shielded ? 0 : soundVolume * personAudio(peer).screen;
+    if (Math.abs(peer.screen.video.volume - targetVol) > 0.001) {
+      peer.screen.video.volume = targetVol;
+    }
+  }
+}, 30);
+
+// "1080p · 60 fps · H264" on the screens you watch: the receiver's real numbers,
+// read every 2 s and only for screens being watched (nothing runs otherwise).
 setInterval(async () => {
   for (const peer of peers.values()) {
     if (!peer.iWatch || !peer.sharing) continue;
     const receiver = peer.nativePc?.getReceivers?.().find((r) => r.track?.kind === 'video') || peer.transceiver?.receiver;
     if (!receiver) continue;
     let quality = '';
-    (await receiver.getStats()).forEach((s) => {
-      if (s.type === 'inbound-rtp' && s.frameHeight) quality = `${s.frameHeight}p · ${Math.round(s.framesPerSecond || 0)} fps`;
+    const stats = await receiver.getStats();
+    stats.forEach((s) => {
+      if (s.type === 'inbound-rtp' && s.frameHeight) {
+        const codec = shortCodecName(stats, s.codecId);
+        quality = [`${s.frameHeight}p`, `${Math.round(s.framesPerSecond || 0)} fps`, codec].filter(Boolean).join(' · ');
+      }
     });
     if (quality !== peer.quality) {
       peer.quality = quality;
