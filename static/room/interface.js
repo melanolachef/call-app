@@ -725,7 +725,26 @@ function refresh() {
     nativeShare.height ? `${nativeShare.height}p · ${quality.fps} fps` : `${quality.height}p · ${quality.fps} fps`,
     'sem som',
   ].join(' · ');
-  const browserHint = `${viewersText} · ${localAudio ? 'com som' : 'sem som'}${currentCaps().fps < quality.fps || currentCaps().maxHeight < quality.height ? ` · ${currentCaps().maxHeight}p ${currentCaps().fps} FPS (ajuste automático)` : ''}`;
+  const caps = currentCaps();
+  const capturedH = actualCaptureHeight();
+  const liveParts = [viewersText];
+  if (localShareStats.height) {
+    const rate = localShareStats.mbps >= 0.1 ? `${localShareStats.mbps.toFixed(1).replace('.', ',')} Mb/s` : '';
+    liveParts.push([
+      `${localShareStats.height}p`,
+      localShareStats.fps ? `${localShareStats.fps} fps` : '',
+      localShareStats.codec,
+      rate,
+    ].filter(Boolean).join(' · '));
+  } else if (capturedH > 0) {
+    const realH = Math.min(caps.maxHeight, capturedH);
+    liveParts.push(`${realH}p · ${caps.fps} fps${capturedH < caps.maxHeight ? ' (tela)' : ''}`);
+  }
+  liveParts.push(localAudio ? 'com som' : 'sem som');
+  if (caps.fps < quality.fps || caps.maxHeight < quality.height) {
+    liveParts.push(`${caps.maxHeight}p ${caps.fps} FPS (ajuste automático)`);
+  }
+  const browserHint = liveParts.join(' · ');
   const showPreview = !!localTrack && previewOn;
   localScreen.watchBtn.hidden = nativeShare.active;
   for (const btn of localSwitchBtns) btn.hidden = nativeShare.active;
@@ -796,16 +815,20 @@ function refresh() {
 }
 
 
-// "1080p · 30 fps" on the screens you watch: the receiver's own numbers, read
-// every 2 s and only for screens being watched (nothing runs otherwise).
+// "1080p · 60 fps · H264" on the screens you watch: the receiver's real numbers,
+// read every 2 s and only for screens being watched (nothing runs otherwise).
 setInterval(async () => {
   for (const peer of peers.values()) {
     if (!peer.iWatch || !peer.sharing) continue;
     const receiver = peer.nativePc?.getReceivers?.().find((r) => r.track?.kind === 'video') || peer.transceiver?.receiver;
     if (!receiver) continue;
     let quality = '';
-    (await receiver.getStats()).forEach((s) => {
-      if (s.type === 'inbound-rtp' && s.frameHeight) quality = `${s.frameHeight}p · ${Math.round(s.framesPerSecond || 0)} fps`;
+    const stats = await receiver.getStats();
+    stats.forEach((s) => {
+      if (s.type === 'inbound-rtp' && s.frameHeight) {
+        const codec = shortCodecName(stats, s.codecId);
+        quality = [`${s.frameHeight}p`, `${Math.round(s.framesPerSecond || 0)} fps`, codec].filter(Boolean).join(' · ');
+      }
     });
     if (quality !== peer.quality) {
       peer.quality = quality;
