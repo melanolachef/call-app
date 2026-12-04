@@ -497,6 +497,9 @@
     .sh-native-group { display: flex; align-items: center; gap: 8px; }
     .sh-native-group > span { font-size: 12px; color: var(--muted); }
     .sh-native-group .sh-seg button { height: 30px; padding: 0 10px; font-size: 12px; }
+    .sh-native-audio { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); cursor: pointer; }
+    .sh-native-audio[hidden] { display: none; }
+    .sh-native-audio span { color: var(--muted); }
     .sh-native-bar .sh-upload { margin: 0 0 0 auto; font-size: 12px; }
     .sh-fallback-btn { padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
     .sh-fallback-btn:hover { color: var(--text); }
@@ -1447,6 +1450,10 @@
           <span>FPS</span>
           <div class="sh-seg" id="sd-n-fps" role="radiogroup" aria-label="Quadros por segundo"></div>
         </div>
+        <label class="sh-native-audio" id="sd-n-audio-row">
+          <input type="checkbox" role="switch" id="sd-n-audio">
+          <span id="sd-n-audio-label">Som do aplicativo</span>
+        </label>
         <p class="sh-upload" id="sd-n-upload"></p>
       </div>
     </div>

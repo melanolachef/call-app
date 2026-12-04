@@ -219,7 +219,7 @@ registerSettings('windows', {
       });
       const nativeRow = settingsRow(
         'Seletor nativo na placa de vídeo',
-        'Escolhe janela ou monitor dentro do app e envia em H.264 direto pela GPU (sem som por enquanto; para som, use o link no seletor).',
+        'Escolhe janela ou monitor dentro do app com áudio isolado por aplicativo (sem eco da call) e vídeo H.264 direto pela GPU.',
         nativeGpu,
       );
       nativeRow.hidden = true;

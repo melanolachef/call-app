@@ -12,6 +12,7 @@ description = "CPX Call para Windows: a sala do navegador numa janela própria, 
 # Dockerfile never compile this.
 [dependencies]
 cpx-rtc = { path = "rtc" }
+rusty-opus = "1.2"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-updater = "2"
 # generate_context! hands the plugins config over as serde_json values.
@@ -43,9 +44,12 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Dxgi",
   "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
   "Win32_Media_MediaFoundation",
+  "Win32_Security",
   "Win32_Storage_Xps",
   "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
   "Win32_System_Ole",
   "Win32_System_Threading",
   "Win32_System_Variant",

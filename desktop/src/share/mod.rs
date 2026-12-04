@@ -4,6 +4,7 @@
 //! (`ShareSession` / `Str0mSender`) sends them to viewers over WebRTC, and
 //! `crate::native_share` wires both to Tauri commands.
 
+pub mod audio;
 pub mod h264;
 pub mod sources;
 

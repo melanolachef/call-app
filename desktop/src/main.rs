@@ -94,6 +94,7 @@ fn main() {
             native_share::native_share_start,
             native_share::native_share_stop,
             native_share::native_share_update_quality,
+            native_share::native_share_set_audio_muted,
             native_share::native_share_add_viewer,
             native_share::native_share_remove_viewer,
             native_share::native_share_answer,
