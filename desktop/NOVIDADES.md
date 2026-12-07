@@ -4,6 +4,14 @@ Cada versão tem uma seção `## X.Y.Z`, a mais nova em cima. Ao publicar a tag
 `app-vX.Y.Z`, o workflow põe a seção dessa versão no texto do release (e o
 aviso de instalação no fim). Escreva para quem usa o app, sem termos técnicos.
 
+## 0.7.0
+
+- **Compartilhamento de tela nativo na placa de vídeo**: compartilhar tela ou jogo ficou muito mais leve, fluido e nítido, sem pesar no navegador.
+- **Novo seletor de janelas e telas**: mostra miniaturas ao vivo de cada monitor e janela aberta antes de começar a transmitir.
+- **Áudio isolado da janela compartilhada**: ao compartilhar um jogo ou programa, o som dele vai junto sem vazar nem dar eco nas vozes da call.
+- **Lives mais estáveis com várias pessoas assistindo**: corrigimos quedas graduais de qualidade e travamentos quando alguém novo abre sua transmissão.
+- Também chegaram, pelo site e celular: vários canais de texto no grupo, GIF e emoji no chat, botão **Acordar**, mover quem está na call entre salas, som ao sair da call e compartilhamento de tela no celular (além de áudio mais limpo no mobile).
+
 ## 0.6.0
 
 - **Overlay "No meio da tela"**, para zoar a galera: as fotos de quem está na voz aparecem enormes no meio da tela, e quem fala cresce. Escolha em Configurações › App para Windows › Canto do overlay.
