@@ -29,6 +29,11 @@ pub(crate) enum ViewerEvent {
     KeyframeRequested,
 }
 
+/// Warmup window after a viewer connects before its TWCC estimate can pull
+/// down the shared encoder bitrate (prevents a freshly joining viewer's cold
+/// slow-start from stuttering viewers already watching smoothly).
+const VIEWER_BWE_WARMUP: Duration = Duration::from_secs(4);
+
 pub(crate) struct Viewer {
     pub peer_id: u64,
     rtc: Rtc,
@@ -42,6 +47,7 @@ pub(crate) struct Viewer {
     /// Negotiated Opus payload type when screen audio is enabled.
     opus_pt: Option<Pt>,
     pub connected: bool,
+    connected_at: Option<Instant>,
     /// Until a viewer receives its first IDR keyframe, P-frames are skipped so
     /// the decoder never starts on a broken reference picture.
     needs_keyframe: bool,
@@ -128,6 +134,7 @@ impl Viewer {
             h264_pt: None,
             opus_pt: None,
             connected: false,
+            connected_at: None,
             needs_keyframe: true,
             estimate_bps: None,
             next_timeout: now,
@@ -175,6 +182,19 @@ impl Viewer {
         viewer.flush_turn(now);
 
         Ok((viewer, sdp))
+    }
+
+    /// Returns this viewer's TWCC estimate only after the initial connection
+    /// warmup so a newly joining viewer doesn't drag down existing viewers.
+    pub fn mature_estimate_bps(&self, now: Instant) -> Option<u64> {
+        if !self.connected {
+            return None;
+        }
+        let connected_at = self.connected_at?;
+        if now.saturating_duration_since(connected_at) < VIEWER_BWE_WARMUP {
+            return None;
+        }
+        self.estimate_bps
     }
 
     pub fn set_bwe_bounds(
@@ -442,6 +462,7 @@ impl Viewer {
             Event::Connected => {
                 if !self.connected {
                     self.connected = true;
+                    self.connected_at = Some(Instant::now());
                     self.needs_keyframe = true;
                     events.push(ViewerEvent::Connected);
                     // Ask the encoder for an immediate IDR so the viewer gets a picture right away.
@@ -451,6 +472,7 @@ impl Viewer {
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                 if self.connected {
                     self.connected = false;
+                    self.connected_at = None;
                     self.estimate_bps = None;
                     events.push(ViewerEvent::Disconnected);
                 }

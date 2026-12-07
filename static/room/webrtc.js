@@ -452,11 +452,25 @@ async function handleSignal(peer, data) {
     // Ignore a request that crossed with us stopping the share.
     const viewersBefore = viewerCount();
     peer.watchesMe = !!data.watch && isSharing();
-    if (nativeShare.active) syncNativeViewer(peer);
-    else sendScreenTo(peer);
-    // Crossing 3 viewers changes the Jogo budget for everyone watching.
-    if ((viewersBefore >= 3) !== (viewerCount() >= 3)) retune();
-    else refresh();
+    const viewersAfter = viewerCount();
+    if (nativeShare.active) {
+      syncNativeViewer(peer);
+      refresh();
+    } else {
+      sendScreenTo(peer);
+      // Adjust every active sender's bitrate budget smoothly without restarting
+      // capture whenever the viewer count changes, so a 2nd viewer joining
+      // doesn't saturate upload and stutter the 1st viewer.
+      if (viewersBefore !== viewersAfter) {
+        if ((viewersBefore >= 3) !== (viewersAfter >= 3)) retune();
+        else {
+          peers.forEach((p) => { if (p !== peer && p.watchesMe) tuneSender(p); });
+          refresh();
+        }
+      } else {
+        refresh();
+      }
+    }
   }
 }
 
@@ -470,6 +484,7 @@ async function handleSignal(peer, data) {
 //   (and drops within seconds on slower links), while x-google-max-bitrate lifts
 //   Chromium's internal ceiling so 1080p60 / 1440p60 can reach 8.5–12 Mbps.
 const START_BITRATE_KBPS = 2500;
+const MIN_BITRATE_KBPS = 600;
 const MAX_BITRATE_KBPS = 14000;
 function tuneOpusSection(section, extraParams) {
   const match = section.match(/a=rtpmap:(\d+) opus\/48000\/2/i);
@@ -513,11 +528,16 @@ function tuneDescription(description) {
           sec = sec.replace(fmtp, (line, params) => {
             const add = [];
             if (!params.includes('x-google-start-bitrate')) add.push(`x-google-start-bitrate=${START_BITRATE_KBPS}`);
+            if (!params.includes('x-google-min-bitrate')) add.push(`x-google-min-bitrate=${MIN_BITRATE_KBPS}`);
             if (!params.includes('x-google-max-bitrate')) add.push(`x-google-max-bitrate=${MAX_BITRATE_KBPS}`);
             return add.length ? `${line};${add.join(';')}` : line;
           });
         } else {
-          extra.push(`x-google-start-bitrate=${START_BITRATE_KBPS}`, `x-google-max-bitrate=${MAX_BITRATE_KBPS}`);
+          extra.push(
+            `x-google-start-bitrate=${START_BITRATE_KBPS}`,
+            `x-google-min-bitrate=${MIN_BITRATE_KBPS}`,
+            `x-google-max-bitrate=${MAX_BITRATE_KBPS}`,
+          );
           sec = sec.replace(new RegExp(`(a=rtpmap:${pt} [^\r\n]*)`, 'g'), `$1\r\na=fmtp:${pt} ${extra.join(';')}`);
         }
       }
