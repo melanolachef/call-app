@@ -65,16 +65,28 @@ pub fn list_capture_sources() -> Vec<CaptureSource> {
     }
     #[cfg(windows)]
     {
-        vec![CaptureSource {
-            id: "desktop".to_owned(),
-            label: "Tela principal".to_owned(),
-            detail: "Windows GDI".to_owned(),
-            kind: CaptureSourceKind::Desktop,
-        }]
+        windows_gdi::list_sources()
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         Vec::new()
+    }
+}
+
+/// Resolves the owning OS process ID for a window capture source (used on
+/// Windows for WASAPI Process Loopback per-app audio isolation).
+pub fn window_pid_for_source(source: &CaptureSource) -> Option<u32> {
+    #[cfg(windows)]
+    {
+        if let CaptureSourceKind::Window { xid } = source.kind {
+            return windows_gdi::window_pid(xid);
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = source;
+        None
     }
 }
 
@@ -228,8 +240,19 @@ impl ScreenCapture {
         }
         #[cfg(windows)]
         {
-            let _ = (source, max_height);
-            let cap = windows_gdi::GdiCapturer::open()?;
+            let _ = max_height;
+            let cap = match &source.kind {
+                CaptureSourceKind::Monitor {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => windows_gdi::GdiCapturer::open_region(*x, *y, *width, *height)?,
+                CaptureSourceKind::Window { xid } => windows_gdi::GdiCapturer::open_window(*xid)?,
+                CaptureSourceKind::Desktop | CaptureSourceKind::WaylandPortal => {
+                    windows_gdi::GdiCapturer::open()?
+                }
+            };
             let (src_w, src_h) = cap.dimensions();
             Ok(Self {
                 backend: Backend::WindowsGdi(cap),
@@ -255,7 +278,7 @@ impl ScreenCapture {
             #[cfg(target_os = "linux")]
             Backend::LinuxWayland(_) => "Wayland Portal · PipeWire",
             #[cfg(windows)]
-            Backend::WindowsGdi(_) => "Windows GDI",
+            Backend::WindowsGdi(c) => c.backend_name(),
             #[cfg(not(any(target_os = "linux", windows)))]
             Backend::Unsupported => "indisponível",
         }
@@ -1163,7 +1186,7 @@ mod windows_gdi {
     use std::ffi::c_void;
     use std::ptr::null_mut;
 
-    use super::bgra_to_rgb_scaled;
+    use super::{bgra_to_rgb_scaled, CaptureSource, CaptureSourceKind};
 
     const SM_CXSCREEN: i32 = 0;
     const SM_CYSCREEN: i32 = 1;
@@ -1171,6 +1194,29 @@ mod windows_gdi {
     const CAPTUREBLT: u32 = 0x4000_0000;
     const BI_RGB: u32 = 0;
     const DIB_RGB_COLORS: u32 = 0;
+    const MONITORINFOF_PRIMARY: u32 = 1;
+    const PW_RENDERFULLCONTENT: u32 = 2;
+    const DWMWA_CLOAKED: u32 = 14;
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOOLWINDOW: i32 = 0x0000_0080;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct MonitorInfo {
+        cb_size: u32,
+        rc_monitor: Rect,
+        rc_work: Rect,
+        dw_flags: u32,
+    }
 
     #[repr(C)]
     struct BitmapInfoHeader {
@@ -1193,11 +1239,42 @@ mod windows_gdi {
         bmi_colors: [u32; 1],
     }
 
+    type MonitorEnumProc =
+        unsafe extern "system" fn(*mut c_void, *mut c_void, *mut Rect, isize) -> i32;
+    type WndEnumProc = unsafe extern "system" fn(*mut c_void, isize) -> i32;
+
     #[link(name = "user32")]
     extern "system" {
         fn GetSystemMetrics(index: i32) -> i32;
         fn GetDC(hwnd: *mut c_void) -> *mut c_void;
         fn ReleaseDC(hwnd: *mut c_void, hdc: *mut c_void) -> i32;
+        fn EnumDisplayMonitors(
+            hdc: *mut c_void,
+            lprc_clip: *const Rect,
+            lpfn_enum: MonitorEnumProc,
+            dw_data: isize,
+        ) -> i32;
+        fn GetMonitorInfoW(hmonitor: *mut c_void, lpmi: *mut MonitorInfo) -> i32;
+        fn EnumWindows(lp_enum_func: WndEnumProc, lparam: isize) -> i32;
+        fn IsWindow(hwnd: *mut c_void) -> i32;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn IsIconic(hwnd: *mut c_void) -> i32;
+        fn GetWindowTextLengthW(hwnd: *mut c_void) -> i32;
+        fn GetWindowTextW(hwnd: *mut c_void, lp_string: *mut u16, max_count: i32) -> i32;
+        fn GetWindowLongW(hwnd: *mut c_void, index: i32) -> i32;
+        fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
+        fn PrintWindow(hwnd: *mut c_void, hdc_blt: *mut c_void, flags: u32) -> i32;
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmGetWindowAttribute(
+            hwnd: *mut c_void,
+            dw_attribute: u32,
+            pv_attribute: *mut c_void,
+            cb_attribute: u32,
+        ) -> i32;
     }
 
     #[link(name = "gdi32")]
@@ -1229,7 +1306,186 @@ mod windows_gdi {
         fn DeleteDC(hdc: *mut c_void) -> i32;
     }
 
+    struct RawMonitor {
+        x: i32,
+        y: i32,
+        w: u32,
+        h: u32,
+        primary: bool,
+    }
+
+    unsafe extern "system" fn enum_monitor_cb(
+        hmon: *mut c_void,
+        _hdc: *mut c_void,
+        _rect: *mut Rect,
+        data: isize,
+    ) -> i32 {
+        let out = &mut *(data as *mut Vec<RawMonitor>);
+        let mut info = MonitorInfo {
+            cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+            rc_monitor: Rect::default(),
+            rc_work: Rect::default(),
+            dw_flags: 0,
+        };
+        if GetMonitorInfoW(hmon, &mut info) != 0 {
+            let w = (info.rc_monitor.right - info.rc_monitor.left).max(0) as u32;
+            let h = (info.rc_monitor.bottom - info.rc_monitor.top).max(0) as u32;
+            if w >= 64 && h >= 64 {
+                out.push(RawMonitor {
+                    x: info.rc_monitor.left,
+                    y: info.rc_monitor.top,
+                    w,
+                    h,
+                    primary: (info.dw_flags & MONITORINFOF_PRIMARY) != 0,
+                });
+            }
+        }
+        1
+    }
+
+    struct WindowEnumState {
+        own_pid: u32,
+        out: Vec<CaptureSource>,
+    }
+
+    unsafe extern "system" fn enum_window_cb(hwnd: *mut c_void, data: isize) -> i32 {
+        let state = &mut *(data as *mut WindowEnumState);
+        if state.out.len() >= 32 {
+            return 0;
+        }
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return 1;
+        }
+        if (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0 {
+            return 1;
+        }
+        let mut cloaked: u32 = 0;
+        let hr = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        if hr == 0 && cloaked != 0 {
+            return 1;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 || pid == state.own_pid {
+            return 1;
+        }
+        let title_len = GetWindowTextLengthW(hwnd);
+        if title_len <= 0 {
+            return 1;
+        }
+        let mut buf = vec![0u16; (title_len as usize) + 1];
+        let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if copied <= 0 {
+            return 1;
+        }
+        let title = String::from_utf16_lossy(&buf[..copied as usize])
+            .trim()
+            .to_owned();
+        if title.is_empty() || title == "Program Manager" {
+            return 1;
+        }
+        let mut rect = Rect::default();
+        if GetWindowRect(hwnd, &mut rect) == 0 {
+            return 1;
+        }
+        let w = (rect.right - rect.left).max(0) as u32;
+        let h = (rect.bottom - rect.top).max(0) as u32;
+        if w < 120 || h < 80 {
+            return 1;
+        }
+        let xid = hwnd as usize as u64;
+        state.out.push(CaptureSource {
+            id: format!("win-{xid}"),
+            label: title,
+            detail: format!("Janela · {w}×{h} · som isolado"),
+            kind: CaptureSourceKind::Window { xid },
+        });
+        1
+    }
+
+    pub fn window_pid(xid: u64) -> Option<u32> {
+        let hwnd = xid as usize as *mut c_void;
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        unsafe {
+            if IsWindow(hwnd) == 0 {
+                return None;
+            }
+            GetWindowThreadProcessId(hwnd, &mut pid);
+        }
+        (pid != 0).then_some(pid)
+    }
+
+    pub fn list_sources() -> Vec<CaptureSource> {
+        let mut monitors: Vec<RawMonitor> = Vec::new();
+        unsafe {
+            EnumDisplayMonitors(
+                null_mut(),
+                std::ptr::null(),
+                enum_monitor_cb,
+                (&mut monitors as *mut Vec<RawMonitor>) as isize,
+            );
+        }
+        monitors.sort_by_key(|m| !m.primary);
+
+        let mut sources = Vec::new();
+        for (idx, m) in monitors.iter().enumerate() {
+            let num = idx + 1;
+            let label = if m.primary {
+                format!("Monitor {num} (principal)")
+            } else {
+                format!("Monitor {num}")
+            };
+            sources.push(CaptureSource {
+                id: format!("mon-{num}"),
+                label,
+                detail: format!("Tela · {}×{} · sem eco da call", m.w, m.h),
+                kind: CaptureSourceKind::Monitor {
+                    x: m.x,
+                    y: m.y,
+                    width: m.w,
+                    height: m.h,
+                },
+            });
+        }
+
+        let mut wstate = WindowEnumState {
+            own_pid: std::process::id(),
+            out: Vec::new(),
+        };
+        unsafe {
+            EnumWindows(
+                enum_window_cb,
+                (&mut wstate as *mut WindowEnumState) as isize,
+            );
+        }
+        sources.extend(wstate.out);
+
+        if sources.is_empty() {
+            sources.push(CaptureSource {
+                id: "desktop".to_owned(),
+                label: "Tela principal".to_owned(),
+                detail: "Windows GDI".to_owned(),
+                kind: CaptureSourceKind::Desktop,
+            });
+        }
+        sources
+    }
+
+    enum GdiTarget {
+        Region { x: i32, y: i32 },
+        Window(*mut c_void),
+    }
+
     pub struct GdiCapturer {
+        target: GdiTarget,
         screen_dc: *mut c_void,
         mem_dc: *mut c_void,
         bitmap: *mut c_void,
@@ -1244,12 +1500,34 @@ mod windows_gdi {
 
     impl GdiCapturer {
         pub fn open() -> Result<Self, String> {
+            let w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+            let h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+            if w <= 0 || h <= 0 {
+                return Err("tela principal indisponível".to_owned());
+            }
+            Self::open_region(0, 0, w as u32, h as u32)
+        }
+
+        pub fn open_region(x: i32, y: i32, width: u32, height: u32) -> Result<Self, String> {
+            Self::open_internal(GdiTarget::Region { x, y }, width.max(2), height.max(2))
+        }
+
+        pub fn open_window(xid: u64) -> Result<Self, String> {
+            let hwnd = xid as usize as *mut c_void;
+            if hwnd.is_null() || unsafe { IsWindow(hwnd) } == 0 {
+                return Err("janela não encontrada ou fechada".to_owned());
+            }
+            let mut rect = Rect::default();
+            if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+                return Err("não deu para ler o tamanho da janela".to_owned());
+            }
+            let w = (rect.right - rect.left).max(2) as u32;
+            let h = (rect.bottom - rect.top).max(2) as u32;
+            Self::open_internal(GdiTarget::Window(hwnd), w, h)
+        }
+
+        fn open_internal(target: GdiTarget, w: u32, h: u32) -> Result<Self, String> {
             unsafe {
-                let w = GetSystemMetrics(SM_CXSCREEN);
-                let h = GetSystemMetrics(SM_CYSCREEN);
-                if w <= 0 || h <= 0 {
-                    return Err("tela principal indisponível".to_owned());
-                }
                 let screen_dc = GetDC(null_mut());
                 if screen_dc.is_null() {
                     return Err("GetDC falhou".to_owned());
@@ -1259,7 +1537,7 @@ mod windows_gdi {
                     ReleaseDC(null_mut(), screen_dc);
                     return Err("CreateCompatibleDC falhou".to_owned());
                 }
-                let bitmap = CreateCompatibleBitmap(screen_dc, w, h);
+                let bitmap = CreateCompatibleBitmap(screen_dc, w as i32, h as i32);
                 if bitmap.is_null() {
                     DeleteDC(mem_dc);
                     ReleaseDC(null_mut(), screen_dc);
@@ -1267,19 +1545,48 @@ mod windows_gdi {
                 }
                 let prev_obj = SelectObject(mem_dc, bitmap);
                 Ok(Self {
+                    target,
                     screen_dc,
                     mem_dc,
                     bitmap,
                     prev_obj,
-                    width: w as u32,
-                    height: h as u32,
+                    width: w,
+                    height: h,
                     bgra: vec![0u8; (w as usize) * (h as usize) * 4],
                 })
             }
         }
 
+        fn resize_bitmap(&mut self, w: u32, h: u32) -> Result<(), String> {
+            let w = w.max(2);
+            let h = h.max(2);
+            if w == self.width && h == self.height {
+                return Ok(());
+            }
+            unsafe {
+                let new_bmp = CreateCompatibleBitmap(self.screen_dc, w as i32, h as i32);
+                if new_bmp.is_null() {
+                    return Err("CreateCompatibleBitmap (resize) falhou".to_owned());
+                }
+                SelectObject(self.mem_dc, new_bmp);
+                DeleteObject(self.bitmap);
+                self.bitmap = new_bmp;
+                self.width = w;
+                self.height = h;
+                self.bgra.resize((w as usize) * (h as usize) * 4, 0);
+            }
+            Ok(())
+        }
+
         pub fn dimensions(&self) -> (u32, u32) {
             (self.width, self.height)
+        }
+
+        pub fn backend_name(&self) -> &'static str {
+            match self.target {
+                GdiTarget::Region { .. } => "Windows GDI · Monitor",
+                GdiTarget::Window(_) => "Windows DWM · Janela",
+            }
         }
 
         pub fn capture_rgb(
@@ -1289,19 +1596,53 @@ mod windows_gdi {
             rgb_out: &mut Vec<u8>,
         ) -> Result<(), String> {
             unsafe {
-                if BitBlt(
-                    self.mem_dc,
-                    0,
-                    0,
-                    self.width as i32,
-                    self.height as i32,
-                    self.screen_dc,
-                    0,
-                    0,
-                    SRCCOPY | CAPTUREBLT,
-                ) == 0
-                {
-                    return Err("BitBlt falhou".to_owned());
+                match self.target {
+                    GdiTarget::Region { x, y } => {
+                        if BitBlt(
+                            self.mem_dc,
+                            0,
+                            0,
+                            self.width as i32,
+                            self.height as i32,
+                            self.screen_dc,
+                            x,
+                            y,
+                            SRCCOPY | CAPTUREBLT,
+                        ) == 0
+                        {
+                            return Err("BitBlt falhou".to_owned());
+                        }
+                    }
+                    GdiTarget::Window(hwnd) => {
+                        if IsWindow(hwnd) == 0 {
+                            return Err("a janela compartilhada foi fechada".to_owned());
+                        }
+                        if IsIconic(hwnd) != 0 {
+                            return Err("janela minimizada".to_owned());
+                        }
+                        let mut rect = Rect::default();
+                        if GetWindowRect(hwnd, &mut rect) == 0 {
+                            return Err("GetWindowRect falhou".to_owned());
+                        }
+                        let w = (rect.right - rect.left).max(2) as u32;
+                        let h = (rect.bottom - rect.top).max(2) as u32;
+                        self.resize_bitmap(w, h)?;
+                        if PrintWindow(hwnd, self.mem_dc, PW_RENDERFULLCONTENT) == 0
+                            && BitBlt(
+                                self.mem_dc,
+                                0,
+                                0,
+                                self.width as i32,
+                                self.height as i32,
+                                self.screen_dc,
+                                rect.left,
+                                rect.top,
+                                SRCCOPY | CAPTUREBLT,
+                            ) == 0
+                        {
+                            return Err("PrintWindow/BitBlt falhou".to_owned());
+                        }
+                    }
                 }
                 let mut info = BitmapInfo {
                     bmi_header: BitmapInfoHeader {

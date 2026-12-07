@@ -1235,6 +1235,7 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1287,6 +1288,8 @@ dependencies = [
  "libc",
  "nnnoiseless",
  "rusty-opus",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

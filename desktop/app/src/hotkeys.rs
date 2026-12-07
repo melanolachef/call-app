@@ -308,6 +308,84 @@ impl KeyCode {
             _ => None,
         }
     }
+
+    /// Maps Windows Virtual-Key codes (`KBDLLHOOKSTRUCT.vkCode`).
+    #[allow(dead_code)]
+    pub fn from_vk(vk: u32) -> Option<Self> {
+        match vk {
+            0x41 => Some(Self::KeyA),
+            0x42 => Some(Self::KeyB),
+            0x43 => Some(Self::KeyC),
+            0x44 => Some(Self::KeyD),
+            0x45 => Some(Self::KeyE),
+            0x46 => Some(Self::KeyF),
+            0x47 => Some(Self::KeyG),
+            0x48 => Some(Self::KeyH),
+            0x49 => Some(Self::KeyI),
+            0x4A => Some(Self::KeyJ),
+            0x4B => Some(Self::KeyK),
+            0x4C => Some(Self::KeyL),
+            0x4D => Some(Self::KeyM),
+            0x4E => Some(Self::KeyN),
+            0x4F => Some(Self::KeyO),
+            0x50 => Some(Self::KeyP),
+            0x51 => Some(Self::KeyQ),
+            0x52 => Some(Self::KeyR),
+            0x53 => Some(Self::KeyS),
+            0x54 => Some(Self::KeyT),
+            0x55 => Some(Self::KeyU),
+            0x56 => Some(Self::KeyV),
+            0x57 => Some(Self::KeyW),
+            0x58 => Some(Self::KeyX),
+            0x59 => Some(Self::KeyY),
+            0x5A => Some(Self::KeyZ),
+            0x30 => Some(Self::Digit0),
+            0x31 => Some(Self::Digit1),
+            0x32 => Some(Self::Digit2),
+            0x33 => Some(Self::Digit3),
+            0x34 => Some(Self::Digit4),
+            0x35 => Some(Self::Digit5),
+            0x36 => Some(Self::Digit6),
+            0x37 => Some(Self::Digit7),
+            0x38 => Some(Self::Digit8),
+            0x39 => Some(Self::Digit9),
+            0x70 => Some(Self::F1),
+            0x71 => Some(Self::F2),
+            0x72 => Some(Self::F3),
+            0x73 => Some(Self::F4),
+            0x74 => Some(Self::F5),
+            0x75 => Some(Self::F6),
+            0x76 => Some(Self::F7),
+            0x77 => Some(Self::F8),
+            0x78 => Some(Self::F9),
+            0x79 => Some(Self::F10),
+            0x7A => Some(Self::F11),
+            0x7B => Some(Self::F12),
+            0x7C => Some(Self::F13),
+            0x7D => Some(Self::F14),
+            0x7E => Some(Self::F15),
+            0x7F => Some(Self::F16),
+            0x80 => Some(Self::F17),
+            0x81 => Some(Self::F18),
+            0x82 => Some(Self::F19),
+            0x83 => Some(Self::F20),
+            0x84 => Some(Self::F21),
+            0x85 => Some(Self::F22),
+            0x86 => Some(Self::F23),
+            0x87 => Some(Self::F24),
+            0x20 => Some(Self::Space),
+            0x09 => Some(Self::Tab),
+            0x14 => Some(Self::CapsLock),
+            0xC0 => Some(Self::Backquote),
+            0xA2 => Some(Self::ControlLeft),
+            0xA3 => Some(Self::ControlRight),
+            0xA0 => Some(Self::ShiftLeft),
+            0xA1 => Some(Self::ShiftRight),
+            0xA4 => Some(Self::AltLeft),
+            0xA5 => Some(Self::AltRight),
+            _ => None,
+        }
+    }
 }
 
 /// Keyboard shortcut with optional `Ctrl`/`Shift`/`Alt` modifiers.
@@ -444,6 +522,8 @@ pub struct HotkeyService {
     cfg: Arc<Mutex<HotkeyConfig>>,
     stop: Arc<AtomicBool>,
     backend_label: String,
+    #[cfg(windows)]
+    win_thread_id: Arc<std::sync::atomic::AtomicU32>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -512,7 +592,43 @@ impl HotkeyService {
             }
         }
 
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        {
+            let win_thread_id = Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let tid_c = win_thread_id.clone();
+            let cfg_c = cfg.clone();
+            let stop_c = stop.clone();
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+            let thread = std::thread::Builder::new()
+                .name("cpx-hotkeys-win32".to_owned())
+                .spawn(move || {
+                    windows_hooks::run(cfg_c, stop_c, emit, tid_c, ready_tx);
+                })
+                .ok();
+            let ok = thread.is_some()
+                && matches!(
+                    ready_rx.recv_timeout(std::time::Duration::from_secs(2)),
+                    Ok(Ok(()))
+                );
+            if ok {
+                return Self {
+                    cfg,
+                    stop,
+                    backend_label: "Atalhos globais ativos (Windows Win32)".to_owned(),
+                    win_thread_id,
+                    thread,
+                };
+            }
+            Self {
+                cfg,
+                stop,
+                backend_label: "Atalhos globais indisponíveis neste ambiente Windows".to_owned(),
+                win_thread_id,
+                thread: None,
+            }
+        }
+
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             let _ = emit;
             Self {
@@ -538,6 +654,13 @@ impl HotkeyService {
 impl Drop for HotkeyService {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        #[cfg(windows)]
+        {
+            let tid = self.win_thread_id.load(Ordering::Relaxed);
+            if tid != 0 {
+                windows_hooks::post_quit(tid);
+            }
+        }
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -941,6 +1064,156 @@ mod linux_evdev {
     }
 }
 
+#[cfg(windows)]
+mod windows_hooks {
+    use std::cell::RefCell;
+    use std::ptr::null_mut;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::mpsc::Sender;
+    use std::sync::{Arc, Mutex};
+
+    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+        HC_ACTION, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
+        WM_KEYUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        WM_XBUTTONDOWN, WM_XBUTTONUP,
+    };
+
+    use super::{HotkeyConfig, HotkeyEvent, KeyCode, Modifiers};
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+
+    struct HookCtx {
+        cfg: Arc<Mutex<HotkeyConfig>>,
+        emit: Arc<dyn Fn(HotkeyEvent) + Send + Sync>,
+        mods: Modifiers,
+        held_vks: [bool; 256],
+    }
+
+    thread_local! {
+        static CTX: RefCell<Option<HookCtx>> = const { RefCell::new(None) };
+    }
+
+    pub fn post_quit(tid: u32) {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_QUIT, 0, 0);
+        }
+    }
+
+    pub fn run(
+        cfg: Arc<Mutex<HotkeyConfig>>,
+        stop: Arc<AtomicBool>,
+        emit: Arc<dyn Fn(HotkeyEvent) + Send + Sync>,
+        tid_out: Arc<AtomicU32>,
+        ready: Sender<Result<(), String>>,
+    ) {
+        let tid = unsafe { GetCurrentThreadId() };
+        tid_out.store(tid, Ordering::Relaxed);
+
+        CTX.with(|cell| {
+            *cell.borrow_mut() = Some(HookCtx {
+                cfg,
+                emit,
+                mods: Modifiers::default(),
+                held_vks: [false; 256],
+            });
+        });
+
+        let module = unsafe { GetModuleHandleW(null_mut()) };
+        let kbd_hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), module, 0) };
+        if kbd_hook.is_null() {
+            let _ = ready.send(Err("SetWindowsHookExW(WH_KEYBOARD_LL) falhou".to_owned()));
+            CTX.with(|cell| {
+                *cell.borrow_mut() = None;
+            });
+            return;
+        }
+        let mouse_hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), module, 0) };
+        let _ = ready.send(Ok(()));
+
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            while !stop.load(Ordering::Relaxed) && GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {}
+            let _ = UnhookWindowsHookEx(kbd_hook);
+            if !mouse_hook.is_null() {
+                let _ = UnhookWindowsHookEx(mouse_hook);
+            }
+        }
+        CTX.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+    }
+
+    fn dispatch(key: KeyCode, pressed: bool, vk_dedup: Option<u32>) {
+        CTX.with(|cell| {
+            let Ok(mut guard) = cell.try_borrow_mut() else {
+                return;
+            };
+            let Some(ctx) = guard.as_mut() else {
+                return;
+            };
+            if let Some(vk) = vk_dedup {
+                if let Some(slot) = ctx.held_vks.get_mut(vk as usize) {
+                    if *slot == pressed {
+                        return; // ignore OS key auto-repeat
+                    }
+                    *slot = pressed;
+                }
+            }
+            let Ok(snapshot) = ctx.cfg.try_lock().map(|g| g.clone()) else {
+                return;
+            };
+            ctx.mods.process_key(key, pressed, &snapshot, &*ctx.emit);
+        });
+    }
+
+    unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32 {
+            let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
+            let msg = wparam as u32;
+            let pressed = match msg {
+                WM_KEYDOWN | WM_SYSKEYDOWN => Some(true),
+                WM_KEYUP | WM_SYSKEYUP => Some(false),
+                _ => None,
+            };
+            if let (Some(pressed), Some(key)) = (pressed, KeyCode::from_vk(kb.vkCode)) {
+                dispatch(key, pressed, Some(kb.vkCode));
+            }
+        }
+        CallNextHookEx(null_mut(), code, wparam, lparam)
+    }
+
+    unsafe extern "system" fn on_mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32 {
+            let ms = &*(lparam as *const MSLLHOOKSTRUCT);
+            let msg = wparam as u32;
+            let ev = match msg {
+                WM_MBUTTONDOWN => Some((KeyCode::MouseMiddle, true)),
+                WM_MBUTTONUP => Some((KeyCode::MouseMiddle, false)),
+                WM_XBUTTONDOWN | WM_XBUTTONUP => {
+                    let xbtn = (ms.mouseData >> 16) as u16;
+                    let key = match xbtn {
+                        1 => Some(KeyCode::Mouse4),
+                        2 => Some(KeyCode::Mouse5),
+                        _ => None,
+                    };
+                    key.map(|k| (k, msg == WM_XBUTTONDOWN))
+                }
+                _ => None,
+            };
+            if let Some((key, pressed)) = ev {
+                dispatch(key, pressed, None);
+            }
+        }
+        CallNextHookEx(null_mut(), code, wparam, lparam)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -951,6 +1224,9 @@ mod tests {
         assert_eq!(KeyCode::parse("KeyV"), Some(KeyCode::KeyV));
         assert_eq!(KeyCode::parse("Mouse4"), Some(KeyCode::Mouse4));
         assert_eq!(KeyCode::parse("f13"), Some(KeyCode::F13));
+        assert_eq!(KeyCode::from_vk(0x56), Some(KeyCode::KeyV));
+        assert_eq!(KeyCode::from_vk(0xA2), Some(KeyCode::ControlLeft));
+        assert_eq!(KeyCode::from_vk(0x70), Some(KeyCode::F1));
 
         let mute = Shortcut::parse("Ctrl+Shift+KeyM").expect("mute shortcut");
         assert!(mute.ctrl && mute.shift && !mute.alt);

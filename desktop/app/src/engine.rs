@@ -17,14 +17,16 @@ use cpx_rtc::{
     NativeRecvEvent, ShareConfig, ShareSession, SignalEvent, TrackKind, TurnServer, VideoCodec,
 };
 use cpx_voice::{
-    open_system_audio_monitor, synth_tone, NoiseMode, OpusStereoEncoder, VoiceEngine, VoiceEvent,
-    FRAME_RTP_TICKS, FRAME_SAMPLES,
+    open_system_audio_monitor_for_pid, synth_tone, NoiseMode, OpusStereoEncoder, VoiceEngine,
+    VoiceEvent, FRAME_RTP_TICKS, FRAME_SAMPLES,
 };
 use serde_json::{json, Value};
 use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel, Weak};
 
 use crate::auth::start_google_login;
-use crate::capture::{fit_dimensions, list_capture_sources, CaptureSource, ScreenCapture};
+use crate::capture::{
+    fit_dimensions, list_capture_sources, window_pid_for_source, CaptureSource, ScreenCapture,
+};
 use crate::clipboard::copy_to_clipboard;
 use crate::hotkeys::{HotkeyConfig, HotkeyEvent, HotkeyService};
 use crate::notify::send_notification;
@@ -1262,8 +1264,9 @@ fn start_local_share(
     let bitrate =
         ((width as u64 * height as u64 * fps as u64 * 9) / 100).clamp(800_000, max_bps) as u32;
 
+    let target_pid = source.and_then(window_pid_for_source);
     let system_audio = if want_audio {
-        match open_system_audio_monitor() {
+        match open_system_audio_monitor_for_pid(target_pid) {
             Ok(mon) => match OpusStereoEncoder::new() {
                 Ok(enc) => Some((mon, enc)),
                 Err(e) => {
