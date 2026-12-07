@@ -1161,7 +1161,7 @@ async function detectAudioIsolation(videoTrack, audioTrack) {
 // to stay here instead, so you can see that the share worked. It has to be
 // called right after the picker resolves; browsers without it just switch.
 async function getDisplay(options) {
-  const controller = typeof CaptureController === 'function' ? new CaptureController() : null;
+  const controller = !isTouchDevice() && typeof CaptureController === 'function' ? new CaptureController() : null;
   const stream = await navigator.mediaDevices.getDisplayMedia(controller ? { ...options, controller } : options);
   try {
     controller?.setFocusBehavior?.('no-focus-change');
@@ -1192,7 +1192,7 @@ async function captureScreen() {
   } catch (err) {
     if (err.name === 'NotAllowedError' || err.name === 'AbortError') throw err; // picker cancelled
     try {
-      return await getDisplay({ ...base, audio: SHARE_AUDIO });
+      return await getDisplay({ video, audio: true });
     } catch (err2) {
       if (err2.name === 'NotAllowedError' || err2.name === 'AbortError') throw err2;
       // A browser that rejects audio capture outright: share without sound.
@@ -1248,8 +1248,11 @@ async function startShare() {
   let stream;
   try {
     stream = await captureScreen();
-  } catch {
-    return; // usuário cancelou a escolha
+  } catch (err) {
+    if (err?.name && err.name !== 'NotAllowedError' && err.name !== 'AbortError') {
+      toast('Não deu para compartilhar a tela neste navegador.', 5000);
+    }
+    return; // usuário cancelou a escolha ou navegador não suportou
   }
   await adoptShareTracks(stream);
   if (!localAudio) toast(NO_SOUND_TIP, 9000);

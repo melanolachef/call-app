@@ -9,11 +9,11 @@
 (() => {
   const mq = matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)');
   const IS_ROOM = typeof roomId === 'string';
-  const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const SHOW_MOBILE_SHARE = IS_ROOM && typeof canShare === 'boolean' && canShare && IS_IOS;
+  const SHOW_MOBILE_SHARE = IS_ROOM;
 
   const ICONS = {
     groups: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>',
+    shareScreen: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4M12 12V7M9.5 9.5L12 7l2.5 2.5"/></svg>',
     messages: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
     plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
     dots: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>',
@@ -137,7 +137,7 @@
           <span class="m-call-name">${ICONS.voice}<span id="m-call-room-name"></span></span>
           <span class="m-call-sub" id="m-call-sub"></span>
         </span>
-        <button type="button" class="m-head-btn" id="m-call-share" aria-label="Compartilhar tela" title="Compartilhar tela" hidden>${ICONS.groups}</button>
+        <button type="button" class="m-head-btn" id="m-call-share" aria-label="Compartilhar tela" title="Compartilhar tela" hidden>${ICONS.shareScreen}</button>
         <button type="button" class="m-head-btn" id="m-call-chat" aria-label="Chat do grupo" title="Chat do grupo" hidden>${ICONS.messages}</button>
         <button type="button" class="m-head-btn" id="m-call-invite" aria-label="Convidar para a call" title="Convidar para a call">${ICONS.invite}</button>
       </header>
@@ -1181,13 +1181,16 @@
       // Chat button -> #geral (only when room belongs to a group)
       $('m-call-chat').hidden = !here;
 
-      // Screen share button -> iPhone ONLY (never Android)
+      // Screen share button on mobile (Android + iOS)
       const shareBtn = $('m-call-share');
       shareBtn.hidden = !SHOW_MOBILE_SHARE;
       if (SHOW_MOBILE_SHARE) {
         const sharing = typeof isSharing === 'function' && isSharing();
+        shareBtn.disabled = myId === null;
         shareBtn.classList.toggle('sharing', sharing);
+        shareBtn.setAttribute('aria-pressed', String(sharing));
         shareBtn.setAttribute('aria-label', sharing ? 'Parar compartilhamento' : 'Compartilhar tela');
+        shareBtn.title = sharing ? 'Parar compartilhamento' : 'Compartilhar tela';
       }
 
       // 5 big bottom buttons
@@ -1514,8 +1517,17 @@
   };
   $('m-call-share').onclick = () => {
     if (!SHOW_MOBILE_SHARE) return;
-    if (typeof isSharing === 'function' && isSharing()) stopShare();
-    else if (typeof startShare === 'function') startShare();
+    if (typeof isSharing === 'function' && isSharing()) {
+      stopShare();
+      return;
+    }
+    if (typeof canShare !== 'boolean' || !canShare) {
+      if (typeof toast === 'function') {
+        toast('Este navegador no celular não libera compartilhamento de tela. Tente no Chrome atualizado ou Safari (iOS).', 6000);
+      }
+      return;
+    }
+    if (typeof startShare === 'function') startShare();
   };
 
   const handleMicToggle = () => {
