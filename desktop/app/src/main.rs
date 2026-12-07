@@ -6,23 +6,81 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod auth;
 mod capture;
+mod clipboard;
+mod desktop_shell;
 mod engine;
+mod hotkeys;
+mod notify;
 mod video;
+#[cfg(target_os = "linux")]
+mod wayland_portal;
+#[cfg(windows)]
+#[path = "../../src/share/mod.rs"]
+#[allow(dead_code, unused_imports)]
+mod win_gpu_share;
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use cpx_core::{default_config_path, generate_room_id, normalize_friend_code, AppConfig};
+use slint::{Color, ComponentHandle, SharedString};
 
-use cpx_core::{
-    default_config_path, generate_room_id, normalize_friend_code, AppConfig, SavedFriend,
-};
-use slint::{ComponentHandle, SharedString};
-
-use crate::engine::{start_engine, AppCommand};
+use crate::engine::{start_engine, AppCommand, SettingsUpdate};
 
 slint::include_modules!();
 
+/// Parses `#RRGGBB` into a Slint `Color` plus high-contrast text color matching `static/theme.js`.
+fn parse_accent(hex: &str) -> (Color, Color) {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&clean[0..2], 16),
+            u8::from_str_radix(&clean[2..4], 16),
+            u8::from_str_radix(&clean[4..6], 16),
+        ) {
+            let lin = |c: u8| {
+                let x = f64::from(c) / 255.0;
+                if x <= 0.03928 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            let lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+            let on = if 1.05 / (lum + 0.05) >= 3.0 {
+                Color::from_rgb_u8(255, 255, 255)
+            } else {
+                Color::from_rgb_u8(11, 12, 16)
+            };
+            return (Color::from_rgb_u8(r, g, b), on);
+        }
+    }
+    (
+        Color::from_rgb_u8(10, 132, 255),
+        Color::from_rgb_u8(255, 255, 255),
+    )
+}
+
+fn apply_appearance_to_ui(ui: &MainWindow, theme: &str, accent: &str) {
+    let theme_clean = match theme {
+        "grafite" | "meia-noite" => theme,
+        _ => "escuro",
+    };
+    let (acc, on_acc) = parse_accent(accent);
+    ui.set_theme_name(SharedString::from(theme_clean));
+    ui.set_accent_hex(SharedString::from(accent));
+    ui.set_accent_color(acc);
+    ui.set_on_accent_color(on_acc);
+}
+
 fn main() -> Result<(), slint::PlatformError> {
+    let cli_deep_link = desktop_shell::extract_cli_deep_link();
+    let Some(_single_instance) =
+        desktop_shell::SingleInstanceGuard::acquire_or_forward(cli_deep_link.as_deref())
+    else {
+        return Ok(());
+    };
+    desktop_shell::register_deep_link_protocol();
+
     let config_path = default_config_path();
     let mut cfg = AppConfig::load(&config_path);
     if let Ok(url) = std::env::var("CPX_URL") {
@@ -38,17 +96,33 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let ui = MainWindow::new()?;
     ui.set_nick(SharedString::from(&cfg.nick));
+    ui.set_nick_initial(SharedString::from(
+        cfg.nick
+            .chars()
+            .next()
+            .unwrap_or('J')
+            .to_uppercase()
+            .to_string(),
+    ));
     ui.set_server_url(SharedString::from(&cfg.server_url));
     ui.set_friend_code(SharedString::from(cfg.friend_code_formatted()));
     ui.set_invisible(cfg.invisible);
     ui.set_noise_mode(SharedString::from(&cfg.voice.noise_suppression));
+    ui.set_master_volume_pct((cfg.voice.volume * 100.0).round().clamp(20.0, 200.0) as i32);
     ui.set_share_height(cfg.quality.height as i32);
     ui.set_share_fps(cfg.quality.fps as i32);
+    ui.set_share_audio(cfg.quality.share_audio);
+    ui.set_ptt_enabled(cfg.voice.ptt);
+    ui.set_ptt_key(SharedString::from(&cfg.voice.ptt_key));
+    ui.set_mute_shortcut(SharedString::from(&cfg.voice.mute_shortcut));
+    ui.set_deafen_shortcut(SharedString::from(&cfg.voice.deafen_shortcut));
+    ui.set_selected_input_device(SharedString::from(&cfg.voice.input_device));
+    ui.set_selected_output_device(SharedString::from(&cfg.voice.output_device));
+    apply_appearance_to_ui(&ui, &cfg.theme, &cfg.accent);
 
-    let engine = start_engine(ui.as_weak(), cfg.clone());
-    let shared_cfg = Rc::new(RefCell::new(cfg));
+    let engine = start_engine(ui.as_weak(), cfg);
 
-    // Create room
+    // Create / join / leave room
     {
         let eng = engine.clone();
         ui.on_create_room(move |name| {
@@ -56,22 +130,16 @@ fn main() -> Result<(), slint::PlatformError> {
             eng.send(AppCommand::JoinRoom(id));
         });
     }
-
-    // Join room
     {
         let eng = engine.clone();
         ui.on_join_room(move |input| {
             eng.send(AppCommand::JoinRoom(input.to_string()));
         });
     }
-
-    // Leave room
     {
         let eng = engine.clone();
         ui.on_leave_room(move || eng.send(AppCommand::LeaveRoom));
     }
-
-    // Chat
     {
         let eng = engine.clone();
         ui.on_send_chat(move |msg| eng.send(AppCommand::SendChat(msg.to_string())));
@@ -92,7 +160,22 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let eng = engine.clone();
-        ui.on_toggle_share(move || eng.send(AppCommand::ToggleShare));
+        ui.on_open_share_picker(move || eng.send(AppCommand::OpenSharePicker));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_start_share_source(move |source_id, share_audio, height, fps| {
+            eng.send(AppCommand::StartShareSource {
+                source_id: source_id.to_string(),
+                share_audio,
+                height: height.clamp(480, 1440) as u32,
+                fps: fps.clamp(15, 60) as u32,
+            });
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_stop_share(move || eng.send(AppCommand::StopShare));
     }
     {
         let eng = engine.clone();
@@ -116,40 +199,172 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let eng = engine.clone();
+        ui.on_adjust_peer_volume(move |peer_id, delta| {
+            if peer_id >= 0 {
+                eng.send(AppCommand::AdjustPeerVolume {
+                    peer_id: peer_id as u64,
+                    delta_pct: delta,
+                });
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
         ui.on_send_reaction(move |emoji| eng.send(AppCommand::SendReaction(emoji.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_copy_text(move |text, label| {
+            eng.send(AppCommand::CopyText {
+                text: text.to_string(),
+                label: label.to_string(),
+            });
+        });
     }
     {
         let eng = engine.clone();
         ui.on_refresh_lobby(move || eng.send(AppCommand::RefreshLobby));
     }
-
-    // Add friend
     {
         let eng = engine.clone();
-        let cfg_rc = shared_cfg.clone();
-        let path = config_path.clone();
+        ui.on_search_changed(move |q| eng.send(AppCommand::SearchChanged(q.to_string())));
+    }
+
+    // Google account + account friends + DMs
+    {
+        let eng = engine.clone();
+        ui.on_start_google_login(move || eng.send(AppCommand::StartGoogleLogin));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_apply_session_token(move |tok| {
+            eng.send(AppCommand::ApplySessionToken(tok.to_string()));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_save_account_username(move |u| {
+            eng.send(AppCommand::SaveAccountUsername(u.to_string()));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_sign_out_account(move || eng.send(AppCommand::SignOutAccount));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_request_account_friend(move |u| {
+            eng.send(AppCommand::RequestAccountFriend(u.to_string()));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_accept_account_friend(move |id| {
+            if id > 0 {
+                eng.send(AppCommand::AcceptAccountFriend(i64::from(id)));
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_remove_account_friend(move |id| {
+            if id > 0 {
+                eng.send(AppCommand::RemoveAccountFriend(i64::from(id)));
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_open_dm(move |id| {
+            if id > 0 {
+                eng.send(AppCommand::OpenDm(i64::from(id)));
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_close_dm(move || eng.send(AppCommand::CloseDm));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_send_dm(move |text| eng.send(AppCommand::SendDm(text.to_string())));
+    }
+
+    // Groups navigation & actions
+    {
+        let eng = engine.clone();
+        ui.on_select_home(move || eng.send(AppCommand::SelectHome));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_select_group(move |id| eng.send(AppCommand::SelectGroup(i64::from(id))));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_select_group_channel(move |id| {
+            eng.send(AppCommand::SelectGroupChannel(i64::from(id)));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_send_group_chat(move |text| eng.send(AppCommand::SendGroupChat(text.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_create_group(move |name| eng.send(AppCommand::CreateGroup(name.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_join_invite(move |raw| eng.send(AppCommand::JoinInvite(raw.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_add_group_channel(move |name| {
+            eng.send(AppCommand::AddGroupChannel(name.to_string()));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_add_group_room(move |name| eng.send(AppCommand::AddGroupRoom(name.to_string())));
+    }
+
+    // Live appearance preview & persist
+    {
+        let eng = engine.clone();
+        let weak = ui.as_weak();
+        ui.on_set_appearance(move |theme, accent| {
+            let t = theme.to_string();
+            let a = accent.to_string();
+            if let Some(w) = weak.upgrade() {
+                apply_appearance_to_ui(&w, &t, &a);
+            }
+            eng.send(AppCommand::SetAppearance {
+                theme: t,
+                accent: a,
+            });
+        });
+    }
+
+    // Add friend by XXXX-XXXX code
+    {
+        let eng = engine.clone();
         let weak = ui.as_weak();
         ui.on_add_friend(move |code, label| {
             let Some(norm) = normalize_friend_code(&code) else {
                 if let Some(w) = weak.upgrade() {
-                    w.set_status_text(SharedString::from(
+                    w.set_toast_text(SharedString::from(
                         "Código de amigo inválido (use XXXX-XXXX).",
                     ));
                 }
                 return;
             };
-            let mut c = cfg_rc.borrow_mut();
-            c.friends.retain(|f| f.code != norm);
-            c.friends.push(SavedFriend {
+            eng.send(AppCommand::AddFriend {
                 code: norm,
                 label: label.trim().to_owned(),
             });
-            let _ = c.save(&path);
-            eng.send(AppCommand::UpdateConfig(Box::new(c.clone())));
             if let Some(w) = weak.upgrade() {
                 w.set_new_friend_code(SharedString::new());
                 w.set_new_friend_label(SharedString::new());
-                w.set_status_text(SharedString::from("Amigo salvo!"));
             }
         });
     }
@@ -157,31 +372,115 @@ fn main() -> Result<(), slint::PlatformError> {
     // Save settings
     {
         let eng = engine.clone();
-        let cfg_rc = shared_cfg.clone();
-        let path = config_path.clone();
         ui.on_save_settings(
-            move |nick, server_url, invisible, noise_mode, height, fps| {
-                let mut c = cfg_rc.borrow_mut();
-                let clean_nick = nick.trim();
-                if !clean_nick.is_empty() {
-                    c.nick = clean_nick.to_owned();
-                }
-                let clean_url = server_url.trim();
-                if !clean_url.is_empty() {
-                    c.server_url = clean_url.to_owned();
-                }
-                c.invisible = invisible;
-                c.voice.noise_suppression = noise_mode.to_string();
-                c.quality.height = height.clamp(480, 1440) as u32;
-                c.quality.fps = fps.clamp(15, 60) as u32;
-                let _ = c.save(&path);
-                eng.send(AppCommand::UpdateConfig(Box::new(c.clone())));
+            move |nick,
+                  server_url,
+                  invisible,
+                  noise_mode,
+                  master_volume_pct,
+                  height,
+                  fps,
+                  share_audio,
+                  ptt_enabled,
+                  ptt_key,
+                  mute_shortcut,
+                  deafen_shortcut| {
+                eng.send(AppCommand::SaveSettings(Box::new(SettingsUpdate {
+                    nick: nick.to_string(),
+                    server_url: server_url.to_string(),
+                    invisible,
+                    noise_mode: noise_mode.to_string(),
+                    master_volume_pct,
+                    height: height.clamp(480, 1440) as u32,
+                    fps: fps.clamp(15, 60) as u32,
+                    share_audio,
+                    ptt_enabled,
+                    ptt_key: ptt_key.to_string(),
+                    mute_shortcut: mute_shortcut.to_string(),
+                    deafen_shortcut: deafen_shortcut.to_string(),
+                })));
             },
         );
     }
 
-    // Optional CLI auto-join: `cpx-app <room-id>`
-    if let Some(room_arg) = std::env::args().nth(1) {
+    // Audio device selection
+    {
+        let eng = engine.clone();
+        ui.on_refresh_audio_devices(move || {
+            eng.send(AppCommand::RefreshAudioDevices);
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_select_input_device(move |id| {
+            eng.send(AppCommand::SelectInputDevice(id.to_string()));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_select_output_device(move |id| {
+            eng.send(AppCommand::SelectOutputDevice(id.to_string()));
+        });
+    }
+
+    // System tray & secondary-instance deep-link handoff (Windows)
+    let tray = {
+        let eng = engine.clone();
+        let weak = ui.as_weak();
+        desktop_shell::TrayService::start(move |ev| match ev {
+            desktop_shell::TrayEvent::ShowWindow => {
+                let ui_c = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = ui_c.upgrade() {
+                        w.window().set_minimized(false);
+                        let _ = w.show();
+                    }
+                });
+            }
+            desktop_shell::TrayEvent::ToggleMute => eng.send(AppCommand::ToggleMute),
+            desktop_shell::TrayEvent::LeaveRoom => eng.send(AppCommand::LeaveRoom),
+            desktop_shell::TrayEvent::OpenDeepLink(target) => {
+                let ui_c = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = ui_c.upgrade() {
+                        w.window().set_minimized(false);
+                        let _ = w.show();
+                    }
+                });
+                eng.send(AppCommand::JoinInvite(target));
+            }
+            desktop_shell::TrayEvent::Quit => {
+                eng.send(AppCommand::Shutdown);
+                let _ = slint::quit_event_loop();
+            }
+        })
+    };
+    tray.set_tooltip("CPX Call");
+
+    // On Windows, closing the window while inside a call minimizes to the
+    // system tray instead of dropping the voice session (Discord-style).
+    #[cfg(windows)]
+    {
+        let weak = ui.as_weak();
+        ui.window().on_close_requested(move || {
+            if let Some(w) = weak.upgrade() {
+                if w.get_in_room() {
+                    let _ = w.hide();
+                    notify::send_notification(
+                        "CPX Call",
+                        "O app continua na bandeja do sistema enquanto você está em call.",
+                    );
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+
+    // Optional CLI deep link (`cpxcall://...`) or direct room ID (`cpx-app <room-id>`)
+    if let Some(target) = cli_deep_link {
+        engine.send(AppCommand::JoinInvite(target));
+    } else if let Some(room_arg) = std::env::args().nth(1) {
         engine.send(AppCommand::JoinRoom(room_arg));
     }
 

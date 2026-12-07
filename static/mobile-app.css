@@ -599,7 +599,8 @@
     cursor: pointer;
   }
   .m-head-btn svg { width: 18px; height: 18px; }
-  .m-head-btn.sharing { color: var(--live); }
+  .m-head-btn.sharing { color: var(--live); background: rgb(255 214 10 / .14); }
+  .m-head-btn:disabled { opacity: .4; pointer-events: none; }
   .m-ch-header-hash { font-size: 20px; color: var(--faint); flex: none; }
   .m-ch-header-title {
     display: flex;

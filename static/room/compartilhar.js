@@ -69,8 +69,10 @@ function levelCaps(level) {
 const LEVEL_COUNT = 4;
 const ADAPT_EVERY_MS = 5000;
 const STRIKES_TO_STEP_DOWN = 3; // ~15s CPU-limited
-const CALM_TO_STEP_UP = 24; // ~2 min fine
-const MAX_DROPS_TO_STEP_UP = 2;
+const CALM_TO_STEP_UP = 9; // ~45s calm before stepping back up
+const CALM_AFTER_MANY_DROPS = 18; // ~90s if the PC already dipped several times
+const BROWSER_TOTAL_UPLOAD_BUDGET_BPS = 10_000_000;
+const BROWSER_MIN_PER_VIEWER_BPS = 1_500_000;
 let adaptLevel = 0;
 let drops = 0;
 let strikes = 0;
@@ -147,7 +149,8 @@ function adaptQuality(limited) {
     }
   } else {
     strikes = 0;
-    if (++calm >= CALM_TO_STEP_UP && adaptLevel > 0 && drops < MAX_DROPS_TO_STEP_UP) {
+    const neededCalm = drops >= 3 ? CALM_AFTER_MANY_DROPS : CALM_TO_STEP_UP;
+    if (++calm >= neededCalm && adaptLevel > 0) {
       adaptLevel--;
       calm = 0;
     }
@@ -156,7 +159,7 @@ function adaptQuality(limited) {
   if (after.fps === before.fps && after.maxHeight === before.maxHeight) return;
   retune();
   if (after.fps < before.fps || after.maxHeight < before.maxHeight) {
-    toast(`Seu PC está no limite: a transmissão foi para ${after.maxHeight}p a ${after.fps} FPS para não travar o jogo. ${drops < MAX_DROPS_TO_STEP_UP ? 'Volta sozinha quando aliviar.' : 'Fica assim até o fim desta transmissão.'}`, 7000);
+    toast(`Seu PC está no limite: a transmissão foi para ${after.maxHeight}p a ${after.fps} FPS para não travar o jogo. Volta sozinha quando aliviar.`, 7000);
   }
 }
 
@@ -187,10 +190,16 @@ setInterval(async () => {
     if (!peer.transceiver?.sender.track) continue;
     sending = true;
     const stats = await peer.transceiver.sender.getStats();
+    let peerHeight = 0;
+    let peerLimit = 'none';
     stats.forEach((s) => {
       if (s.type !== 'outbound-rtp') return;
       if (s.qualityLimitationReason === 'cpu') limited = true;
-      if (s.frameHeight) bestHeight = Math.max(bestHeight, s.frameHeight);
+      if (s.qualityLimitationReason) peerLimit = s.qualityLimitationReason;
+      if (s.frameHeight) {
+        peerHeight = Math.max(peerHeight, s.frameHeight);
+        bestHeight = Math.max(bestHeight, s.frameHeight);
+      }
       if (s.framesPerSecond) bestFps = Math.max(bestFps, Math.round(s.framesPerSecond));
       const c = shortCodecName(stats, s.codecId);
       if (c && !bestCodec) bestCodec = c;
@@ -203,6 +212,20 @@ setInterval(async () => {
         localBytesPrev.set(peer.id, { bytes: s.bytesSent, at: now });
       }
     });
+    // Chromium occasionally stays stuck at a degraded resolution after a brief
+    // bandwidth dip clears. Re-applying sender parameters gently nudges it back
+    // to full target resolution without forcing the viewer to leave and rejoin.
+    const expectedH = Math.min(actualCaptureHeight() || currentCaps().maxHeight, currentCaps().maxHeight);
+    if (peerLimit === 'none' && peerHeight > 0 && expectedH > 0 && peerHeight < expectedH * 0.72) {
+      peer.stuckLowResTicks = (peer.stuckLowResTicks || 0) + 1;
+      if (peer.stuckLowResTicks >= 3 && now - (peer.lastNudgeAt || 0) >= 20_000) {
+        peer.stuckLowResTicks = 0;
+        peer.lastNudgeAt = now;
+        tuneSender(peer);
+      }
+    } else {
+      peer.stuckLowResTicks = 0;
+    }
   }
   const nextStats = sending
     ? { height: bestHeight, fps: bestFps, codec: bestCodec, mbps: bestMbps }
@@ -223,12 +246,21 @@ function captureConstraints(withSurface = false) {
   return base;
 }
 
+function browserPerViewerCap(viewers, baseBitrate) {
+  if (viewers <= 1) return baseBitrate;
+  const fairShare = Math.max(
+    BROWSER_MIN_PER_VIEWER_BPS,
+    Math.round(BROWSER_TOTAL_UPLOAD_BUDGET_BPS / viewers),
+  );
+  return Math.min(baseBitrate, fairShare);
+}
+
 function encoderSettings(sender) {
   const caps = currentCaps();
   const height = sender.track.getSettings().height || caps.maxHeight;
   let maxBitrate = qualityBitrate(caps.maxHeight, caps.fps, quality.priority);
-  if (!nativeShare.active && viewerCount() >= 3) {
-    maxBitrate = Math.min(maxBitrate, 6_000_000);
+  if (!nativeShare.active) {
+    maxBitrate = browserPerViewerCap(viewerCount(), maxBitrate);
   }
   // Avoid blurry fractional downscaling when a window is only a few pixels taller.
   const scaleResolutionDownBy = height > caps.maxHeight + 8
@@ -993,6 +1025,7 @@ function broadcastWatching() {
 function removePeer(id) {
   const peer = peers.get(id);
   if (!peer) return;
+  const wasWatching = peer.watchesMe;
   clearAutoRetry(peer);
   clearTimeout(peer.retryUiTimer);
   if (nativeShare.viewers.delete(id)) {
@@ -1007,6 +1040,9 @@ function removePeer(id) {
   peer.screen.card.remove();
   peer.voiceAudio?.remove();
   peers.delete(id);
+  if (wasWatching && !nativeShare.active && localTrack) {
+    peers.forEach((p) => { if (p.watchesMe) tuneSender(p); });
+  }
   refresh();
 }
 
@@ -1161,7 +1197,7 @@ async function detectAudioIsolation(videoTrack, audioTrack) {
 // to stay here instead, so you can see that the share worked. It has to be
 // called right after the picker resolves; browsers without it just switch.
 async function getDisplay(options) {
-  const controller = typeof CaptureController === 'function' ? new CaptureController() : null;
+  const controller = !isTouchDevice() && typeof CaptureController === 'function' ? new CaptureController() : null;
   const stream = await navigator.mediaDevices.getDisplayMedia(controller ? { ...options, controller } : options);
   try {
     controller?.setFocusBehavior?.('no-focus-change');
@@ -1192,7 +1228,7 @@ async function captureScreen() {
   } catch (err) {
     if (err.name === 'NotAllowedError' || err.name === 'AbortError') throw err; // picker cancelled
     try {
-      return await getDisplay({ ...base, audio: SHARE_AUDIO });
+      return await getDisplay({ video, audio: true });
     } catch (err2) {
       if (err2.name === 'NotAllowedError' || err2.name === 'AbortError') throw err2;
       // A browser that rejects audio capture outright: share without sound.
@@ -1248,8 +1284,11 @@ async function startShare() {
   let stream;
   try {
     stream = await captureScreen();
-  } catch {
-    return; // usuário cancelou a escolha
+  } catch (err) {
+    if (err?.name && err.name !== 'NotAllowedError' && err.name !== 'AbortError') {
+      toast('Não deu para compartilhar a tela neste navegador.', 5000);
+    }
+    return; // usuário cancelou a escolha ou navegador não suportou
   }
   await adoptShareTracks(stream);
   if (!localAudio) toast(NO_SOUND_TIP, 9000);

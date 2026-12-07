@@ -1232,14 +1232,18 @@ dependencies = [
  "cpx-rtc",
  "cpx-voice",
  "openh264",
+ "rusty-opus",
  "serde_json",
  "slint",
  "slint-build",
+ "windows",
+ "windows-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "cpx-call-desktop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cpx-rtc",
  "rusty-opus",
@@ -1286,6 +1290,9 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "nnnoiseless",
+ "rusty-opus",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

@@ -1,0 +1,57 @@
+# Compila o cliente 100% nativo em Rust (cpx-app.exe, Slint — sem WebView2)
+# para Windows x64 e publica como artifact baixável no GitHub Actions.
+name: App Nativo Rust (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["nativo-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-nativo-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Compilar cpx-app.exe (Windows x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Compilar cpx-app (--release --locked)
+        run: cargo build -p cpx-app --release --locked
+      - name: Empacotar cpx-call-nativo-windows-x64.zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-nativo | Out-Null
+          Copy-Item target/release/cpx-app.exe dist-nativo/cpx-app.exe
+          @"
+          CPX Call — Cliente 100% Nativo em Rust (Windows x64)
+
+          Como usar:
+          - Execute cpx-app.exe diretamente (não precisa instalar WebView2).
+          - Para apontar para outro servidor, defina a variável de ambiente CPX_URL.
+
+          Créditos / Licenças:
+          - Interface construída com Slint (https://slint.dev) — Royalty-Free License 2.0.
+          - Transporte WebRTC: str0m (MIT/Apache-2.0).
+          - Codec de áudio: rusty-opus (MIT/Apache-2.0) e supressão de ruído nnnoiseless.
+          "@ | Set-Content -Encoding UTF8 dist-nativo/LEIA-ME.txt
+          Compress-Archive -Path dist-nativo/* -DestinationPath cpx-call-nativo-windows-x64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpx-call-nativo-windows-x64
+          path: desktop/cpx-call-nativo-windows-x64.zip
+          retention-days: 30

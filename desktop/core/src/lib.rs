@@ -6,7 +6,10 @@ pub mod protocol;
 pub mod room;
 pub mod storage;
 
-pub use http_client::ApiClient;
+pub use http_client::{
+    AccountFriend, AccountFriendsResp, AccountUser, ApiClient, DirectMessage, GroupChannelInfo,
+    GroupMessage, GroupNow, GroupNowPerson, GroupRoomInfo, GroupSummary,
+};
 pub use protocol::{
     ChatEntry, FriendWhere, IceServer, PeerProfile, PeerState, ShareInfo, TurnAwayReason,
     VoiceState,

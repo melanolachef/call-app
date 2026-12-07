@@ -218,6 +218,11 @@ impl ScreenSender for Str0mSender {
 
     fn remove_viewer(&mut self, peer_id: u64) {
         self.viewers.remove(&peer_id);
+        if self.viewers.is_empty() {
+            if let Some(target) = self.bitrate.reset(self.initial_bitrate) {
+                self.pending_events.push(SignalEvent::TargetBitrate(target));
+            }
+        }
     }
 
     fn viewer_count(&self) -> usize {
@@ -323,7 +328,10 @@ impl ScreenSender for Str0mSender {
             }
         }
 
-        let estimates = self.viewers.values().filter_map(|v| v.estimate_bps);
+        let estimates = self
+            .viewers
+            .values()
+            .filter_map(|v| v.mature_estimate_bps(now));
         if let Some(target) = self.bitrate.update(estimates, now) {
             events.push(SignalEvent::TargetBitrate(target));
         }
