@@ -61,6 +61,11 @@ export struct CaptureSourceItem {
     detail: string,
 }
 
+export struct AudioDeviceItem {
+    id: string,
+    name: string,
+}
+
 export struct GroupItem {
     id: int,
     name: string,
@@ -403,6 +408,10 @@ export component MainWindow inherits Window {
     in-out property <string> deafen-shortcut: "Ctrl+Shift+KeyD";
     in-out property <string> hotkey-status: "";
     in-out property <[CaptureSourceItem]> capture-sources: [];
+    in-out property <[AudioDeviceItem]> input-devices: [];
+    in-out property <[AudioDeviceItem]> output-devices: [];
+    in-out property <string> selected-input-device: "";
+    in-out property <string> selected-output-device: "";
 
     // Lobby / Friends / Groups models
     in-out property <string> new-room-name: "";
@@ -502,6 +511,9 @@ export component MainWindow inherits Window {
     // Appearance + settings
     callback set-appearance(string, string);
     callback save-settings(string, string, bool, string, int, int, int, bool, bool, string, string, string);
+    callback refresh-audio-devices();
+    callback select-input-device(string);
+    callback select-output-device(string);
 
     // ================= MAIN APP SHELL (Persistent Rail + Dynamic Content) =================
     if !settings-open: Rectangle {
@@ -3050,6 +3062,109 @@ export component MainWindow inherits Window {
                         // TAB 2: Voz e atalhos
                         if settings-tab == 2: VerticalLayout {
                             spacing: 0px;
+                            Rectangle { height: 1px; background: Tokens.line; }
+                            VerticalLayout {
+                                padding-top: 16px;
+                                padding-bottom: 16px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+                                        Text { text: "Microfone (entrada)"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                        Text { text: "Escolha qual microfone usar na voz (aplica na hora)."; color: Tokens.muted; font-size: 12px; }
+                                    }
+                                    CpxButton { label: "Atualizar lista"; variant: "ghost"; small: true; y: 4px; clicked => { root.refresh-audio-devices(); } }
+                                }
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    for dev in input-devices: Rectangle {
+                                        height: 36px;
+                                        border-radius: 6px;
+                                        background: selected-input-device == dev.id ? Tokens.accent.with-alpha(0.16) : (in-ta.has-hover ? Tokens.raised : Tokens.card);
+                                        border-width: 1px;
+                                        border-color: selected-input-device == dev.id ? Tokens.accent : Tokens.border;
+                                        HorizontalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            spacing: 8px;
+                                            Text {
+                                                text: dev.name;
+                                                color: selected-input-device == dev.id ? Tokens.text : Tokens.soft;
+                                                font-size: 13px;
+                                                font-weight: selected-input-device == dev.id ? 600 : 400;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                                horizontal-stretch: 1;
+                                            }
+                                            if selected-input-device == dev.id: Text {
+                                                text: "Ativo";
+                                                color: Tokens.accent;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        in-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.selected-input-device = dev.id;
+                                                root.select-input-device(dev.id);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Tokens.line; }
+                            VerticalLayout {
+                                padding-top: 16px;
+                                padding-bottom: 16px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    spacing: 3px;
+                                    Text { text: "Saída de áudio (fone ou caixa)"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                    Text { text: "Onde tocar as vozes da sala e o som das telas."; color: Tokens.muted; font-size: 12px; }
+                                }
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    for dev in output-devices: Rectangle {
+                                        height: 36px;
+                                        border-radius: 6px;
+                                        background: selected-output-device == dev.id ? Tokens.accent.with-alpha(0.16) : (out-ta.has-hover ? Tokens.raised : Tokens.card);
+                                        border-width: 1px;
+                                        border-color: selected-output-device == dev.id ? Tokens.accent : Tokens.border;
+                                        HorizontalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            spacing: 8px;
+                                            Text {
+                                                text: dev.name;
+                                                color: selected-output-device == dev.id ? Tokens.text : Tokens.soft;
+                                                font-size: 13px;
+                                                font-weight: selected-output-device == dev.id ? 600 : 400;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                                horizontal-stretch: 1;
+                                            }
+                                            if selected-output-device == dev.id: Text {
+                                                text: "Ativo";
+                                                color: Tokens.accent;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        out-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.selected-output-device = dev.id;
+                                                root.select-output-device(dev.id);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             Rectangle { height: 1px; background: Tokens.line; }
                             HorizontalLayout {
                                 padding-top: 16px;

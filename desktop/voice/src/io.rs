@@ -41,39 +41,111 @@ impl AudioOutput for NullAudio {
     }
 }
 
+/// One selectable audio input or output endpoint reported by the OS.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioDeviceInfo {
+    /// OS endpoint identifier (WASAPI device ID on Windows, PulseAudio name on Linux).
+    pub id: String,
+    /// Human-readable friendly name shown in Settings.
+    pub name: String,
+}
+
+/// Lists active microphone / audio input devices available on this system.
+pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
+    #[cfg(target_os = "linux")]
+    {
+        pulse::list_devices(true)
+    }
+    #[cfg(windows)]
+    {
+        wasapi::list_devices(true)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        Vec::new()
+    }
+}
+
+/// Lists active speaker / headphone output devices available on this system.
+pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
+    #[cfg(target_os = "linux")]
+    {
+        pulse::list_devices(false)
+    }
+    #[cfg(windows)]
+    {
+        wasapi::list_devices(false)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        Vec::new()
+    }
+}
+
 /// Opens the best available OS audio capture device (PulseAudio/PipeWire on
 /// Linux, WASAPI on Windows; falls back to `NullAudio` when unavailable).
 pub fn open_default_input() -> Result<Box<dyn AudioInput>, String> {
+    open_input_device(None)
+}
+
+/// Opens a specific microphone endpoint by `device_id` (falling back to the
+/// system default if `None`, empty, or unplugged).
+pub fn open_input_device(device_id: Option<&str>) -> Result<Box<dyn AudioInput>, String> {
+    let dev = device_id.map(str::trim).filter(|s| !s.is_empty());
     #[cfg(target_os = "linux")]
     {
-        if let Ok(input) = pulse::PulseStream::open_record("CPX Call", "Microfone") {
+        if let Some(id) = dev {
+            if let Ok(input) =
+                pulse::PulseStream::open_record_device("CPX Call", "Microfone", Some(id))
+            {
+                return Ok(Box::new(input));
+            }
+        }
+        if let Ok(input) = pulse::PulseStream::open_record_device("CPX Call", "Microfone", None) {
             return Ok(Box::new(input));
         }
     }
     #[cfg(windows)]
     {
-        if let Ok(input) = wasapi::WasapiInput::open() {
+        if let Ok(input) = wasapi::WasapiInput::open(dev) {
             return Ok(Box::new(input));
         }
     }
+    let _ = dev;
     Ok(Box::new(NullAudio))
 }
 
 /// Opens the best available OS audio playback device (PulseAudio/PipeWire on
 /// Linux, WASAPI on Windows; falls back to `NullAudio` when unavailable).
 pub fn open_default_output() -> Result<Box<dyn AudioOutput>, String> {
+    open_output_device(None)
+}
+
+/// Opens a specific speaker/headphone endpoint by `device_id` (falling back to
+/// the system default if `None`, empty, or unplugged).
+pub fn open_output_device(device_id: Option<&str>) -> Result<Box<dyn AudioOutput>, String> {
+    let dev = device_id.map(str::trim).filter(|s| !s.is_empty());
     #[cfg(target_os = "linux")]
     {
-        if let Ok(output) = pulse::PulseStream::open_playback("CPX Call", "Voz e tela") {
+        if let Some(id) = dev {
+            if let Ok(output) =
+                pulse::PulseStream::open_playback_device("CPX Call", "Voz e tela", Some(id))
+            {
+                return Ok(Box::new(output));
+            }
+        }
+        if let Ok(output) = pulse::PulseStream::open_playback_device("CPX Call", "Voz e tela", None)
+        {
             return Ok(Box::new(output));
         }
     }
     #[cfg(windows)]
     {
-        if let Ok(output) = wasapi::WasapiOutput::open() {
+        if let Ok(output) = wasapi::WasapiOutput::open(dev) {
             return Ok(Box::new(output));
         }
     }
+    let _ = dev;
     Ok(Box::new(NullAudio))
 }
 
@@ -124,7 +196,50 @@ mod pulse {
 
     use crate::jitter::{FRAME_SAMPLES, SAMPLE_RATE};
 
-    use super::{AudioInput, AudioOutput, StereoAudioInput};
+    use super::{AudioDeviceInfo, AudioInput, AudioOutput, StereoAudioInput};
+
+    /// Lists PulseAudio / PipeWire input sources (excluding `.monitor` loopback
+    /// sources) or output sinks via `pactl`.
+    pub fn list_devices(capture: bool) -> Vec<AudioDeviceInfo> {
+        let kind = if capture { "sources" } else { "sinks" };
+        let Ok(out) = std::process::Command::new("pactl")
+            .args(["list", kind])
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut devices = Vec::new();
+        let mut cur_name: Option<String> = None;
+        let mut cur_desc: Option<String> = None;
+        let flush = |name: &mut Option<String>,
+                     desc: &mut Option<String>,
+                     out: &mut Vec<AudioDeviceInfo>| {
+            if let Some(id) = name.take() {
+                let d = desc.take().unwrap_or_else(|| id.clone());
+                if !capture || !id.ends_with(".monitor") {
+                    out.push(AudioDeviceInfo { id, name: d });
+                }
+            } else {
+                desc.take();
+            }
+        };
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("Source #") || trimmed.starts_with("Sink #") {
+                flush(&mut cur_name, &mut cur_desc, &mut devices);
+            } else if let Some(rest) = trimmed.strip_prefix("Name:") {
+                cur_name = Some(rest.trim().to_owned());
+            } else if let Some(rest) = trimmed.strip_prefix("Description:") {
+                cur_desc = Some(rest.trim().to_owned());
+            }
+        }
+        flush(&mut cur_name, &mut cur_desc, &mut devices);
+        devices
+    }
 
     /// Resolves the PulseAudio / PipeWire-Pulse monitor source name for the
     /// default output sink (e.g. `alsa_output.pci-0000_00_1f.3.analog-stereo.monitor`).
@@ -250,8 +365,12 @@ mod pulse {
     unsafe impl Send for PulseStream {}
 
     impl PulseStream {
-        pub fn open_record(app: &str, desc: &str) -> Result<Self, String> {
-            Self::open(app, desc, None, PA_STREAM_RECORD, 1)
+        pub fn open_record_device(
+            app: &str,
+            desc: &str,
+            device: Option<&str>,
+        ) -> Result<Self, String> {
+            Self::open(app, desc, device, PA_STREAM_RECORD, 1)
         }
 
         pub fn open_record_stereo(
@@ -262,8 +381,12 @@ mod pulse {
             Self::open(app, desc, device, PA_STREAM_RECORD, 2)
         }
 
-        pub fn open_playback(app: &str, desc: &str) -> Result<Self, String> {
-            Self::open(app, desc, None, PA_STREAM_PLAYBACK, 2)
+        pub fn open_playback_device(
+            app: &str,
+            desc: &str,
+            device: Option<&str>,
+        ) -> Result<Self, String> {
+            Self::open(app, desc, device, PA_STREAM_PLAYBACK, 2)
         }
 
         fn open(
@@ -374,8 +497,8 @@ mod wasapi {
     use std::thread::JoinHandle;
     use std::time::Duration;
 
-    use windows::core::{implement, IUnknown, Interface, Ref, HRESULT, PCWSTR};
-    use windows::Win32::Foundation::{CloseHandle, E_NOINTERFACE, HANDLE};
+    use windows::core::{implement, IUnknown, Interface, Ref, GUID, HRESULT, PCWSTR};
+    use windows::Win32::Foundation::{CloseHandle, E_NOINTERFACE, HANDLE, PROPERTYKEY};
     use windows::Win32::Media::Audio::{
         eCapture, eCommunications, eConsole, eRender, ActivateAudioInterfaceAsync, EDataFlow,
         IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
@@ -385,23 +508,81 @@ mod wasapi {
         AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
         AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
         AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
-        AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+        AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, DEVICE_STATE_ACTIVE,
+        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
         PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
         WAVEFORMATEX,
     };
     use windows::Win32::System::Com::StructuredStorage::{
-        PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
+        PropVariantClear, PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, IAgileObject, IAgileObject_Impl, BLOB,
-        CLSCTX_ALL, COINIT_MULTITHREADED,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IAgileObject,
+        IAgileObject_Impl, BLOB, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ,
     };
     use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-    use windows::Win32::System::Variant::VT_BLOB;
+    use windows::Win32::System::Variant::{VT_BLOB, VT_LPWSTR};
 
     use crate::jitter::{FRAME_SAMPLES, SAMPLE_RATE};
 
-    use super::{AudioInput, AudioOutput, StereoAudioInput};
+    use super::{AudioDeviceInfo, AudioInput, AudioOutput, StereoAudioInput};
+
+    /// `PKEY_Device_FriendlyName` (`{a45c254e-df1c-4efd-8020-67d146a850e0}`, pid 14).
+    const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 14,
+    };
+
+    pub fn list_devices(capture: bool) -> Vec<AudioDeviceInfo> {
+        let _com = ComGuard(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
+        let flow = if capture { eCapture } else { eRender };
+        let Ok(enumerator) = (unsafe {
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        }) else {
+            return Vec::new();
+        };
+        let Ok(collection) = (unsafe { enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) })
+        else {
+            return Vec::new();
+        };
+        let count = unsafe { collection.GetCount() }.unwrap_or(0);
+        let mut out = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let Ok(dev) = (unsafe { collection.Item(i) }) else {
+                continue;
+            };
+            let id = match unsafe { dev.GetId() } {
+                Ok(pwstr) => {
+                    let s = unsafe { pwstr.to_string() }.unwrap_or_default();
+                    unsafe { CoTaskMemFree(Some(pwstr.0.cast())) };
+                    s
+                }
+                Err(_) => continue,
+            };
+            if id.is_empty() {
+                continue;
+            }
+            let mut friendly = String::new();
+            if let Ok(store) = unsafe { dev.OpenPropertyStore(STGM_READ) } {
+                if let Ok(mut pv) = unsafe { store.GetValue(&PKEY_DEVICE_FRIENDLY_NAME) } {
+                    unsafe {
+                        if pv.Anonymous.Anonymous.vt == VT_LPWSTR {
+                            let pw = pv.Anonymous.Anonymous.Anonymous.pwszVal;
+                            if !pw.is_null() {
+                                friendly = pw.to_string().unwrap_or_default();
+                            }
+                        }
+                        let _ = PropVariantClear(&mut pv);
+                    }
+                }
+            }
+            if friendly.is_empty() {
+                friendly = format!("{} {}", if capture { "Microfone" } else { "Saída" }, i + 1);
+            }
+            out.push(AudioDeviceInfo { id, name: friendly });
+        }
+        out
+    }
 
     const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
     const CAPTURE_BUFFER_100NS: i64 = 400_000; // 40 ms
@@ -439,16 +620,25 @@ mod wasapi {
         }
     }
 
-    fn open_default_client(flow: EDataFlow) -> Result<IAudioClient, String> {
+    fn open_client(flow: EDataFlow, device_id: Option<&str>) -> Result<IAudioClient, String> {
         let enumerator: IMMDeviceEnumerator =
             unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
                 .map_err(|e| format!("MMDeviceEnumerator: {}", e.message()))?;
-        let device = unsafe {
-            enumerator
-                .GetDefaultAudioEndpoint(flow, eCommunications)
-                .or_else(|_| enumerator.GetDefaultAudioEndpoint(flow, eConsole))
+        let device = if let Some(id) = device_id.filter(|s| !s.is_empty()) {
+            let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+            unsafe { enumerator.GetDevice(PCWSTR(wide.as_ptr())) }.or_else(|_| unsafe {
+                enumerator
+                    .GetDefaultAudioEndpoint(flow, eCommunications)
+                    .or_else(|_| enumerator.GetDefaultAudioEndpoint(flow, eConsole))
+            })
+        } else {
+            unsafe {
+                enumerator
+                    .GetDefaultAudioEndpoint(flow, eCommunications)
+                    .or_else(|_| enumerator.GetDefaultAudioEndpoint(flow, eConsole))
+            }
         }
-        .map_err(|e| format!("dispositivo de áudio padrão indisponível: {}", e.message()))?;
+        .map_err(|e| format!("dispositivo de áudio indisponível: {}", e.message()))?;
         unsafe { device.Activate(CLSCTX_ALL, None) }
             .map_err(|e| format!("IAudioClient::Activate: {}", e.message()))
     }
@@ -544,14 +734,15 @@ mod wasapi {
     }
 
     impl WasapiInput {
-        pub fn open() -> Result<Self, String> {
+        pub fn open(device_id: Option<&str>) -> Result<Self, String> {
             let stop = Arc::new(AtomicBool::new(false));
             let stop_t = stop.clone();
+            let dev_owned = device_id.map(str::to_owned);
             let (frame_tx, frame_rx) = mpsc::sync_channel::<[f32; FRAME_SAMPLES]>(8);
             let (ready_tx, ready_rx) = mpsc::channel();
             let thread = std::thread::Builder::new()
                 .name("cpx-wasapi-mic".to_owned())
-                .spawn(move || run_capture_mono(stop_t, frame_tx, ready_tx))
+                .spawn(move || run_capture_mono(dev_owned, stop_t, frame_tx, ready_tx))
                 .map_err(|e| format!("thread WASAPI mic: {e}"))?;
             match ready_rx.recv_timeout(Duration::from_secs(3)) {
                 Ok(Ok(())) => Ok(Self {
@@ -599,12 +790,13 @@ mod wasapi {
     }
 
     fn run_capture_mono(
+        device_id: Option<String>,
         stop: Arc<AtomicBool>,
         tx: SyncSender<[f32; FRAME_SAMPLES]>,
         ready: Sender<Result<(), String>>,
     ) {
         let _com = ComGuard(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
-        let client = match open_default_client(eCapture) {
+        let client = match open_client(eCapture, device_id.as_deref()) {
             Ok(c) => c,
             Err(e) => {
                 let _ = ready.send(Err(e));
@@ -701,14 +893,15 @@ mod wasapi {
     }
 
     impl WasapiOutput {
-        pub fn open() -> Result<Self, String> {
+        pub fn open(device_id: Option<&str>) -> Result<Self, String> {
             let stop = Arc::new(AtomicBool::new(false));
             let stop_t = stop.clone();
+            let dev_owned = device_id.map(str::to_owned);
             let (frame_tx, frame_rx) = mpsc::sync_channel::<[f32; FRAME_SAMPLES * 2]>(6);
             let (ready_tx, ready_rx) = mpsc::channel();
             let thread = std::thread::Builder::new()
                 .name("cpx-wasapi-out".to_owned())
-                .spawn(move || run_render_stereo(stop_t, frame_rx, ready_tx))
+                .spawn(move || run_render_stereo(dev_owned, stop_t, frame_rx, ready_tx))
                 .map_err(|e| format!("thread WASAPI saída: {e}"))?;
             match ready_rx.recv_timeout(Duration::from_secs(3)) {
                 Ok(Ok(())) => Ok(Self {
@@ -753,12 +946,13 @@ mod wasapi {
     }
 
     fn run_render_stereo(
+        device_id: Option<String>,
         stop: Arc<AtomicBool>,
         rx: Receiver<[f32; FRAME_SAMPLES * 2]>,
         ready: Sender<Result<(), String>>,
     ) {
         let _com = ComGuard(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok());
-        let client = match open_default_client(eRender) {
+        let client = match open_client(eRender, device_id.as_deref()) {
             Ok(c) => c,
             Err(e) => {
                 let _ = ready.send(Err(e));
@@ -921,7 +1115,7 @@ mod wasapi {
         // Prefer kernel-isolated Process Loopback (Windows 10 2004+ / Windows 11);
         // fall back to standard default render loopback on older Windows builds.
         let client =
-            match activate_process_loopback(target_pid).or_else(|_| open_default_client(eRender)) {
+            match activate_process_loopback(target_pid).or_else(|_| open_client(eRender, None)) {
                 Ok(c) => c,
                 Err(e) => {
                     let _ = ready.send(Err(e));

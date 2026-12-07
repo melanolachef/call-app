@@ -9,6 +9,7 @@
 mod auth;
 mod capture;
 mod clipboard;
+mod desktop_shell;
 mod engine;
 mod hotkeys;
 mod notify;
@@ -72,6 +73,14 @@ fn apply_appearance_to_ui(ui: &MainWindow, theme: &str, accent: &str) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let cli_deep_link = desktop_shell::extract_cli_deep_link();
+    let Some(_single_instance) =
+        desktop_shell::SingleInstanceGuard::acquire_or_forward(cli_deep_link.as_deref())
+    else {
+        return Ok(());
+    };
+    desktop_shell::register_deep_link_protocol();
+
     let config_path = default_config_path();
     let mut cfg = AppConfig::load(&config_path);
     if let Ok(url) = std::env::var("CPX_URL") {
@@ -107,6 +116,8 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_ptt_key(SharedString::from(&cfg.voice.ptt_key));
     ui.set_mute_shortcut(SharedString::from(&cfg.voice.mute_shortcut));
     ui.set_deafen_shortcut(SharedString::from(&cfg.voice.deafen_shortcut));
+    ui.set_selected_input_device(SharedString::from(&cfg.voice.input_device));
+    ui.set_selected_output_device(SharedString::from(&cfg.voice.output_device));
     apply_appearance_to_ui(&ui, &cfg.theme, &cfg.accent);
 
     let engine = start_engine(ui.as_weak(), cfg);
@@ -392,8 +403,84 @@ fn main() -> Result<(), slint::PlatformError> {
         );
     }
 
-    // Optional CLI auto-join: `cpx-app <room-id>`
-    if let Some(room_arg) = std::env::args().nth(1) {
+    // Audio device selection
+    {
+        let eng = engine.clone();
+        ui.on_refresh_audio_devices(move || {
+            eng.send(AppCommand::RefreshAudioDevices);
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_select_input_device(move |id| {
+            eng.send(AppCommand::SelectInputDevice(id.to_string()));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_select_output_device(move |id| {
+            eng.send(AppCommand::SelectOutputDevice(id.to_string()));
+        });
+    }
+
+    // System tray & secondary-instance deep-link handoff (Windows)
+    let tray = {
+        let eng = engine.clone();
+        let weak = ui.as_weak();
+        desktop_shell::TrayService::start(move |ev| match ev {
+            desktop_shell::TrayEvent::ShowWindow => {
+                let ui_c = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = ui_c.upgrade() {
+                        w.window().set_minimized(false);
+                        let _ = w.show();
+                    }
+                });
+            }
+            desktop_shell::TrayEvent::ToggleMute => eng.send(AppCommand::ToggleMute),
+            desktop_shell::TrayEvent::LeaveRoom => eng.send(AppCommand::LeaveRoom),
+            desktop_shell::TrayEvent::OpenDeepLink(target) => {
+                let ui_c = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = ui_c.upgrade() {
+                        w.window().set_minimized(false);
+                        let _ = w.show();
+                    }
+                });
+                eng.send(AppCommand::JoinInvite(target));
+            }
+            desktop_shell::TrayEvent::Quit => {
+                eng.send(AppCommand::Shutdown);
+                let _ = slint::quit_event_loop();
+            }
+        })
+    };
+    tray.set_tooltip("CPX Call");
+
+    // On Windows, closing the window while inside a call minimizes to the
+    // system tray instead of dropping the voice session (Discord-style).
+    #[cfg(windows)]
+    {
+        let weak = ui.as_weak();
+        ui.window().on_close_requested(move || {
+            if let Some(w) = weak.upgrade() {
+                if w.get_in_room() {
+                    let _ = w.hide();
+                    notify::send_notification(
+                        "CPX Call",
+                        "O app continua na bandeja do sistema enquanto você está em call.",
+                    );
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+
+    // Optional CLI deep link (`cpxcall://...`) or direct room ID (`cpx-app <room-id>`)
+    if let Some(target) = cli_deep_link {
+        engine.send(AppCommand::JoinInvite(target));
+    } else if let Some(room_arg) = std::env::args().nth(1) {
         engine.send(AppCommand::JoinRoom(room_arg));
     }
 

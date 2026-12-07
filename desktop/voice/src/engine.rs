@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::codec::{OpusStereoDecoder, OpusVoiceDecoder, OpusVoiceEncoder};
-use crate::io::{open_default_input, open_default_output};
+use crate::io::{open_input_device, open_output_device};
 use crate::jitter::{JitterBuffer, PlayoutAction, FRAME_RTP_TICKS, FRAME_SAMPLES};
 use crate::mixer::{AudioMixer, SoundpadMixer, Vad};
 use crate::noise::{NoiseMode, VoiceProcessor};
@@ -84,17 +84,29 @@ impl VoiceEngine {
         master_volume: f32,
         on_event: impl Fn(VoiceEvent) + Send + Sync + 'static,
     ) -> Result<Self, String> {
+        Self::start_with_devices(noise_mode, master_volume, None, None, on_event)
+    }
+
+    pub fn start_with_devices(
+        noise_mode: NoiseMode,
+        master_volume: f32,
+        input_device: Option<&str>,
+        output_device: Option<&str>,
+        on_event: impl Fn(VoiceEvent) + Send + Sync + 'static,
+    ) -> Result<Self, String> {
         let on_event = Arc::new(on_event);
         let running = Arc::new(AtomicBool::new(true));
         let (cap_tx, cap_rx) = mpsc::channel();
         let (play_tx, play_rx) = mpsc::channel();
+        let in_dev = input_device.map(str::to_owned);
+        let out_dev = output_device.map(str::to_owned);
 
         let cap_thread = {
             let cb = on_event.clone();
             let flag = running.clone();
             std::thread::Builder::new()
                 .name("cpx-voice-in".to_owned())
-                .spawn(move || run_capture(noise_mode, cap_rx, flag, cb))
+                .spawn(move || run_capture(noise_mode, in_dev, cap_rx, flag, cb))
                 .map_err(|e| format!("thread de captura de voz: {e}"))?
         };
         let play_thread = {
@@ -102,7 +114,7 @@ impl VoiceEngine {
             let flag = running.clone();
             std::thread::Builder::new()
                 .name("cpx-voice-out".to_owned())
-                .spawn(move || run_playback(master_volume, play_rx, flag, cb))
+                .spawn(move || run_playback(master_volume, out_dev, play_rx, flag, cb))
                 .map_err(|e| format!("thread de saída de voz: {e}"))?
         };
 
@@ -212,11 +224,12 @@ impl Drop for VoiceEngine {
 
 fn run_capture(
     noise_mode: NoiseMode,
+    input_device: Option<String>,
     rx: Receiver<CaptureCmd>,
     running: Arc<AtomicBool>,
     on_event: Arc<dyn Fn(VoiceEvent) + Send + Sync>,
 ) {
-    let Ok(mut input) = open_default_input() else {
+    let Ok(mut input) = open_input_device(input_device.as_deref()) else {
         return;
     };
     let Ok(mut encoder) = OpusVoiceEncoder::new() else {
@@ -306,11 +319,12 @@ fn apply_gate_ramp(pcm: &mut [f32], current_gain: f32, open: bool) -> f32 {
 
 fn run_playback(
     master_volume: f32,
+    output_device: Option<String>,
     rx: Receiver<PlaybackCmd>,
     running: Arc<AtomicBool>,
     on_event: Arc<dyn Fn(VoiceEvent) + Send + Sync>,
 ) {
-    let Ok(mut output) = open_default_output() else {
+    let Ok(mut output) = open_output_device(output_device.as_deref()) else {
         return;
     };
     let mut mixer = AudioMixer::new();

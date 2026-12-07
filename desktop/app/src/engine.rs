@@ -17,8 +17,8 @@ use cpx_rtc::{
     NativeRecvEvent, ShareConfig, ShareSession, SignalEvent, TrackKind, TurnServer, VideoCodec,
 };
 use cpx_voice::{
-    open_system_audio_monitor_for_pid, synth_tone, NoiseMode, OpusStereoEncoder, VoiceEngine,
-    VoiceEvent, FRAME_RTP_TICKS, FRAME_SAMPLES,
+    list_input_devices, list_output_devices, open_system_audio_monitor_for_pid, synth_tone,
+    NoiseMode, OpusStereoEncoder, VoiceEngine, VoiceEvent, FRAME_RTP_TICKS, FRAME_SAMPLES,
 };
 use serde_json::{json, Value};
 use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel, Weak};
@@ -32,8 +32,8 @@ use crate::hotkeys::{HotkeyConfig, HotkeyEvent, HotkeyService};
 use crate::notify::send_notification;
 use crate::video::{render_status_frame, PortableH264Encoder, RgbFrame, VideoDecoder};
 use crate::{
-    CaptureSourceItem, ChatItem, FriendItem, GroupChannelItem, GroupItem, GroupRoomItem,
-    LiveScreenItem, MainWindow, PeerItem, PendingRequestItem, SavedRoomItem,
+    AudioDeviceItem, CaptureSourceItem, ChatItem, FriendItem, GroupChannelItem, GroupItem,
+    GroupRoomItem, LiveScreenItem, MainWindow, PeerItem, PendingRequestItem, SavedRoomItem,
 };
 
 const TOAST_TTL: Duration = Duration::from_millis(3500);
@@ -116,6 +116,9 @@ pub enum AppCommand {
         label: String,
     },
     SaveSettings(Box<SettingsUpdate>),
+    RefreshAudioDevices,
+    SelectInputDevice(String),
+    SelectOutputDevice(String),
     Shutdown,
 }
 
@@ -282,6 +285,7 @@ fn run_engine(
     };
 
     refresh_lobby_and_groups(&ui, &mut state);
+    refresh_audio_devices_ui(&ui, &state.config);
 
     loop {
         while let Ok(cmd) = rx.try_recv() {
@@ -323,6 +327,7 @@ fn run_engine(
         {
             state.last_lobby_poll = Instant::now();
             refresh_lobby_and_groups(&ui, &mut state);
+            refresh_audio_devices_ui(&ui, &state.config);
         }
 
         let mut turned_away_reason: Option<String> = None;
@@ -345,6 +350,7 @@ fn run_engine(
             state.room = None;
             close_room_ui(&ui, &reason_msg);
             refresh_lobby_and_groups(&ui, &mut state);
+            refresh_audio_devices_ui(&ui, &state.config);
         }
 
         let wait = if state.room.is_some() {
@@ -1110,8 +1116,108 @@ fn handle_command(
                 );
             }
         }
+        AppCommand::RefreshAudioDevices => {
+            refresh_audio_devices_ui(ui, &state.config);
+            show_toast(
+                ui,
+                &mut state.toast_expires,
+                "Lista de microfones e saídas atualizada.",
+            );
+        }
+        AppCommand::SelectInputDevice(id) => {
+            state.config.voice.input_device = id.clone();
+            let _ = state.config.save(&default_config_path());
+            if let Some(r) = state.room.as_mut() {
+                if r.voice_joined {
+                    restart_voice_preserving_state(r, &state.config);
+                }
+            }
+            let label = if id.is_empty() {
+                "Microfone: Padrão do sistema".to_owned()
+            } else {
+                let name = list_input_devices()
+                    .into_iter()
+                    .find(|d| d.id == id)
+                    .map(|d| d.name)
+                    .unwrap_or_else(|| "dispositivo selecionado".to_owned());
+                format!("Microfone: {name}")
+            };
+            show_toast(ui, &mut state.toast_expires, &label);
+        }
+        AppCommand::SelectOutputDevice(id) => {
+            state.config.voice.output_device = id.clone();
+            let _ = state.config.save(&default_config_path());
+            if let Some(r) = state.room.as_mut() {
+                if r.voice_joined {
+                    restart_voice_preserving_state(r, &state.config);
+                }
+            }
+            let label = if id.is_empty() {
+                "Saída de áudio: Padrão do sistema".to_owned()
+            } else {
+                let name = list_output_devices()
+                    .into_iter()
+                    .find(|d| d.id == id)
+                    .map(|d| d.name)
+                    .unwrap_or_else(|| "dispositivo selecionado".to_owned());
+                format!("Saída de áudio: {name}")
+            };
+            show_toast(ui, &mut state.toast_expires, &label);
+        }
     }
     true
+}
+
+fn refresh_audio_devices_ui(ui: &Weak<MainWindow>, config: &AppConfig) {
+    let mut inputs = vec![AudioDeviceItem {
+        id: SharedString::new(),
+        name: SharedString::from("Padrão do sistema"),
+    }];
+    for d in list_input_devices() {
+        inputs.push(AudioDeviceItem {
+            id: SharedString::from(d.id),
+            name: SharedString::from(d.name),
+        });
+    }
+    let mut outputs = vec![AudioDeviceItem {
+        id: SharedString::new(),
+        name: SharedString::from("Padrão do sistema"),
+    }];
+    for d in list_output_devices() {
+        outputs.push(AudioDeviceItem {
+            id: SharedString::from(d.id),
+            name: SharedString::from(d.name),
+        });
+    }
+    let sel_in = SharedString::from(&config.voice.input_device);
+    let sel_out = SharedString::from(&config.voice.output_device);
+    let ui_c = ui.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(w) = ui_c.upgrade() {
+            w.set_input_devices(ModelRc::new(VecModel::from(inputs)));
+            w.set_output_devices(ModelRc::new(VecModel::from(outputs)));
+            w.set_selected_input_device(sel_in);
+            w.set_selected_output_device(sel_out);
+        }
+    });
+}
+
+fn restart_voice_preserving_state(room: &mut ActiveRoom, config: &AppConfig) {
+    let was_muted = room.voice_muted;
+    let was_deafened = room.voice_deafened;
+    room.voice = None;
+    room.voice_rx = None;
+    start_voice(room, config);
+    if let Some(v) = room.voice.as_ref() {
+        room.voice_muted = was_muted;
+        room.voice_deafened = was_deafened;
+        v.set_muted(was_muted);
+        v.set_deafened(was_deafened);
+        room.client.set_voice(VoiceState {
+            joined: true,
+            muted: was_muted || was_deafened,
+        });
+    }
 }
 
 fn open_room(config: &AppConfig, room_id: &str, owner_key: String) -> Result<ActiveRoom, String> {
@@ -1166,9 +1272,11 @@ fn open_room(config: &AppConfig, room_id: &str, owner_key: String) -> Result<Act
 
 fn start_voice(room: &mut ActiveRoom, config: &AppConfig) {
     let (vtx, vrx) = mpsc::channel();
-    match VoiceEngine::start(
+    match VoiceEngine::start_with_devices(
         parse_noise(&config.voice.noise_suppression),
         config.voice.volume,
+        Some(&config.voice.input_device),
+        Some(&config.voice.output_device),
         move |ev| {
             let _ = vtx.send(ev);
         },
@@ -2093,12 +2201,13 @@ fn decode_and_show(room: &mut ActiveRoom, annex_b: &[u8], ui: &Weak<MainWindow>)
     let Some(RgbFrame { width, height, rgb }) = dec.decode(annex_b) else {
         return false;
     };
+    let backend = dec.backend_name();
     room.frame_counter += 1;
     let mut stats_updated = false;
     let elapsed = room.fps_window_start.elapsed();
     if elapsed >= Duration::from_secs(1) {
         let fps = (room.frame_counter as f64 / elapsed.as_secs_f64()).round() as u32;
-        room.last_video_stats = format!("{height}p · {fps} fps · H.264");
+        room.last_video_stats = format!("{height}p · {fps} fps · {backend}");
         room.frame_counter = 0;
         room.fps_window_start = Instant::now();
         stats_updated = true;
