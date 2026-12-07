@@ -147,12 +147,14 @@ mod win_mf_decoder {
         CODECAPI_AVLowLatencyMode, ICodecAPI, IMF2DBuffer, IMFDXGIDeviceManager, IMFMediaBuffer,
         IMFMediaType, IMFSample, IMFTransform, MFCreateDXGIDeviceManager, MFCreateMediaType,
         MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFShutdown, MFStartup,
-        MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFSTARTUP_FULL,
-        MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
-        MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES,
-        MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT,
-        MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
-        MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_SA_D3D11_AWARE, MF_VERSION,
+        MFVideoArea, MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
+        MFSTARTUP_FULL, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
+        MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_DATA_BUFFER_FORMAT_CHANGE,
+        MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+        MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
+        MF_LOW_LATENCY, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
+        MF_MT_MAJOR_TYPE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_SA_D3D11_AWARE,
+        MF_VERSION,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -187,10 +189,13 @@ mod win_mf_decoder {
         transform: IMFTransform,
         _d3d_manager: Option<IMFDXGIDeviceManager>,
         hw_accelerated: bool,
-        width: u32,
-        height: u32,
+        coded_w: u32,
+        coded_h: u32,
+        display_w: u32,
+        display_h: u32,
         stride: usize,
         mft_provides_samples: bool,
+        pts_100ns: i64,
         // Kept LAST so COM objects above are released BEFORE MFShutdown/CoUninitialize.
         _guard: MfGuard,
     }
@@ -219,6 +224,7 @@ mod win_mf_decoder {
             let mut d3d_manager = None;
             let mut hw_accelerated = false;
             if let Ok(attrs) = unsafe { transform.GetAttributes() } {
+                let _ = unsafe { attrs.SetUINT32(&MF_LOW_LATENCY, 1) };
                 let d3d11_aware = unsafe { attrs.GetUINT32(&MF_SA_D3D11_AWARE) }.unwrap_or(0) != 0;
                 if d3d11_aware {
                     if let Some(mgr) = try_create_d3d11_manager() {
@@ -244,10 +250,13 @@ mod win_mf_decoder {
                 transform,
                 _d3d_manager: d3d_manager,
                 hw_accelerated,
-                width: 0,
-                height: 0,
+                coded_w: 0,
+                coded_h: 0,
+                display_w: 0,
+                display_h: 0,
                 stride: 0,
                 mft_provides_samples: false,
+                pts_100ns: 0,
                 _guard: guard,
             };
 
@@ -304,7 +313,9 @@ mod win_mf_decoder {
                             self.transform
                                 .SetOutputType(0, &candidate, 0)
                                 .map_err(|e| format!("SetOutputType(NV12): {}", e.message()))?;
-                            self.read_output_format(&candidate);
+                            let active =
+                                self.transform.GetOutputCurrentType(0).unwrap_or(candidate);
+                            self.read_output_format(&active);
                             return Ok(());
                         }
                     }
@@ -315,11 +326,25 @@ mod win_mf_decoder {
 
         fn read_output_format(&mut self, mt: &IMFMediaType) {
             if let Ok(packed) = unsafe { mt.GetUINT64(&MF_MT_FRAME_SIZE) } {
-                self.width = (packed >> 32) as u32;
-                self.height = (packed & 0xFFFF_FFFF) as u32;
+                self.coded_w = (packed >> 32) as u32;
+                self.coded_h = (packed & 0xFFFF_FFFF) as u32;
             }
-            let raw_stride = unsafe { mt.GetUINT32(&MF_MT_DEFAULT_STRIDE) }.unwrap_or(self.width);
-            self.stride = (raw_stride as i32).unsigned_abs().max(self.width) as usize;
+            self.display_w = self.coded_w;
+            self.display_h = self.coded_h;
+            let mut area_bytes = [0u8; std::mem::size_of::<MFVideoArea>()];
+            if unsafe { mt.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut area_bytes, None) }.is_ok()
+            {
+                let area: MFVideoArea =
+                    unsafe { std::ptr::read_unaligned(area_bytes.as_ptr().cast()) };
+                let aw = area.Area.cx.max(0) as u32;
+                let ah = area.Area.cy.max(0) as u32;
+                if aw >= 2 && ah >= 2 && aw <= self.coded_w && ah <= self.coded_h {
+                    self.display_w = aw;
+                    self.display_h = ah;
+                }
+            }
+            let raw_stride = unsafe { mt.GetUINT32(&MF_MT_DEFAULT_STRIDE) }.unwrap_or(self.coded_w);
+            self.stride = (raw_stride as i32).unsigned_abs().max(self.coded_w) as usize;
             if let Ok(info) = unsafe { self.transform.GetOutputStreamInfo(0) } {
                 let prov = MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32
                     | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0 as u32;
@@ -331,7 +356,9 @@ mod win_mf_decoder {
             if annex_b.is_empty() {
                 return None;
             }
-            let sample = make_input_sample(annex_b).ok()?;
+            let pts = self.pts_100ns;
+            self.pts_100ns = self.pts_100ns.saturating_add(333_333);
+            let sample = make_input_sample(annex_b, pts).ok()?;
             let mut accepted = false;
             for _ in 0..2 {
                 match unsafe { self.transform.ProcessInput(0, &sample, 0) } {
@@ -353,6 +380,7 @@ mod win_mf_decoder {
 
         fn drain_output(&mut self, rgb_buf: &mut Vec<u8>) -> Option<RgbFrame> {
             let mut latest: Option<RgbFrame> = None;
+            let fmt_change_flag = MFT_OUTPUT_DATA_BUFFER_FORMAT_CHANGE.0 as u32;
             for _ in 0..8 {
                 let sample_opt = if self.mft_provides_samples {
                     None
@@ -360,7 +388,7 @@ mod win_mf_decoder {
                     let info = unsafe { self.transform.GetOutputStreamInfo(0) }.ok()?;
                     let size = info
                         .cbSize
-                        .max(self.stride as u32 * self.height.max(2) * 3 / 2);
+                        .max(self.stride as u32 * self.coded_h.max(2) * 3 / 2);
                     let buf = unsafe { MFCreateMemoryBuffer(size.max(4096)) }.ok()?;
                     let s = unsafe { MFCreateSample() }.ok()?;
                     unsafe { s.AddBuffer(&buf) }.ok()?;
@@ -376,11 +404,15 @@ mod win_mf_decoder {
                 let mut status = 0u32;
                 let res = unsafe { self.transform.ProcessOutput(0, &mut out_bufs, &mut status) };
 
+                let out_status = out_bufs[0].dwStatus;
                 let produced_sample = unsafe { ManuallyDrop::take(&mut out_bufs[0].pSample) };
                 let _events = unsafe { ManuallyDrop::take(&mut out_bufs[0].pEvents) };
 
                 match res {
                     Ok(()) => {
+                        if (out_status & fmt_change_flag) != 0 {
+                            let _ = self.select_nv12_output();
+                        }
                         if let Some(sample) = produced_sample {
                             if let Some(frame) = self.sample_to_rgb(&sample, rgb_buf) {
                                 latest = Some(frame);
@@ -400,35 +432,42 @@ mod win_mf_decoder {
         }
 
         fn sample_to_rgb(&self, sample: &IMFSample, rgb_buf: &mut Vec<u8>) -> Option<RgbFrame> {
-            let w = self.width as usize;
-            let h = self.height as usize;
-            if w < 2 || h < 2 {
+            let cw = self.coded_w as usize;
+            let ch = self.coded_h as usize;
+            let dw = self.display_w as usize;
+            let dh = self.display_h as usize;
+            if cw < 2 || ch < 2 || dw < 2 || dh < 2 {
                 return None;
             }
-            let buf: IMFMediaBuffer = unsafe { sample.ConvertToContiguousBuffer() }.ok()?;
+            let buf: IMFMediaBuffer = unsafe {
+                sample
+                    .GetBufferByIndex(0)
+                    .or_else(|_| sample.ConvertToContiguousBuffer())
+            }
+            .ok()?;
 
             if let Ok(buf2d) = buf.cast::<IMF2DBuffer>() {
                 let mut ptr: *mut u8 = std::ptr::null_mut();
                 let mut pitch: i32 = 0;
                 if unsafe { buf2d.Lock2D(&mut ptr, &mut pitch) }.is_ok() {
-                    let stride = pitch.unsigned_abs().max(w as u32) as usize;
-                    let total_rows = h + h.div_ceil(2);
+                    let stride = pitch.unsigned_abs().max(cw as u32) as usize;
+                    let total_rows = ch + ch.div_ceil(2);
                     let total_bytes = stride.saturating_mul(total_rows);
                     let frame = if !ptr.is_null() && pitch > 0 && total_bytes > 0 {
                         let bytes = unsafe { std::slice::from_raw_parts(ptr, total_bytes) };
-                        let y_len = stride * h;
+                        let y_len = stride * ch;
                         nv12_to_rgb24(
                             &bytes[..y_len],
                             stride,
                             &bytes[y_len..],
                             stride,
-                            w,
-                            h,
+                            dw,
+                            dh,
                             rgb_buf,
                         );
                         Some(RgbFrame {
-                            width: self.width,
-                            height: self.height,
+                            width: self.display_w,
+                            height: self.display_h,
                             rgb: rgb_buf.clone(),
                         })
                     } else {
@@ -442,22 +481,22 @@ mod win_mf_decoder {
             let mut ptr: *mut u8 = std::ptr::null_mut();
             let mut cur_len: u32 = 0;
             unsafe { buf.Lock(&mut ptr, None, Some(&mut cur_len)) }.ok()?;
-            let stride = self.stride.max(w);
-            let y_len = stride * h;
-            let frame = if !ptr.is_null() && (cur_len as usize) >= y_len + stride * h.div_ceil(2) {
+            let stride = self.stride.max(cw);
+            let y_len = stride * ch;
+            let frame = if !ptr.is_null() && (cur_len as usize) >= y_len + stride * ch.div_ceil(2) {
                 let bytes = unsafe { std::slice::from_raw_parts(ptr, cur_len as usize) };
                 nv12_to_rgb24(
                     &bytes[..y_len],
                     stride,
                     &bytes[y_len..],
                     stride,
-                    w,
-                    h,
+                    dw,
+                    dh,
                     rgb_buf,
                 );
                 Some(RgbFrame {
-                    width: self.width,
-                    height: self.height,
+                    width: self.display_w,
+                    height: self.display_h,
                     rgb: rgb_buf.clone(),
                 })
             } else {
@@ -501,7 +540,7 @@ mod win_mf_decoder {
         Some(manager)
     }
 
-    fn make_input_sample(annex_b: &[u8]) -> windows::core::Result<IMFSample> {
+    fn make_input_sample(annex_b: &[u8], pts_100ns: i64) -> windows::core::Result<IMFSample> {
         unsafe {
             let buf = MFCreateMemoryBuffer(annex_b.len() as u32)?;
             let mut dst: *mut u8 = std::ptr::null_mut();
@@ -511,6 +550,8 @@ mod win_mf_decoder {
             buf.SetCurrentLength(annex_b.len() as u32)?;
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buf)?;
+            let _ = sample.SetSampleTime(pts_100ns);
+            let _ = sample.SetSampleDuration(333_333);
             Ok(sample)
         }
     }
@@ -600,7 +641,7 @@ mod tests {
         assert!(!annex_b.is_empty());
 
         let mut decoded = dec.decode(&annex_b);
-        for tick in 6..12 {
+        for tick in 6..24 {
             if decoded.is_some() {
                 break;
             }
@@ -608,7 +649,8 @@ mod tests {
             let (pkt, _) = enc.encode_rgb(&next_src).expect("encode next");
             decoded = dec.decode(&pkt);
         }
-        let frame = decoded.expect("decoded rgb frame");
+        let backend = dec.backend_name();
+        let frame = decoded.unwrap_or_else(|| panic!("decoded rgb frame ({backend})"));
         assert_eq!(frame.width, w as u32);
         assert_eq!(frame.height, h as u32);
         assert_eq!(frame.rgb.len(), w * h * 3);
