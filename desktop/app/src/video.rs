@@ -251,9 +251,7 @@ mod win_mf_decoder {
                 _guard: guard,
             };
 
-            if let Err(e) = dec.configure_types() {
-                return Err(e);
-            }
+            dec.configure_types()?;
 
             let _ = unsafe {
                 dec.transform
