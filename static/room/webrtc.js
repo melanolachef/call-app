@@ -64,9 +64,10 @@ function createPeer(id, initiator) {
     transceiver: null, audioTransceiver: null, voiceTransceiver: null,
     camTransceiver: null, camOn: false, camWantsMe: false, iWantCam: false, camVideo: buildCamVideo(),
     voiceIn: false, voiceMuted: false, voiceAudio: null, voiceAnalyser: null, speaking: false,
-    sharing: false, hasAudio: false, iWatch: false, watchesMe: false,
+    sharing: false, hasAudio: false, shareAudioIsolated: true, iWatch: false, watchesMe: false,
     announced: initiator, // people already here when we joined don't get an "entrou" line
     hwH264: false,
+    hwCodecs: { h264: false, vp9: false, av1: false },
     pendingCandidates: [],
     pendingNativeCandidates: [],
     holdingLocalCandidates: false,
@@ -102,6 +103,7 @@ function createPeer(id, initiator) {
       peer.autoRetries = 0;
       tuneSender(peer);
       tuneCamSender(peer);
+      if (typeof tuneVoiceSender === 'function') tuneVoiceSender(peer);
     } else if (state === 'failed') {
       clearAutoRetry(peer);
       peer.retrying = false;
@@ -150,37 +152,58 @@ function createPeer(id, initiator) {
 }
 
 // Codec choice. A sender uses the first codec of the *other* side's list, so
-// each side orders its list by what the remote can encode well:
-// - H.264 first only if the remote encodes it on the GPU (NVENC, AMF,
-//   QuickSync: barely touches a running game) and we are not Firefox, whose
-//   H.264 needs a separately downloaded plugin that may be missing.
-// - Otherwise VP8 first: it works everywhere, and software H.264 is no lighter.
+// each side orders its list by what the remote can encode on the GPU:
+// 1. Hardware H.264 (NVENC, AMF, QuickSync) — except Firefox, whose OpenH264
+//    plugin may be missing.
+// 2. Hardware VP9 (great sharpness at 1080p/1440p, works on Firefox too).
+// 3. Hardware AV1 (best compression on modern GPUs).
+// 4. VP8 fallback (lightweight on CPUs without hardware encode), then SW VP9/H.264/AV1.
+// Auxiliary codecs (rtx/red/ulpfec) stay at the end as required by WebRTC.
 const isFirefox = /firefox/i.test(navigator.userAgent);
-let hwH264 = false; // sent to the others with our profile
-const hwH264Ready = detectHwH264();
+let hwH264 = false; // kept for backward compatibility with older peers
+let hwCodecs = { h264: false, vp9: false, av1: false };
+const hwCodecsReady = detectHwCodecs();
 
-async function detectHwH264() {
-  if (isFirefox || !navigator.mediaCapabilities?.encodingInfo) return false;
+async function probeHwCodec(contentType) {
+  if (!navigator.mediaCapabilities?.encodingInfo) return false;
   try {
     const info = await navigator.mediaCapabilities.encodingInfo({
       type: 'webrtc',
-      video: { contentType: 'video/H264', width: 1920, height: 1080, bitrate: 2_500_000, framerate: 30 },
+      video: { contentType, width: 1920, height: 1080, bitrate: 4_000_000, framerate: 60 },
     });
-    return info.supported && info.powerEfficient;
+    return !!(info.supported && info.powerEfficient);
   } catch {
     return false;
   }
+}
+
+async function detectHwCodecs() {
+  const [h264, vp9, av1] = await Promise.all([
+    isFirefox ? false : probeHwCodec('video/H264'),
+    probeHwCodec('video/VP9'),
+    probeHwCodec('video/AV1'),
+  ]);
+  return { h264, vp9, av1 };
 }
 
 function preferCodecs(transceiver, peer) {
   const codecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs;
   if (!transceiver.setCodecPreferences || !codecs) return;
   const mime = (c) => c.mimeType.toLowerCase();
-  const wantH264 = peer.hwH264 && !isFirefox && codecs.some((c) => mime(c) === 'video/h264');
+  const has = (m) => codecs.some((c) => mime(c) === m);
+  const hw = peer.hwCodecs ?? { h264: !!peer.hwH264, vp9: false, av1: false };
+  const wantH264 = hw.h264 && !isFirefox && has('video/h264');
+  const wantVp9Hw = hw.vp9 && has('video/vp9');
+  const wantAv1Hw = hw.av1 && has('video/av1');
+  const isAux = (m) => m === 'video/rtx' || m === 'video/red' || m === 'video/ulpfec' || m === 'video/flexfec-03';
   const rank = (c) => {
-    if (mime(c) === 'video/h264') return wantH264 ? 0 : 2;
-    if (mime(c) === 'video/vp8') return wantH264 ? 1 : 0;
-    return 1; // VP9/AV1 (CPU-heavy) after VP8; rtx/red/ulpfec ride along
+    const m = mime(c);
+    if (isAux(m)) return 99;
+    if (m === 'video/h264') return wantH264 ? 0 : 5;
+    if (m === 'video/vp9') return wantVp9Hw ? 1 : 4;
+    if (m === 'video/av1') return wantAv1Hw ? 2 : 6;
+    if (m === 'video/vp8') return 3;
+    return 7;
   };
   try {
     transceiver.setCodecPreferences([...codecs].sort((a, b) => rank(a) - rank(b)));
@@ -189,15 +212,30 @@ function preferCodecs(transceiver, peer) {
   }
 }
 
+// On phones, WebRTC's default ~15 ms audio jitter buffer underruns on Wi-Fi/4G
+// jitter (especially while decoding live video), causing crackling/popping.
+// Raising jitterBufferTarget / playoutDelayHint to 80–120 ms absorbs jitter.
+function tuneAudioReceiver(receiver, targetMs) {
+  if (!receiver || typeof isMobileAudio !== 'function' || !isMobileAudio()) return;
+  try {
+    if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = targetMs;
+    if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = targetMs / 1000;
+  } catch { /* unsupported browser */ }
+}
+
 function attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver, camTransceiver) {
   peer.transceiver = transceiver;
   peer.audioTransceiver = audioTransceiver ?? null;
   peer.voiceTransceiver = voiceTransceiver ?? null;
+  if (audioTransceiver) tuneAudioReceiver(audioTransceiver.receiver, 120);
   if (voiceTransceiver) {
+    tuneAudioReceiver(voiceTransceiver.receiver, 80);
     // Voices play through one hidden <audio> per person (Chrome also needs the
     // element playing for Web Audio to see a remote stream). Start muted without
     // autoplay so people outside voice never trigger mobile audio playback.
     peer.voiceAudio ??= document.body.appendChild(el('audio'));
+    peer.voiceAudio.playsInline = true;
+    peer.voiceAudio.setAttribute('playsinline', '');
     peer.voiceAudio.muted = true;
     peer.voiceAudio.srcObject = new MediaStream([voiceTransceiver.receiver.track]);
     sendVoiceTo(peer);
@@ -213,7 +251,16 @@ function attachTransceiver(peer, transceiver, audioTransceiver, voiceTransceiver
 // Puts either the native H.264 video track (from the Windows app's str0m
 // connection) or the regular browser transceiver track into the peer's screen
 // <video>, always keeping the shared screen audio track attached.
+// On phones, don't keep live WebRTC MediaStreams attached to hidden unwatched
+// <video> elements — idle media pipelines starve mobile audio HAL buffers.
 function attachScreenStream(peer) {
+  if (!peer.iWatch && typeof isMobileAudio === 'function' && isMobileAudio()) {
+    if (peer.screen.video.srcObject) {
+      if (!peer.screen.video.paused) peer.screen.video.pause();
+      peer.screen.video.srcObject = null;
+    }
+    return;
+  }
   const video = peer.nativeVideo || peer.transceiver?.receiver.track || null;
   const audio = peer.nativeAudio || peer.audioTransceiver?.receiver.track || null;
   const tracks = [];
@@ -260,8 +307,10 @@ async function handleNativeSignal(peer, msg) {
     npc.ontrack = (e) => {
       if (peer.nativePc !== npc) return;
       if (e.track.kind === 'video') peer.nativeVideo = e.track;
-      else if (e.track.kind === 'audio') peer.nativeAudio = e.track;
-      else return;
+      else if (e.track.kind === 'audio') {
+        peer.nativeAudio = e.track;
+        tuneAudioReceiver(e.receiver, 120);
+      } else return;
       attachScreenStream(peer);
       refresh();
     };
@@ -344,6 +393,7 @@ async function handleSignal(peer, data) {
     const stopped = !data.sharing && peer.sharing;
     peer.sharing = !!data.sharing;
     peer.hasAudio = peer.sharing && !!data.audio;
+    peer.shareAudioIsolated = data.audioIsolated !== false;
     peer.shareInfo = peer.sharing ? cleanShareInfo(data) : null;
     if (!peer.sharing) {
       peer.iWatch = false; // a new share starts unwatched
@@ -411,39 +461,81 @@ async function handleSignal(peer, data) {
 }
 
 // We adjust every description we receive (it only changes what *we* send):
-// - Chrome sends mono Opus unless the other side says it plays stereo. Game
-//   and music audio deserve stereo and a higher bitrate. Only the first Opus
-//   section is touched: that's the screen's sound; voice (the next one) keeps
-//   Chrome's mono speech defaults.
+// - First m=audio section is the screen's sound: Chrome sends mono Opus unless
+//   the other side says it plays stereo, so we request stereo + 128 kbps + FEC.
+// - Second m=audio section is the voice channel: keep mono speech and enable
+//   in-band FEC + DTX so mobile 4G/Wi-Fi packet loss doesn't pop or crackle.
 // - Video starts from a low bandwidth guess, so the picture opened at 180p and
-//   took ~20s to sharpen. A 1.5 Mbps starting guess opens it sharp right away;
-//   if the real connection is worse, the estimate drops within seconds.
-const START_BITRATE_KBPS = 1500;
-function tuneDescription(description) {
-  let sdp = description.sdp ?? '';
-  const opus = [...sdp.matchAll(/a=rtpmap:(\d+) opus\/48000\/2/gi)].map((m) => m[1]);
-  for (const pt of opus) {
-    sdp = sdp.replace(new RegExp(`a=fmtp:${pt} ([^\r\n]*)`), (_, params) => {
-      const kept = params.split(';').filter((p) => p && !/^(stereo|sprop-stereo|maxaveragebitrate)=/.test(p));
-      return `a=fmtp:${pt} ${[...kept, 'stereo=1', 'sprop-stereo=1', 'maxaveragebitrate=128000'].join(';')}`;
+//   took ~20s to sharpen. A 2.5 Mbps starting guess opens it sharp right away
+//   (and drops within seconds on slower links), while x-google-max-bitrate lifts
+//   Chromium's internal ceiling so 1080p60 / 1440p60 can reach 8.5–12 Mbps.
+const START_BITRATE_KBPS = 2500;
+const MAX_BITRATE_KBPS = 14000;
+function tuneOpusSection(section, extraParams) {
+  const match = section.match(/a=rtpmap:(\d+) opus\/48000\/2/i);
+  if (!match) return section;
+  const pt = match[1];
+  const dropKeys = new Set(extraParams.map((p) => p.split('=')[0]));
+  const fmtpRe = new RegExp(`a=fmtp:${pt} ([^\r\n]*)`);
+  if (fmtpRe.test(section)) {
+    return section.replace(fmtpRe, (_, params) => {
+      const kept = params.split(';').filter((p) => p && !dropKeys.has(p.split('=')[0]));
+      return `a=fmtp:${pt} ${[...kept, ...extraParams].join(';')}`;
     });
   }
-  const video = [...sdp.matchAll(/a=rtpmap:(\d+) (VP8|VP9|H264|AV1)\/90000/gi)].map((m) => m[1]);
-  for (const pt of new Set(video)) {
-    const fmtp = new RegExp(`a=fmtp:${pt} ([^\r\n]*)`, 'g');
-    if (fmtp.test(sdp)) {
-      sdp = sdp.replace(fmtp, (line, params) => (params.includes('x-google-start-bitrate') ? line : `${line};x-google-start-bitrate=${START_BITRATE_KBPS}`));
-    } else {
-      sdp = sdp.replace(new RegExp(`(a=rtpmap:${pt} [^\r\n]*)`, 'g'), `$1\r\na=fmtp:${pt} x-google-start-bitrate=${START_BITRATE_KBPS}`);
+  return section.replace(
+    new RegExp(`(a=rtpmap:${pt} [^\r\n]*)`),
+    `$1\r\na=fmtp:${pt} ${extraParams.join(';')}`,
+  );
+}
+
+function tuneDescription(description) {
+  const raw = description.sdp ?? '';
+  const parts = raw.split(/(?=m=)/);
+  let audioIndex = 0;
+  for (let i = 0; i < parts.length; i++) {
+    let sec = parts[i];
+    if (sec.startsWith('m=audio ')) {
+      if (audioIndex === 0) {
+        sec = tuneOpusSection(sec, ['stereo=1', 'sprop-stereo=1', 'maxaveragebitrate=128000', 'useinbandfec=1']);
+      } else {
+        // Keep in-band FEC for mobile packet loss, but avoid DTX (usedtx=1),
+        // which cuts RTP between syllables and causes popping/chopping on phones.
+        sec = tuneOpusSection(sec, ['stereo=0', 'useinbandfec=1', 'maxaveragebitrate=48000']);
+      }
+      audioIndex++;
+    } else if (sec.startsWith('m=video ')) {
+      const video = [...sec.matchAll(/a=rtpmap:(\d+) (VP8|VP9|H264|AV1)\/90000/gi)].map((m) => m[1]);
+      for (const pt of new Set(video)) {
+        const extra = [];
+        const fmtp = new RegExp(`a=fmtp:${pt} ([^\r\n]*)`, 'g');
+        if (fmtp.test(sec)) {
+          sec = sec.replace(fmtp, (line, params) => {
+            const add = [];
+            if (!params.includes('x-google-start-bitrate')) add.push(`x-google-start-bitrate=${START_BITRATE_KBPS}`);
+            if (!params.includes('x-google-max-bitrate')) add.push(`x-google-max-bitrate=${MAX_BITRATE_KBPS}`);
+            return add.length ? `${line};${add.join(';')}` : line;
+          });
+        } else {
+          extra.push(`x-google-start-bitrate=${START_BITRATE_KBPS}`, `x-google-max-bitrate=${MAX_BITRATE_KBPS}`);
+          sec = sec.replace(new RegExp(`(a=rtpmap:${pt} [^\r\n]*)`, 'g'), `$1\r\na=fmtp:${pt} ${extra.join(';')}`);
+        }
+      }
     }
+    parts[i] = sec;
   }
-  return { type: description.type, sdp };
+  return { type: description.type, sdp: parts.join('') };
 }
 
 function handleProfile(peer, data) {
   peer.nick = cleanNick(data.nick);
   peer.photo = validPhoto(data.photo);
-  peer.hwH264 = data.hwH264 === true;
+  peer.hwH264 = data.hwH264 === true || data.hwCodecs?.h264 === true;
+  peer.hwCodecs = {
+    h264: peer.hwH264,
+    vp9: data.hwCodecs?.vp9 === true,
+    av1: data.hwCodecs?.av1 === true,
+  };
   peer.bannerColor = validBannerColor(data.banner);
   peer.resolveProfile();
   if (!peer.announced) {
@@ -467,7 +559,7 @@ function sendScreenTo(peer) {
       .then(() => video && tuneSender(peer))
       .catch((err) => console.warn(err)));
   }
-  const audio = watching ? localAudio : null;
+  const audio = watching ? shareAudioOutboundTrack() : null;
   const audioSender = peer.audioTransceiver?.sender;
   if (audioSender && audioSender.track !== audio) {
     jobs.push(audioSender.replaceTrack(audio).catch((err) => console.warn(err)));

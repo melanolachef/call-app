@@ -7,8 +7,9 @@
 //   through: an instrument's notes look like a voice to it). ~4.7% of one
 //   core on a Ryzen 5 5500. The default on computers.
 // - "leve": RNNoise, smaller (~1.5% of one core): keyboard, mouse and fans.
-//   The default on phones (battery).
-// - "browser": the browser's own suppression (steady hiss only).
+// - "browser": the device/browser's own hardware DSP suppression (default on
+//   phones: keeps hardware echo cancellation intact and avoids AudioWorklet
+//   buffer underruns/popping while decoding video).
 // - "off": the mic as it is.
 const NOISE_MODELS = {
   forte: { wasm: '/ruido/gtcrn.wasm', worklet: '/ruido/gtcrn-worklet.js', processor: '@sapphi-red/web-noise-suppressor/gtcrn' },
@@ -26,11 +27,18 @@ function isNeuralMode(mode = voice.noise) {
 }
 
 function savedNoiseMode() {
+  const isMobile = matchMedia('(pointer: coarse)').matches || /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent);
   const mode = load('noiseMode');
+  // Migrate older mobile sessions that defaulted to neural GTCRN ('forte'/'ia')
+  // back to hardware DSP ('browser'), unless the user explicitly picked a mode.
+  if (isMobile && load('noiseModeExplicit') !== '1' && ['forte', 'leve', 'ia'].includes(mode)) {
+    save('noiseMode', 'browser');
+    return 'browser';
+  }
   if (['forte', 'leve', 'browser', 'off'].includes(mode)) return mode;
-  if (mode === 'ia') return 'forte'; // the first version's single neural mode
+  if (mode === 'ia') return isMobile ? 'browser' : 'forte';
   if (load('noiseSuppression') === 'off') return 'off'; // the old on/off switch
-  return matchMedia('(pointer: coarse)').matches ? 'leve' : 'forte';
+  return isMobile ? 'browser' : 'forte';
 }
 
 // Why a neural mode can't run here, or '' when it can.

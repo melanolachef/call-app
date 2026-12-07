@@ -191,12 +191,18 @@
     /* Fullscreen (the whole card) and theater (the card covering the page,
        where the browser has no fullscreen: iPhone). The header floats over
        the picture there; on touch screens it hides and a tap brings it back. */
+    .screen-foot { display: none; }
     .screen:fullscreen, .screen.theater { border: 0; border-radius: 0; background: #000; }
-    .screen.theater, .screen.theater:not(.idle) { position: fixed; inset: 0; z-index: 30; height: auto; }
+    .screen.theater, .screen.theater:not(.idle) { position: fixed; inset: 0; z-index: 60; width: 100vw; height: 100dvh; margin: 0; }
+    .screen.theater.rotated, .screen:fullscreen.rotated { top: 50%; left: 50%; right: auto; bottom: auto; width: 100dvh; height: 100vw; transform: translate(-50%, -50%) rotate(90deg); transform-origin: center center; }
+    .screen.fill-mode .frame video { object-fit: cover; }
+    .screen.theater #react-layer, .screen:fullscreen #react-layer { position: absolute; inset: 0; }
+    .screen.theater #react-pop, .screen:fullscreen #react-pop { position: absolute; left: max(12px, env(safe-area-inset-left)); bottom: 68px; z-index: 12; }
     body.in-theater { overflow: hidden; }
-    .screen.theater .screen-head, .screen:fullscreen .screen-head { position: absolute; top: 0; left: 0; right: 0; z-index: 1; height: calc(44px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); border: 0; background: rgb(11 11 12 / .8); }
+    .screen.theater .screen-head, .screen:fullscreen .screen-head { position: absolute; top: 0; left: 0; right: 0; z-index: 4; height: calc(44px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); border: 0; background: linear-gradient(rgb(11 11 12 / .82), transparent); transition: opacity .22s ease; }
     @media (hover: none) {
-      .screen.theater:not(.show-ui) .screen-head, .screen:fullscreen:not(.show-ui) .screen-head { opacity: 0; pointer-events: none; transition: opacity .3s; }
+      .screen.theater:not(.show-ui) .screen-head, .screen:fullscreen:not(.show-ui) .screen-head,
+      .screen.theater:not(.show-ui) .screen-foot, .screen:fullscreen:not(.show-ui) .screen-foot { opacity: 0; pointer-events: none; }
     }
     @media (hover: hover) {
       .screen:fullscreen .screen-head { opacity: 0; transition: opacity .2s; }
@@ -318,30 +324,85 @@
     .emoji-choice { height: 36px; border-radius: var(--r-md); background: transparent; font-size: 22px; line-height: 1; }
     .emoji-choice:hover, .emoji-choice:focus-visible, .emoji-tab:hover { background: var(--raised); opacity: 1; }
 
-    /* ---------- barra de controles: retangular, agrupada ---------- */
-    .dock { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; padding: 0 16px; border-top: 1px solid var(--line); min-width: 0; }
-    .controls { display: flex; align-items: center; gap: 4px; padding: 4px; max-width: 100%; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); }
-    .ctl { position: relative; flex: none; height: 40px; min-width: 40px; padding: 0 12px; border-radius: var(--r-md); background: transparent; color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; white-space: nowrap; }
+    /* ---------- barra de controles: pílula flutuante (estilo README) ---------- */
+    .dock { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; padding: 0 16px; border-top: 1px solid var(--line); min-width: 0; container-type: inline-size; container-name: dock; }
+    .controls { display: flex; align-items: center; gap: 6px; padding: 6px; max-width: 100%; border: 1px solid var(--border); border-radius: 999px; background: var(--card); box-shadow: 0 8px 28px rgb(0 0 0 / .42); }
+    .ctl { position: relative; flex: none; height: 40px; min-width: 40px; padding: 0; border-radius: 999px; background: var(--raised); color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; white-space: nowrap; transition: background .12s, filter .12s; }
     .ctl svg { width: 18px; height: 18px; }
-    .ctl:hover:not(:disabled) { background: var(--raised); }
-    .ctl.wide { font-weight: 600; }
-    #share { background: var(--primary); color: var(--on-primary); padding: 0 16px; }
-    #share:hover:not(:disabled) { background: var(--primary); filter: brightness(.9); }
+    .ctl:hover:not(:disabled) { background: var(--raised-2); }
+    .ctl.wide { padding: 0 18px; font-weight: 600; }
+    #share { background: var(--primary); color: var(--on-primary); padding: 0 18px; }
+    #share:hover:not(:disabled) { background: var(--primary); filter: brightness(.92); }
     #share.sharing { background: var(--live); color: #000; }
-    .voice-join { color: var(--online); }
+    .voice-join { padding: 0 16px; background: rgb(48 209 88 / .16); color: var(--online); }
+    .voice-join:hover:not(:disabled) { background: rgb(48 209 88 / .24); }
     .ctl[aria-pressed="true"] { background: var(--danger-bg); color: var(--danger); }
+    #chat-toggle[aria-pressed="true"] { background: var(--raised-2); color: var(--text); }
     .ctl.talking, .icon-btn.talking { background: rgb(48 209 88 / .18); color: var(--online); box-shadow: inset 0 0 0 1px var(--online); } /* push-to-talk held */
     .icon-btn[aria-pressed="true"] { background: var(--danger-bg); color: var(--danger); }
     .cam-btn.on { background: var(--primary); color: var(--on-primary); }
     .cam-btn.on:hover:not(:disabled) { background: var(--primary); }
-    #leave { color: var(--danger); }
+    #leave { background: #FF453A; color: #fff; }
+    #leave:hover:not(:disabled) { background: #FF5950; }
     #react-btn { font-size: 18px; line-height: 1; }
-    .ctl-sep { flex: none; width: 1px; height: 24px; margin: 0 4px; background: var(--border); }
-    .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-sm); background: var(--live); color: #000; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
-    .quality-btn { gap: 6px; padding: 0 10px 0 12px; border: 1px solid var(--border); font-size: 13px; }
-    .quality-btn svg { width: 14px; height: 14px; color: var(--muted); }
-    .quality-btn[aria-expanded="true"] { background: var(--raised); }
-    .share-q-btn { width: auto; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+    .ctl-sep { display: none; }
+    .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--live); color: #000; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+    #chat-toggle .badge { position: absolute; top: -3px; right: -3px; min-width: 17px; height: 17px; padding: 0 4px; border: 2px solid var(--card); }
+    .mode-pill { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 40px; padding: 3px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
+    .mode-btn { height: 32px; padding: 0 13px; border-radius: 999px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; }
+    .mode-btn:hover { color: var(--text); }
+    .mode-btn[aria-pressed="true"] { background: var(--raised-2); color: var(--text); font-weight: 600; }
+    .mode-more { width: 28px; height: 32px; padding: 0; border-radius: 999px; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
+    .mode-more:hover, .mode-more[aria-expanded="true"] { background: var(--raised); color: var(--text); }
+    .mode-more svg { width: 14px; height: 14px; }
+    body.is-sharing .dock #share, body.is-sharing .dock #mode-pill { display: none; }
+
+    /* ---------- barra Ao vivo (substitui Compartilhar tela enquanto transmite) ---------- */
+    .live-pill { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; height: 40px; padding: 3px 4px 3px 6px; border-radius: 999px; border: 1px solid var(--live, #FFD60A); background: #161618; overflow: hidden; }
+    .live-pill[hidden] { display: none; }
+    .lp-badge { flex: none; font-size: 10px; font-weight: 700; letter-spacing: .02em; color: #0B0B0C; background: var(--live, #FFD60A); border-radius: 4px; padding: 2px 5px; line-height: 1.2; }
+    .lp-info { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 6px 2px 4px; border: 0; border-radius: 999px; background: transparent; color: var(--text); text-align: left; line-height: 1.2; }
+    .lp-info:hover { background: rgb(255 255 255 / .06); }
+    .lp-info-text { display: flex; flex-direction: column; min-width: 0; max-width: 190px; }
+    .lp-info strong { font-size: 13px; font-weight: 600; max-width: 100%; }
+    .lp-info .mono { font-size: 11px; color: var(--muted); max-width: 100%; }
+    .lp-viewers { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-left: 1px solid var(--border); font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .lp-viewers[hidden] { display: none; }
+    .lp-faces { display: inline-flex; }
+    .lp-faces .avatar { width: 18px; height: 18px; border-radius: 4px; font-size: 9px; border: 1.5px solid #161618; }
+    .lp-faces .avatar + .avatar { margin-left: -4px; }
+    .lp-btn { flex: none; height: 32px; padding: 0 11px; border-radius: 999px; background: var(--raised); color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; }
+    .lp-btn:hover { background: var(--raised-2); }
+    .lp-short { display: none; }
+    .lp-icon { flex: none; width: 32px; height: 32px; border-radius: 999px; background: var(--raised); color: var(--text); display: inline-flex; align-items: center; justify-content: center; }
+    .lp-icon:hover { background: var(--raised-2); }
+    .lp-icon svg { width: 16px; height: 16px; }
+    .lp-icon[aria-pressed="true"] { background: var(--danger-bg); color: var(--danger); }
+    .lp-stop { flex: none; height: 32px; padding: 0 13px; border-radius: 999px; background: #3A1416; color: #FF6961; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .lp-stop:hover { background: #4D1A1D; }
+    @container dock (max-width: 920px) {
+      .lp-viewers { display: none; }
+      .lp-info-text { max-width: 150px; }
+    }
+    @container dock (max-width: 780px) {
+      .lp-info-text { display: none; }
+      .lp-long { display: none; }
+      .lp-short { display: inline; }
+      .lp-btn { padding: 0 10px; }
+      .lp-stop { padding: 0 11px; }
+    }
+    @container dock (max-width: 620px) {
+      .controls { gap: 4px; padding: 5px; }
+      body.is-sharing .voice-join { padding: 0; width: 40px; }
+      body.is-sharing .voice-join .long { display: none; }
+      .live-pill { gap: 4px; padding: 3px 4px; }
+    }
+
+    /* Aviso âmbar quando a janela compartilhada é minimizada/pausada */
+    .share-paused { flex: none; align-self: center; display: flex; align-items: center; gap: 10px; padding: 9px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: #1F1A0B; color: var(--text); font-size: 13px; }
+    .share-paused[hidden] { display: none; }
+    .share-paused svg { flex: none; width: 18px; height: 18px; color: var(--live, #FFD60A); }
+
     .quality-pop { position: fixed; z-index: 9; width: min(360px, calc(100vw - 16px)); padding: 12px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
     .quality-pop h2 { margin: 0; font-size: 13px; font-weight: 600; }
     .q-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
@@ -358,12 +419,107 @@
     .q-cost { margin: 0; font-size: 11px; color: var(--muted); }
     .q-cost.warn { color: var(--warn); }
     .quality-pop > .q-note { margin: 0; font-size: 11px; color: var(--faint); }
-    .share-dialog { width: min(440px, calc(100vw - 24px)); }
-    .sd-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-    .sd-head h2 { margin: 0; font-size: 16px; }
-    .sd-sub { margin: 2px 0 0; font-size: 12px; }
-    .sd-quality { display: flex; flex-direction: column; gap: 10px; }
-    .sd-quality .q-note { margin: 0; font-size: 11px; color: var(--faint); }
+
+    /* ---------- seletor de compartilhamento (novo design) ---------- */
+    .share-dialog { width: min(880px, calc(100vw - 24px)); max-height: min(680px, calc(100dvh - 24px)); padding: 0; border-radius: 10px; border: 1px solid var(--border); background: #121214; color: var(--text); box-shadow: 0 30px 80px rgb(0 0 0 / .72); overflow: hidden; }
+    .share-dialog.compact { width: min(460px, calc(100vw - 24px)); }
+    .share-dialog[open] { display: flex; flex-direction: column; }
+    .share-dialog::backdrop { background: rgb(0 0 0 / .72); }
+    .sh-head { flex: none; display: flex; align-items: flex-start; gap: 12px; padding: 20px 20px 14px; }
+    .sh-head-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .sh-head h2 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.25; }
+    .sh-sub { margin: 0; font-size: 14px; color: var(--muted); }
+    .sh-head-right { margin-left: auto; flex: none; display: flex; align-items: center; gap: 10px; }
+    .sh-step { font-size: 11px; color: var(--faint); }
+    .sh-close { width: 36px; height: 36px; border-radius: 6px; background: transparent; color: var(--muted); }
+    .sh-close:hover { background: var(--raised); color: var(--text); }
+    .sh-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px 18px; display: flex; flex-direction: column; gap: 18px; }
+    .sh-body[hidden] { display: none; }
+    .sh-surfaces { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .sh-surfaces.two-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sh-surfaces[hidden], .sh-surface[hidden] { display: none; }
+    .sh-surface { text-align: left; border-radius: 8px; border: 1px solid var(--border); background: #161618; padding: 16px; color: var(--text); display: flex; flex-direction: column; gap: 10px; transition: border-color .12s, box-shadow .12s, background .12s; }
+    .sh-surface:hover { background: #1A1A1E; }
+    .sh-surface[aria-checked="true"] { border: 2px solid var(--text); padding: 15px; box-shadow: 0 0 0 4px rgb(237 237 239 / .10); }
+    .sh-surface-icon { width: 40px; height: 40px; border-radius: 8px; background: var(--raised); display: flex; align-items: center; justify-content: center; color: var(--text); }
+    .sh-surface-icon svg { width: 22px; height: 22px; }
+    .sh-surface strong { font-size: 15px; font-weight: 600; }
+    .sh-surface span.sh-desc { font-size: 13px; line-height: 1.4; color: var(--muted); }
+    .sh-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .sh-grid.single { grid-template-columns: minmax(0, 1fr); }
+    .sh-sec { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .sh-sec[hidden] { display: none; }
+    .sh-sec h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+    .sh-toggle-card { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: #161618; cursor: pointer; }
+    .sh-toggle-card[hidden] { display: none; }
+    .sh-toggle-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+    .sh-toggle-text strong { font-size: 14px; font-weight: 600; }
+    .sh-toggle-text span { font-size: 12px; color: var(--muted); line-height: 1.35; }
+    .sh-qgrid { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px 12px; align-items: center; }
+    .sh-qgrid > span { font-size: 13px; color: var(--soft); }
+    .sh-seg { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: #161618; }
+    .sh-seg button { flex: 1; height: 36px; border: 0; background: transparent; color: var(--muted); font-size: 13px; font-weight: 400; padding: 0 8px; white-space: nowrap; }
+    .sh-seg button + button { border-left: 1px solid var(--border); }
+    .sh-seg button:hover { color: var(--text); }
+    .sh-seg button[aria-checked="true"] { background: #2A2A2D; color: var(--text); font-weight: 600; }
+    .sh-upload { margin: 2px 0 0; font-size: 12px; color: var(--faint); }
+    .sh-upload.warn { color: var(--warn); }
+    .sh-app-banner { display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: #0F0F11; }
+    .sh-app-banner[hidden] { display: none; }
+    .sh-app-banner img { flex: none; width: 36px; height: 36px; border-radius: 6px; }
+    .sh-app-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+    .sh-app-text strong { font-size: 14px; font-weight: 600; }
+    .sh-app-text span { font-size: 13px; color: var(--muted); }
+    .sh-app-link { flex: none; height: 34px; padding: 0 14px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); text-decoration: none; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; }
+    .sh-app-link:hover { background: var(--raised); }
+
+    /* Native 1-step Discord-style tabs, thumbnails & compact quality strip (Tauri desktop) */
+    .sh-tabs { flex: none; display: flex; align-items: flex-end; gap: 18px; padding: 0 20px; border-bottom: 1px solid var(--border); }
+    .sh-tabs[hidden] { display: none; }
+    .sh-tab { height: 36px; padding: 0 4px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-size: 15px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
+    .sh-tab[aria-selected="true"] { border-bottom-color: var(--text); color: var(--text); font-weight: 600; }
+    .sh-tab .mono { font-size: 11px; color: var(--faint); }
+    .sh-search { margin-left: auto; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; height: 30px; width: 210px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); padding: 0 10px; color: var(--faint); }
+    .sh-search svg { width: 14px; height: 14px; flex: none; }
+    .sh-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: 13px; outline: none; }
+    .sh-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .sh-sources.monitors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sh-source { text-align: left; border-radius: 8px; border: 1px solid var(--border); background: #161618; padding: 0; color: var(--text); overflow: hidden; display: flex; flex-direction: column; transition: border-color .12s, box-shadow .12s, background .12s; }
+    .sh-source:hover { background: #1A1A1E; border-color: #3A3A40; }
+    .sh-source[aria-checked="true"] { border: 2px solid var(--text); box-shadow: 0 0 0 3px rgb(237 237 239 / .14); }
+    .sh-thumb { aspect-ratio: 16 / 9; background: #14161A; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 12px; }
+    .sh-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .sh-source-meta { display: flex; align-items: center; gap: 8px; padding: 9px 10px; min-width: 0; }
+    .sh-source-meta strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sh-source-meta .mono { margin-left: auto; flex: none; font-size: 11px; color: var(--muted); }
+    .sh-empty { margin: 24px 0; text-align: center; font-size: 13px; color: var(--muted); }
+    .sh-native-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: #161618; }
+    .sh-native-group { display: flex; align-items: center; gap: 8px; }
+    .sh-native-group > span { font-size: 12px; color: var(--muted); }
+    .sh-native-group .sh-seg button { height: 30px; padding: 0 10px; font-size: 12px; }
+    .sh-native-audio { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); cursor: pointer; }
+    .sh-native-audio[hidden] { display: none; }
+    .sh-native-audio span { color: var(--muted); }
+    .sh-native-bar .sh-upload { margin: 0 0 0 auto; font-size: 12px; }
+    .sh-fallback-btn { padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+    .sh-fallback-btn:hover { color: var(--text); }
+    .sh-fallback-btn[hidden] { display: none; }
+    .sh-foot { flex: none; margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border); background: #0F0F11; }
+    .sh-dest { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); min-width: 0; }
+    .sh-dest[hidden] { display: none; }
+    .sh-dest svg { flex: none; width: 15px; height: 15px; color: var(--online); }
+    .sh-dest b { color: var(--text); font-weight: 600; }
+    .sh-foot-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    .sh-foot .btn { height: 40px; padding: 0 16px; border-radius: 6px; font-size: 14px; }
+    .sh-live-dot { width: 8px; height: 8px; border-radius: 2px; background: var(--live, #FFD60A); display: inline-block; }
+    .sh-live-dot[hidden] { display: none; }
+    @media (max-width: 760px) {
+      .share-dialog { width: calc(100vw - 16px); max-height: 90dvh; }
+      .sh-surfaces, .sh-grid, .sh-sources, .sh-sources.monitors { grid-template-columns: minmax(0, 1fr); }
+      .sh-native-bar .sh-upload { margin-left: 0; }
+      .sh-app-banner { display: none !important; }
+      .sh-dest { display: none; }
+    }
 
     .react-pop { position: fixed; z-index: 9; display: grid; grid-template-columns: repeat(6, 40px); gap: 4px; padding: 8px; box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
     .react-choice { width: 40px; height: 40px; border-radius: var(--r-md); background: transparent; font-size: 22px; line-height: 1; }
@@ -512,12 +668,14 @@
       .person { padding: 7px 12px; border-radius: var(--r-md); }
       .person:hover { background: var(--raised); }
       .voice-panel { display: flex; align-items: center; gap: 8px; margin: auto 0 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); }
+      .voice-panel[hidden] { display: none; }
       .vp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
       .vp-text strong { font-weight: 600; }
       .vp-text strong.online { color: var(--online); }
       .vp-text .mono { font-size: 11px; color: var(--faint); }
       #vp-leave { background: none; color: var(--danger); }
-      .me { margin: 0 -8px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--bg); }
+      .me { margin: auto -8px 0; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--bg); }
+      .voice-panel:not([hidden]) + .me { margin-top: 0; }
       .me .avatar { cursor: pointer; }
       #me-mic, #me-deafen { display: inline-flex; }
       #edit, #voice-leave { display: none !important; }
@@ -529,9 +687,12 @@
       .chat, body.chat-collapsed .chat { grid-area: chat; margin: 0; border-width: 0 0 0 1px; border-radius: 0; }
       body.chat-collapsed .chat { display: none; }
       .chat-head { display: none; }
-      #voice-join, #mic, #deafen, .quality-btn, #invite-bar, #chat-toggle, #leave, .ctl-sep { display: none !important; }
-      .more-btn { display: inline-flex; }
+      .more-btn, .ctl-sep { display: none !important; }
       .controls { gap: 6px; }
+    }
+    @media (min-width: 1200px) and (max-width: 1380px) {
+      #share .long { display: none; }
+      #share .short { display: inline; }
     }
 
 
@@ -581,7 +742,7 @@
       .m-only { display: inline; }
       .m-hide { display: none; }
       .app { display: flex; flex-direction: column; height: auto; min-height: 100dvh; padding: 0 max(16px, env(safe-area-inset-right)) calc(var(--tabbar-h) + 96px) max(16px, env(safe-area-inset-left)); }
-      .side, .quality-btn, #notify-btn, #live, #net, .seats, .top-end .vsep, #timer, #online, .screen-actions .volume, .pip-btn, #react-btn, #sound-btn, #invite-bar, .ctl-sep, .chat-head, #chat-toggle, #leave, .screen-viewers, .p2p-kind { display: none !important; }
+      .side, .mode-pill, .quality-btn, #notify-btn, #live, #net, .seats, .top-end .vsep, #timer, #online, .screen-actions .volume, .pip-btn, #react-btn, #sound-btn, .ctl-sep, .chat-head, #chat-toggle, #leave, .screen-viewers, .p2p-kind { display: none !important; }
 
       /* Top bar: back, the room's name over "-k3f9x2 · 4/12 · 00:42:10", Convidar. */
       .topbar { flex: none; min-height: 64px; margin: 0 calc(-1 * max(16px, env(safe-area-inset-right))) 0 calc(-1 * max(16px, env(safe-area-inset-left))); padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(6px, env(safe-area-inset-left)); gap: 6px; }
@@ -695,6 +856,8 @@
       .voice-join .long { display: inline !important; }
       .voice-join .short { display: none !important; }
       .controls #share { flex: none; width: 44px; padding: 0; background: var(--raised); color: var(--text); }
+      body.is-sharing .dock #share { display: inline-flex; }
+      .live-pill { display: none !important; }
       .controls #share.sharing { background: var(--live); color: #000; }
       #share .long, #share .short { display: none !important; }
       @media (max-width: 400px) { .vb-faces { display: none; } }
@@ -778,32 +941,45 @@
       #screens > .screen:not(.idle):not(.theater) { height: calc(100dvh - 150px); }
     }
 
-    /* ---------- assistindo deitado: o rótulo, o chat e os botões por cima ---------- */
-    @media (pointer: coarse) {
-      .screen.theater .screen-head, .screen:fullscreen .screen-head { top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); right: auto; height: 36px; padding: 0 12px; border-radius: var(--r-lg); background: rgb(11 11 12 / .8); }
-      .screen.theater .screen-actions, .screen:fullscreen .screen-actions, .screen.theater .screen-viewers, .screen:fullscreen .screen-viewers { display: none !important; }
-      .screen.theater .screen-info, .screen:fullscreen .screen-info { display: inline; }
-      .screen.theater .screen-label, .screen:fullscreen .screen-label { max-width: none; }
-      .screen .rail { display: flex; position: absolute; z-index: 2; top: 50%; right: max(12px, env(safe-area-inset-right)); transform: translateY(-50%); flex-direction: column; gap: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: rgb(22 22 24 / .92); transition: opacity .3s; }
-      .rail button { width: 48px; height: 48px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-lg); background: transparent; color: var(--text); }
-      .rail svg { width: 22px; height: 22px; }
-      .rail #rail-mic:not([aria-pressed="true"]) { background: var(--primary); color: var(--on-primary); }
-      .rail #rail-mic[aria-pressed="true"] { background: var(--danger-bg); color: var(--danger); }
-      .rail #rail-chat-btn[aria-pressed="true"] { background: var(--raised-2); }
-      .screen:not(.show-ui) .rail { opacity: 0; pointer-events: none; }
-      body.rail-chat-open .screen .rail { opacity: 1; pointer-events: auto; }
-      .screen .rail-chat { display: flex; position: absolute; z-index: 2; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); width: min(46%, 380px); flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
-      #rail-msgs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-      #rail-msgs li { max-width: 100%; padding: 6px 10px; border-radius: var(--r-md); background: rgb(11 11 12 / .8); color: var(--soft); font-size: 14px; overflow-wrap: anywhere; animation: rail-fade 9s forwards; }
-      #rail-msgs li:last-child { color: var(--text); }
-      #rail-msgs b { color: var(--text); font-weight: 600; }
-      @keyframes rail-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
-      body.rail-chat-open #rail-msgs li { animation: none; }
-      #rail-form { display: none; width: 100%; gap: 6px; pointer-events: auto; }
-      body.rail-chat-open #rail-form { display: flex; }
-      #rail-input:focus { outline: none; border-color: var(--muted); }
-      #rail-input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: rgb(11 11 12 / .9); color: var(--text); font-size: 16px; }
-      #rail-form .btn { height: 40px; }
+    /* ---------- player estilo YouTube/Twitch no celular ---------- */
+    @media (max-width: 760px), (max-height: 540px) and (pointer: coarse) {
+      .screen .rail, .screen .rail-chat { display: none !important; }
+      .screen.watching .screen-head { position: absolute; top: 0; left: 0; right: 0; z-index: 4; height: auto; padding: 10px 10px 24px; border: 0; background: linear-gradient(rgb(0 0 0 / .78), transparent); transition: opacity .22s ease; }
+      .screen.watching:not(.show-ui) .screen-head,
+      .screen.watching:not(.show-ui) .screen-foot { opacity: 0; pointer-events: none; }
+      .screen.watching:has(#react-pop:not([hidden])) .screen-head,
+      .screen.watching:has(#react-pop:not([hidden])) .screen-foot { opacity: 1; pointer-events: auto; }
+      .screen.watching .screen-label { min-width: 0; flex: 0 1 auto; max-width: calc(100% - 80px); display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; background: rgb(11 11 12 / .72); font-size: 13px; font-weight: 600; color: var(--text); }
+      .screen.watching .screen-label::before { content: 'AO VIVO'; width: auto; height: auto; line-height: 1.2; font-size: 10px; font-weight: 700; color: #0B0B0C; background: var(--live); border-radius: 3px; padding: 1px 4px; }
+      .screen.watching .screen-info,
+      .screen.watching .screen-viewers,
+      .screen.watching .screen-actions .sound-btn,
+      .screen.watching .screen-actions .volume,
+      .screen.watching .screen-actions .pip-btn,
+      .screen.watching .screen-actions .full-btn { display: none !important; }
+      .screen.watching .screen-actions { margin-left: auto; display: flex; gap: 6px; }
+      .screen.watching .screen-actions .unwatch-btn { height: 32px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 600; background: rgb(11 11 12 / .76); color: var(--text); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16); }
+      .screen.watching .screen-actions .unwatch-btn .long { display: none; }
+      .screen.watching .screen-actions .unwatch-btn .short { display: inline; }
+      .screen-foot:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 8px; position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; padding: 24px 8px 8px; background: linear-gradient(transparent, rgb(0 0 0 / .84)); transition: opacity .22s ease; }
+      .sf-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
+      .sf-btn { width: 40px; height: 40px; padding: 0; border: 0; border-radius: 8px; background: rgb(11 11 12 / .56); color: #fff; display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
+      .sf-btn.sf-full { width: 44px; height: 44px; background: rgb(11 11 12 / .72); }
+      .sf-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .sf-btn.active { background: var(--primary); color: var(--on-primary); }
+      .sf-btn.off { background: rgb(255 69 58 / .32); color: var(--danger); }
+      .sf-btn[hidden], .sf-fs-only { display: none; }
+      .sf-quality { font-size: 11px; color: rgb(255 255 255 / .82); padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .screen.theater .sf-fs-only:not([hidden]), .screen:fullscreen .sf-fs-only:not([hidden]) { display: inline-flex; }
+      .screen.theater .screen-head, .screen:fullscreen .screen-head { padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 28px max(14px, env(safe-area-inset-left)); }
+      .screen.theater .screen-foot:not([hidden]), .screen:fullscreen .screen-foot:not([hidden]) { padding: 28px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+      .screen.rotated .screen-head { padding: 12px max(16px, env(safe-area-inset-top)) 28px max(16px, env(safe-area-inset-bottom)); }
+      .screen.rotated .screen-foot:not([hidden]) { padding: 28px max(16px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom)); }
+      .screen.theater .frame, .screen:fullscreen .frame { width: 100%; height: 100%; flex: 1; background: #000; overflow: hidden; touch-action: none; }
+      .screen.theater .frame video, .screen:fullscreen .frame video { width: 100%; height: 100%; object-fit: contain; transform-origin: center center; will-change: transform; }
+      .screen.theater.fill-mode .frame video, .screen:fullscreen.fill-mode .frame video { object-fit: cover; }
+      .screen.theater .sf-fit, .screen:fullscreen .sf-fit { background: rgb(11 11 12 / .56); }
+      .screen.fill-mode .sf-fit, .screen.zoomed .sf-fit { background: var(--primary); color: var(--on-primary); }
     }
     /* Cards of who is in the call, like Discord's voice tiles (computer only;
        phones keep their own design). */
@@ -922,7 +1098,7 @@
         <ul class="panel-calls" id="home-calls"></ul>
       </div>
 
-      <div class="voice-panel" id="voice-panel">
+      <div class="voice-panel" id="voice-panel" hidden>
         <span class="vp-text"><strong id="vp-title"></strong><span class="mono" id="vp-sub"></span></span>
         <button type="button" class="btn small ghost" id="vp-back" title="Voltar para as telas e câmeras da call" hidden>Ver call</button>
         <button type="button" class="btn small primary" id="vp-join">Entrar na voz</button>
@@ -955,6 +1131,10 @@
         </div>
         <button class="btn small ghost" id="rc-now">Tentar agora</button>
         <span class="rc-bar" id="rc-bar" aria-hidden="true"></span>
+      </div>
+      <div class="share-paused" id="share-paused" role="status" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>
+        <span id="share-paused-text">A janela compartilhada foi minimizada. A galera está vendo a tela de pausa.</span>
       </div>
       <div class="content" id="content">
         <div class="screens-head"><h2>Telas</h2><span id="screens-pos"></span></div>
@@ -1028,16 +1208,31 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
           <span class="long" id="share-long">Compartilhar tela</span><span class="short" id="share-short">Compartilhar</span>
         </button>
-        <button type="button" class="ctl" id="share-switch" title="Trocar a tela compartilhada (outra janela ou monitor), sem parar" aria-label="Trocar a tela compartilhada" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg></button>
-        <button type="button" class="ctl share-q-btn mono" id="share-quality" title="Mudar resolução, FPS ou prioridade ao vivo" hidden></button>
-        <button class="ctl quality-btn" id="quality-btn" aria-haspopup="true" aria-expanded="false"><span class="q-label mono"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
-        <span class="ctl-sep" aria-hidden="true"></span>
-        <button class="ctl" id="invite-bar" title="Copiar o convite da sala">Convidar</button>
+        <div class="live-pill" id="live-pill" hidden>
+          <button type="button" class="lp-info" id="lp-info" title="Ajustar qualidade da transmissão">
+            <span class="lp-badge">AO VIVO</span>
+            <span class="lp-info-text">
+              <strong class="ellipsis" id="lp-title">Sua tela</strong>
+              <span class="mono ellipsis" id="lp-sub"></span>
+            </span>
+          </button>
+          <span class="lp-viewers" id="lp-viewers">
+            <span class="lp-faces" id="lp-faces" aria-hidden="true"></span>
+            <span id="lp-viewers-text">0 assistindo</span>
+          </span>
+          <button type="button" class="lp-btn" id="lp-switch" title="Trocar a janela ou tela compartilhada sem parar"><span class="lp-long">Trocar tela</span><span class="lp-short">Trocar</span></button>
+          <button type="button" class="lp-icon" id="lp-audio" title="Som da transmissão" aria-label="Som da transmissão"></button>
+          <button type="button" class="lp-stop" id="lp-stop">Parar</button>
+        </div>
+        <div class="mode-pill" id="mode-pill" role="group" aria-label="Modo de transmissão">
+          <button type="button" class="mode-btn" id="mode-jogo" aria-pressed="true" title="Modo Jogo: prioriza fluidez (FPS)">Jogo</button>
+          <button type="button" class="mode-btn" id="mode-texto" aria-pressed="false" title="Modo Texto: prioriza nitidez (1080p)">Texto</button>
+          <button type="button" class="mode-more quality-btn" id="quality-btn" title="Escolher resolução e FPS" aria-label="Qualidade da transmissão" aria-haspopup="true" aria-expanded="false"><span class="q-label mono sr-only"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+        </div>
         <button class="ctl" id="react-btn" title="Reagir" aria-label="Reagir" aria-haspopup="true" aria-expanded="false">😊</button>
-        <button class="ctl" id="sound-btn" title="Sons" aria-label="Sons" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
-        <button class="ctl" id="chat-toggle" title="Chat" aria-label="Mostrar chat"><span class="long" aria-hidden="true">Chat</span><svg class="short" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span class="badge" id="chat-badge" hidden></span></button>
-        <span class="ctl-sep" aria-hidden="true"></span>
-        <button class="ctl" id="leave" title="Sair da sala">Sair</button>
+        <button class="ctl" id="sound-btn" title="Sons (Soundpad)" aria-label="Sons" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
+        <button class="ctl" id="chat-toggle" title="Mostrar ou esconder chat" aria-label="Chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg><span class="badge" id="chat-badge" hidden></span></button>
+        <button class="ctl" id="leave" title="Sair da sala" aria-label="Sair da sala"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
         <button class="ctl" id="dock-hangup" title="Sair da voz" aria-label="Sair da voz" hidden></button>
         <button class="ctl more-btn" id="more-btn" title="Mais" aria-label="Mais opções" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>
       </div>
@@ -1165,28 +1360,115 @@
   </dialog>
 
   <dialog id="share-dialog" class="share-dialog" aria-labelledby="sd-title">
-    <div class="dialog-body">
-      <div class="sd-head">
-        <div>
-          <h2 id="sd-title">Compartilhar tela</h2>
-          <p class="muted sd-sub mono" id="sd-summary"></p>
-        </div>
-        <button type="button" class="icon-btn" id="sd-close" aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    <header class="sh-head">
+      <div class="sh-head-text">
+        <h2 id="sd-title">Compartilhar tela</h2>
+        <p class="sh-sub" id="sd-subtitle">Primeiro diga o que vai mostrar. Depois o navegador abre a lista dele já na opção certa.</p>
       </div>
-      <div class="sd-quality" id="sd-quality"></div>
-      <label class="switch-row" id="sd-native-row" hidden>
-        <span>Captura leve na placa de vídeo <span class="muted">(beta · tela principal)</span></span>
-        <input type="checkbox" role="switch" id="sd-native">
-      </label>
-      <label class="switch-row" id="sd-audio-row">
-        <span>Compartilhar som da tela</span>
-        <input type="checkbox" role="switch" id="sd-audio">
-      </label>
-      <div class="actions">
-        <button type="button" class="btn ghost" id="sd-cancel">Cancelar</button>
-        <button type="button" class="btn primary" id="sd-go">Escolher tela e transmitir</button>
+      <div class="sh-head-right">
+        <span class="sh-step mono" id="sd-step" hidden>1 de 2</span>
+        <button type="button" class="icon-btn sh-close" id="sd-close" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+    </header>
+
+    <div class="sh-tabs" id="sd-native-tabs" role="tablist" hidden>
+      <button type="button" class="sh-tab" id="sd-tab-windows" role="tab" aria-selected="true">Aplicativos <span class="mono" id="sd-tab-windows-count">0</span></button>
+      <button type="button" class="sh-tab" id="sd-tab-monitors" role="tab" aria-selected="false">Telas <span class="mono" id="sd-tab-monitors-count">0</span></button>
+      <label class="sh-search"><span class="sr-only">Buscar</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="sd-search" placeholder="Buscar..." autocomplete="off"></label>
+    </div>
+
+    <div class="sh-body" id="sd-web-body">
+      <div class="sh-surfaces" id="sd-surfaces" role="radiogroup" aria-label="O que compartilhar">
+        <button type="button" class="sh-surface" data-surface="window" role="radio" aria-checked="true">
+          <span class="sh-surface-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg></span>
+          <strong>Uma janela</strong>
+          <span class="sh-desc">Só o jogo ou o app, com som isolado da janela (sem eco da call).</span>
+        </button>
+        <button type="button" class="sh-surface" data-surface="monitor" role="radio" aria-checked="false">
+          <span class="sh-surface-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></span>
+          <strong>A tela inteira</strong>
+          <span class="sh-desc">Tudo no monitor, com bloqueio automático do som da call.</span>
+        </button>
+        <button type="button" class="sh-surface" data-surface="browser" role="radio" aria-checked="false">
+          <span class="sh-surface-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg></span>
+          <strong>Uma aba</strong>
+          <span class="sh-desc">Só o vídeo ou site aberto na aba, com som 100% isolado.</span>
+        </button>
+      </div>
+
+      <div class="sh-grid" id="sd-config-grid">
+        <section class="sh-sec" id="sd-audio-sec">
+          <h3>Som</h3>
+          <label class="sh-toggle-card" id="sd-audio-row">
+            <span class="sh-toggle-text">
+              <strong>Mandar o som junto</strong>
+              <span id="sd-audio-hint">Na próxima janela, ative a chavinha "Compartilhar também o áudio" antes de confirmar.</span>
+            </span>
+            <input type="checkbox" role="switch" id="sd-audio">
+          </label>
+          <label class="sh-toggle-card" id="sd-native-row" hidden>
+            <span class="sh-toggle-text">
+              <strong>Captura leve na placa de vídeo</strong>
+              <span>Beta · codifica uma vez na GPU para todos (tela principal, sem som).</span>
+            </span>
+            <input type="checkbox" role="switch" id="sd-native">
+          </label>
+        </section>
+
+        <section class="sh-sec">
+          <h3>Qualidade</h3>
+          <div class="sh-qgrid">
+            <span>Resolução</span>
+            <div class="sh-seg" id="sd-res" role="radiogroup" aria-label="Resolução"></div>
+            <span>Quadros</span>
+            <div class="sh-seg" id="sd-fps" role="radiogroup" aria-label="Quadros por segundo"></div>
+            <span>Prioridade</span>
+            <div class="sh-seg" id="sd-prio" role="radiogroup" aria-label="Prioridade da transmissão"></div>
+          </div>
+          <p class="sh-upload" id="sd-upload"></p>
+        </section>
+      </div>
+
+      <div class="sh-app-banner" id="sd-app-banner">
+        <img src="/favicon.svg" alt="" width="36" height="36">
+        <span class="sh-app-text">
+          <strong>No app para Windows você escolhe a janela aqui mesmo</strong>
+          <span>e manda só o som do jogo, sem a música do PC.</span>
+        </span>
+        <a class="sh-app-link" href="https://github.com/melanolachef/call-app/releases/latest/download/CPX-Call-Windows.exe" target="_blank" rel="noopener">Baixar app</a>
       </div>
     </div>
+
+    <div class="sh-body" id="sd-native-body" hidden>
+      <div class="sh-sources" id="sd-sources" role="radiogroup" aria-label="Fontes disponíveis"></div>
+      <div class="sh-native-bar">
+        <div class="sh-native-group">
+          <span>Resolução</span>
+          <div class="sh-seg" id="sd-n-res" role="radiogroup" aria-label="Resolução"></div>
+        </div>
+        <div class="sh-native-group">
+          <span>FPS</span>
+          <div class="sh-seg" id="sd-n-fps" role="radiogroup" aria-label="Quadros por segundo"></div>
+        </div>
+        <label class="sh-native-audio" id="sd-n-audio-row">
+          <input type="checkbox" role="switch" id="sd-n-audio">
+          <span id="sd-n-audio-label">Som do aplicativo</span>
+        </label>
+        <p class="sh-upload" id="sd-n-upload"></p>
+      </div>
+    </div>
+
+    <footer class="sh-foot">
+      <button type="button" class="sh-fallback-btn" id="sd-web-fallback" hidden>Precisa de áudio? Usar captura com som</button>
+      <span class="sh-dest" id="sd-dest">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg>
+        <span>Para <b id="sd-room-name">sala</b> · <span id="sd-room-count">1 pessoa</span></span>
+      </span>
+      <div class="sh-foot-actions">
+        <button type="button" class="btn ghost" id="sd-cancel">Cancelar</button>
+        <button type="button" class="btn primary" id="sd-go"><span class="sh-live-dot" id="sd-live-dot" hidden></span><span id="sd-go-label">Ao vivo</span></button>
+      </div>
+    </footer>
   </dialog>
 
   <dialog id="sound-editor" aria-labelledby="se-title">

@@ -37,7 +37,7 @@
   };
 
   const QUICK_REACTIONS = ['🔥', '😂', '👏', '😮', '💀', '❤️'];
-  const NOISE_LABELS = { forte: 'IA forte', leve: 'IA leve', browser: 'Navegador', off: 'Desligada' };
+  const NOISE_LABELS = { forte: 'IA forte', leve: 'IA leve', browser: 'Do aparelho', off: 'Desligada' };
   const THEME_LABELS = { escuro: 'Escuro', grafite: 'Grafite', 'meia-noite': 'Meia-noite' };
 
   const state = {
@@ -258,8 +258,8 @@
   }
 
   function savedNoiseLabel() {
-    const mode = IS_ROOM && typeof voice === 'object' ? voice.noise : (load('noiseMode') || (load('noiseSuppression') === 'off' ? 'off' : 'leve'));
-    return NOISE_LABELS[mode] || 'IA leve';
+    const mode = IS_ROOM && typeof voice === 'object' ? voice.noise : (load('noiseMode') || (load('noiseSuppression') === 'off' ? 'off' : 'browser'));
+    return NOISE_LABELS[mode] || 'Do aparelho';
   }
 
   function currentThemeLabel() {
@@ -343,6 +343,7 @@
 
   function setCallOpen(open) {
     if (!IS_ROOM) return;
+    if (!open && typeof exitFullscreen === 'function') exitFullscreen();
     state.callOpen = open;
     if (!open) {
       const g = currentGroup();
@@ -676,14 +677,15 @@
       const nsLabel = el('label', 'field');
       nsLabel.append(el('span', 'muted', 'Supressão de ruído'));
       const ns = el('select', 'select');
-      for (const [val, lbl] of [['forte', 'Forte (IA)'], ['leve', 'Leve (IA)'], ['browser', 'Do navegador'], ['off', 'Desligada']]) {
+      for (const [val, lbl] of [['browser', 'Do aparelho (recomendado)'], ['leve', 'Leve (IA)'], ['forte', 'Forte (IA)'], ['off', 'Desligada']]) {
         const opt = el('option', null, lbl);
         opt.value = val;
         ns.append(opt);
       }
-      ns.value = IS_ROOM && typeof voice === 'object' ? voice.noise : (load('noiseMode') || (load('noiseSuppression') === 'off' ? 'off' : 'leve'));
+      ns.value = IS_ROOM && typeof voice === 'object' ? voice.noise : (load('noiseMode') || (load('noiseSuppression') === 'off' ? 'off' : 'browser'));
       ns.onchange = () => {
         save('noiseMode', ns.value);
+        save('noiseModeExplicit', '1');
         save('noiseSuppression', '');
         if (IS_ROOM && typeof voice === 'object') {
           voice.noise = ns.value;
