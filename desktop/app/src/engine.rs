@@ -145,6 +145,8 @@ struct LocalShareRunner {
     stop: Arc<AtomicBool>,
     keyframe: Arc<AtomicBool>,
     target_bitrate: Arc<AtomicU32>,
+    #[cfg(windows)]
+    gpu_sharer: Option<crate::win_gpu_share::Sharer>,
     video_thread: Option<JoinHandle<()>>,
     audio_thread: Option<JoinHandle<()>>,
     session: ShareSession,
@@ -153,6 +155,10 @@ struct LocalShareRunner {
 impl Drop for LocalShareRunner {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        #[cfg(windows)]
+        {
+            let _ = self.gpu_sharer.take();
+        }
         if let Some(t) = self.video_thread.take() {
             let _ = t.join();
         }
@@ -1195,6 +1201,17 @@ fn start_voice(room: &mut ActiveRoom, config: &AppConfig) {
     }
 }
 
+fn compute_share_bitrate(width: u32, height: u32, fps: u32) -> u32 {
+    let max_bps: u64 = if height >= 1440 {
+        12_000_000
+    } else if height >= 1080 {
+        8_500_000
+    } else {
+        6_000_000
+    };
+    ((width as u64 * height as u64 * fps as u64 * 9) / 100).clamp(800_000, max_bps) as u32
+}
+
 fn start_local_share(
     room: &mut ActiveRoom,
     config: &AppConfig,
@@ -1214,6 +1231,135 @@ fn start_local_share(
         })
         .collect();
     let max_h = config.quality.height.clamp(480, 1440);
+    let fps = config.quality.fps.clamp(15, 60);
+
+    let target_pid = source.and_then(window_pid_for_source);
+    let system_audio = if want_audio {
+        match open_system_audio_monitor_for_pid(target_pid) {
+            Ok(mon) => match OpusStereoEncoder::new() {
+                Ok(enc) => Some((mon, enc)),
+                Err(e) => {
+                    room.chat.push(ChatEntry {
+                        author_id: None,
+                        author_name: String::new(),
+                        text: format!("Som da tela indisponível ({e}); transmitindo só vídeo."),
+                        system: true,
+                    });
+                    None
+                }
+            },
+            Err(e) => {
+                room.chat.push(ChatEntry {
+                    author_id: None,
+                    author_name: String::new(),
+                    text: format!("Som da tela indisponível ({e}); transmitindo só vídeo."),
+                    system: true,
+                });
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let audio_active = system_audio.is_some();
+    let label = source.map(|s| s.label.as_str()).unwrap_or("Tela principal");
+    let audio_tag = if audio_active { " · com som" } else { "" };
+
+    // On Windows, prefer zero-copy GPU capture + H.264 hardware encoding
+    // (WGC → D3D11 VideoProcessor → Media Foundation NVENC/AMF/QuickSync).
+    // Falls back automatically to GDI + OpenH264 on headless VMs or unsupported GPUs.
+    #[cfg(windows)]
+    {
+        let est_w = (((max_h * 16) / 18) * 2).max(2);
+        let init_br = compute_share_bitrate(est_w, max_h, fps);
+        let gpu_session = ShareSession::start(
+            ShareConfig {
+                initial_bitrate: init_br,
+                min_bitrate: 400_000,
+                max_bitrate: init_br,
+                enable_audio: audio_active,
+                stun_servers: stun_servers.clone(),
+                turn_servers: turn_servers.clone(),
+                host_ip: None,
+            },
+            {
+                let stx_gpu = stx.clone();
+                move |ev| {
+                    let _ = stx_gpu.send(ev);
+                }
+            },
+        )?;
+        let gpu_pusher = gpu_session.frame_pusher();
+        let gpu_target = crate::win_gpu_share::CaptureTarget::parse(source.map(|s| s.id.as_str()));
+        let gpu_cfg = crate::win_gpu_share::Config {
+            width: 0,
+            height: max_h,
+            fps,
+            bitrate: init_br,
+            target: gpu_target,
+        };
+        if let Ok(gpu_sharer) = crate::win_gpu_share::Sharer::start(gpu_cfg, move |au| {
+            gpu_pusher.push(au.into_frame(Instant::now()));
+        }) {
+            let (gw, gh) = gpu_sharer.dimensions();
+            let actual_br = compute_share_bitrate(gw, gh, fps);
+            if actual_br != init_br {
+                gpu_session.set_bitrate_bounds(400_000, actual_br);
+                gpu_sharer.set_bitrate(actual_br);
+            }
+            room.chat.push(ChatEntry {
+                author_id: None,
+                author_name: String::new(),
+                text: format!(
+                    "Compartilhando {label} (GPU {} · {}×{} · {} fps{audio_tag}).",
+                    gpu_sharer.encoder_name(),
+                    gw,
+                    gh,
+                    fps
+                ),
+                system: true,
+            });
+            let stop = Arc::new(AtomicBool::new(false));
+            let keyframe = Arc::new(AtomicBool::new(false));
+            let target_bitrate = Arc::new(AtomicU32::new(actual_br));
+            let audio_thread = if let Some((mut monitor, mut opus)) = system_audio {
+                let audio_pusher = gpu_session.audio_pusher();
+                let stop_a = stop.clone();
+                std::thread::Builder::new()
+                    .name("cpx-native-share-audio".to_owned())
+                    .spawn(move || {
+                        run_share_audio_loop(&mut *monitor, &mut opus, audio_pusher, stop_a);
+                    })
+                    .ok()
+            } else {
+                None
+            };
+            for (&id, peer) in &room.peers {
+                if peer.watches_me {
+                    gpu_session.add_viewer(id);
+                }
+            }
+            room.local_share = Some(LocalShareRunner {
+                stop,
+                keyframe,
+                target_bitrate,
+                gpu_sharer: Some(gpu_sharer),
+                video_thread: None,
+                audio_thread,
+                session: gpu_session,
+            });
+            room.share_rx = Some(srx);
+            room.client.set_sharing(ShareInfo {
+                sharing: true,
+                audio: audio_active,
+                mode: Some("jogo".to_owned()),
+                height: Some(gh),
+                fps: Some(fps),
+            });
+            return Ok(());
+        }
+    }
+
     let mut capturer = match source {
         Some(src) => match ScreenCapture::open_source(src, max_h) {
             Ok(cap) => Some(cap),
@@ -1253,50 +1399,9 @@ fn start_local_share(
     } else {
         (((max_h * 16) / 18) * 2, max_h)
     };
-    let fps = config.quality.fps.clamp(15, 60);
-    let max_bps: u64 = if height >= 1440 {
-        12_000_000
-    } else if height >= 1080 {
-        8_500_000
-    } else {
-        6_000_000
-    };
-    let bitrate =
-        ((width as u64 * height as u64 * fps as u64 * 9) / 100).clamp(800_000, max_bps) as u32;
-
-    let target_pid = source.and_then(window_pid_for_source);
-    let system_audio = if want_audio {
-        match open_system_audio_monitor_for_pid(target_pid) {
-            Ok(mon) => match OpusStereoEncoder::new() {
-                Ok(enc) => Some((mon, enc)),
-                Err(e) => {
-                    room.chat.push(ChatEntry {
-                        author_id: None,
-                        author_name: String::new(),
-                        text: format!("Som da tela indisponível ({e}); transmitindo só vídeo."),
-                        system: true,
-                    });
-                    None
-                }
-            },
-            Err(e) => {
-                room.chat.push(ChatEntry {
-                    author_id: None,
-                    author_name: String::new(),
-                    text: format!("Som da tela indisponível ({e}); transmitindo só vídeo."),
-                    system: true,
-                });
-                None
-            }
-        }
-    } else {
-        None
-    };
-    let audio_active = system_audio.is_some();
+    let bitrate = compute_share_bitrate(width, height, fps);
 
     if let Some(cap) = capturer.as_ref() {
-        let label = source.map(|s| s.label.as_str()).unwrap_or("Tela principal");
-        let audio_tag = if audio_active { " · com som" } else { "" };
         room.chat.push(ChatEntry {
             author_id: None,
             author_name: String::new(),
@@ -1446,6 +1551,8 @@ fn start_local_share(
         stop,
         keyframe,
         target_bitrate,
+        #[cfg(windows)]
+        gpu_sharer: None,
         video_thread: Some(video_thread),
         audio_thread,
         session,
@@ -1836,6 +1943,10 @@ fn pump_share_events(room: &mut ActiveRoom) -> bool {
             }
             SignalEvent::RequestKeyframe => {
                 if let Some(s) = room.local_share.as_ref() {
+                    #[cfg(windows)]
+                    if let Some(gpu) = s.gpu_sharer.as_ref() {
+                        gpu.request_keyframe();
+                    }
                     s.keyframe.store(true, Ordering::Relaxed);
                 }
             }
@@ -1845,6 +1956,10 @@ fn pump_share_events(room: &mut ActiveRoom) -> bool {
             }
             SignalEvent::TargetBitrate(bps) => {
                 if let Some(s) = room.local_share.as_ref() {
+                    #[cfg(windows)]
+                    if let Some(gpu) = s.gpu_sharer.as_ref() {
+                        gpu.set_bitrate(bps);
+                    }
                     s.target_bitrate.store(bps, Ordering::Relaxed);
                 }
             }

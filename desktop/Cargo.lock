@@ -1232,9 +1232,12 @@ dependencies = [
  "cpx-rtc",
  "cpx-voice",
  "openh264",
+ "rusty-opus",
  "serde_json",
  "slint",
  "slint-build",
+ "windows",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 

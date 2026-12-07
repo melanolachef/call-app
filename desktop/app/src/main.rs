@@ -15,6 +15,10 @@ mod notify;
 mod video;
 #[cfg(target_os = "linux")]
 mod wayland_portal;
+#[cfg(windows)]
+#[path = "../../src/share/mod.rs"]
+#[allow(dead_code, unused_imports)]
+mod win_gpu_share;
 
 use cpx_core::{default_config_path, generate_room_id, normalize_friend_code, AppConfig};
 use slint::{Color, ComponentHandle, SharedString};
