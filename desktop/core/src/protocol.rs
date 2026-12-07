@@ -91,6 +91,7 @@ pub enum ServerMessage {
     Kicked,
     Forbidden,
     Closed,
+    Replaced,
 }
 
 /// Profile announced to every peer in the room.
@@ -197,6 +198,7 @@ pub enum TurnAwayReason {
     Kicked,
     Forbidden,
     Closed,
+    Replaced,
 }
 
 impl TurnAwayReason {
@@ -210,6 +212,7 @@ impl TurnAwayReason {
                 "Esta sala pertence a um grupo do qual você não faz parte.".to_owned()
             }
             Self::Closed => "O dono apagou esta sala.".to_owned(),
+            Self::Replaced => "Você entrou em outra call em outro dispositivo ou aba.".to_owned(),
         }
     }
 }
@@ -280,5 +283,12 @@ mod tests {
             }
             _ => panic!("expected Welcome"),
         }
+    }
+
+    #[test]
+    fn parses_replaced_and_turn_away_messages() {
+        let msg: ServerMessage = serde_json::from_str(r#"{"type":"replaced"}"#).unwrap();
+        assert!(matches!(msg, ServerMessage::Replaced));
+        assert!(TurnAwayReason::Replaced.message_pt().contains("outra call"));
     }
 }

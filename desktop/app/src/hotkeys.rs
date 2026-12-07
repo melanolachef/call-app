@@ -371,6 +371,7 @@ pub enum HotkeyEvent {
 }
 
 #[derive(Default)]
+#[allow(dead_code)]
 struct Modifiers {
     ctrl_l: bool,
     ctrl_r: bool,
@@ -381,6 +382,7 @@ struct Modifiers {
     ptt_down: bool,
 }
 
+#[allow(dead_code)]
 impl Modifiers {
     fn ctrl(&self) -> bool {
         self.ctrl_l || self.ctrl_r

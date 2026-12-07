@@ -7,6 +7,7 @@ description = "Motor de voz nativo em Rust: jitter buffer adaptativo, mixer mult
 
 [dependencies]
 nnnoiseless = "0.5"
+rusty-opus = "1.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

@@ -637,6 +637,7 @@ fn handle_server_msg(
         ServerMessage::Busy => Some(TurnAwayReason::Busy),
         ServerMessage::Locked => Some(TurnAwayReason::Locked),
         ServerMessage::Kicked => Some(TurnAwayReason::Kicked),
+        ServerMessage::Replaced => Some(TurnAwayReason::Replaced),
         ServerMessage::Forbidden => Some(TurnAwayReason::Forbidden),
         ServerMessage::Closed => Some(TurnAwayReason::Closed),
     }

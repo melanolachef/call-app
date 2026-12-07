@@ -1,7 +1,7 @@
 //! Background room + groups + WebRTC + voice + video engine for the native Slint app.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -142,6 +142,7 @@ pub fn start_engine(ui: Weak<MainWindow>, config: AppConfig) -> AppHandle {
 struct LocalShareRunner {
     stop: Arc<AtomicBool>,
     keyframe: Arc<AtomicBool>,
+    target_bitrate: Arc<AtomicU32>,
     video_thread: Option<JoinHandle<()>>,
     audio_thread: Option<JoinHandle<()>>,
     session: ShareSession,
@@ -316,15 +317,26 @@ fn run_engine(
             refresh_lobby_and_groups(&ui, &mut state);
         }
 
+        let mut turned_away_reason: Option<String> = None;
         if let Some(r) = state.room.as_mut() {
             let mut dirty = false;
-            dirty |= pump_room_events(r, &ui, &mut state.toast_expires);
-            dirty |= pump_voice_events(r);
-            dirty |= pump_share_events(r);
-            dirty |= pump_webrtc(r, &ui);
-            if dirty {
-                push_room_ui(&ui, &state.config, r);
+            let outcome = pump_room_events(r, &ui, &mut state.toast_expires);
+            dirty |= outcome.dirty;
+            if outcome.turned_away.is_some() {
+                turned_away_reason = outcome.turned_away;
+            } else {
+                dirty |= pump_voice_events(r);
+                dirty |= pump_share_events(r);
+                dirty |= pump_webrtc(r, &ui);
+                if dirty {
+                    push_room_ui(&ui, &state.config, r);
+                }
             }
+        }
+        if let Some(reason_msg) = turned_away_reason {
+            state.room = None;
+            close_room_ui(&ui, &reason_msg);
+            refresh_lobby_and_groups(&ui, &mut state);
         }
 
         let wait = if state.room.is_some() {
@@ -879,19 +891,7 @@ fn handle_command(
                 }
             }
             state.room = None;
-            let ui_c = ui.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(w) = ui_c.upgrade() {
-                    w.set_in_room(false);
-                    w.set_viewing_room(false);
-                    w.set_watching_video(false);
-                    w.set_sharing_screen(false);
-                    w.set_voice_joined(false);
-                    w.set_ptt_active(false);
-                    w.set_share_picker_open(false);
-                    w.set_status_text(SharedString::from("Saiu da sala"));
-                }
-            });
+            close_room_ui(ui, "Saiu da sala");
             refresh_lobby_and_groups(ui, state);
         }
         AppCommand::SendChat(text) => {
@@ -1211,7 +1211,7 @@ fn start_local_share(
             credential,
         })
         .collect();
-    let max_h = config.quality.height.clamp(480, 1080);
+    let max_h = config.quality.height.clamp(480, 1440);
     let mut capturer = match source {
         Some(src) => match ScreenCapture::open_source(src, max_h) {
             Ok(cap) => Some(cap),
@@ -1252,8 +1252,15 @@ fn start_local_share(
         (((max_h * 16) / 18) * 2, max_h)
     };
     let fps = config.quality.fps.clamp(15, 60);
+    let max_bps: u64 = if height >= 1440 {
+        12_000_000
+    } else if height >= 1080 {
+        8_500_000
+    } else {
+        6_000_000
+    };
     let bitrate =
-        ((width as u64 * height as u64 * fps as u64 * 9) / 100).clamp(800_000, 6_000_000) as u32;
+        ((width as u64 * height as u64 * fps as u64 * 9) / 100).clamp(800_000, max_bps) as u32;
 
     let system_audio = if want_audio {
         match open_system_audio_monitor() {
@@ -1319,15 +1326,29 @@ fn start_local_share(
     let pusher: FramePusher = session.frame_pusher();
     let stop = Arc::new(AtomicBool::new(false));
     let keyframe = Arc::new(AtomicBool::new(true));
+    let target_bitrate = Arc::new(AtomicU32::new(bitrate));
     let stop_c = stop.clone();
     let kf_c = keyframe.clone();
+    let br_c = target_bitrate.clone();
+    let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), String>>(1);
     let video_thread = std::thread::Builder::new()
         .name("cpx-native-share-src".to_owned())
         .spawn(move || {
-            let Ok(mut enc) =
-                PortableH264Encoder::new(width as usize, height as usize, bitrate, fps as f32)
-            else {
-                return;
+            let mut active_bitrate = bitrate;
+            let mut enc = match PortableH264Encoder::new(
+                width as usize,
+                height as usize,
+                active_bitrate,
+                fps as f32,
+            ) {
+                Ok(e) => {
+                    let _ = init_tx.send(Ok(()));
+                    e
+                }
+                Err(err) => {
+                    let _ = init_tx.send(Err(err));
+                    return;
+                }
             };
             let interval = Duration::from_micros(1_000_000 / fps.max(1) as u64);
             let rtp_step = 90_000 / fps.max(1) as u64;
@@ -1335,8 +1356,26 @@ fn start_local_share(
             let mut rtp_time = 0u64;
             let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
             let mut had_real_frame = false;
+            let mut last_reconfig = Instant::now();
             while !stop_c.load(Ordering::Relaxed) {
                 let start = Instant::now();
+                let desired_br = br_c.load(Ordering::Relaxed);
+                if desired_br > 0
+                    && last_reconfig.elapsed() >= Duration::from_secs(2)
+                    && desired_br.abs_diff(active_bitrate) * 4 >= active_bitrate
+                {
+                    if let Ok(new_enc) = PortableH264Encoder::new(
+                        width as usize,
+                        height as usize,
+                        desired_br,
+                        fps as f32,
+                    ) {
+                        enc = new_enc;
+                        active_bitrate = desired_br;
+                        last_reconfig = start;
+                        kf_c.store(true, Ordering::Relaxed);
+                    }
+                }
                 if kf_c.swap(false, Ordering::Relaxed) {
                     enc.force_intra();
                 }
@@ -1367,6 +1406,20 @@ fn start_local_share(
         })
         .map_err(|e| format!("thread de captura: {e}"))?;
 
+    match init_rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            stop.store(true, Ordering::Relaxed);
+            let _ = video_thread.join();
+            return Err(format!("codificador H.264 falhou: {e}"));
+        }
+        Err(_) => {
+            stop.store(true, Ordering::Relaxed);
+            let _ = video_thread.join();
+            return Err("codificador H.264 não respondeu".to_owned());
+        }
+    }
+
     let audio_thread = if let Some((mut monitor, mut opus)) = system_audio {
         let audio_pusher = session.audio_pusher();
         let stop_a = stop.clone();
@@ -1389,6 +1442,7 @@ fn start_local_share(
     room.local_share = Some(LocalShareRunner {
         stop,
         keyframe,
+        target_bitrate,
         video_thread: Some(video_thread),
         audio_thread,
         session,
@@ -1438,12 +1492,35 @@ fn stop_local_share(room: &mut ActiveRoom) {
     room.client.set_sharing(ShareInfo::default());
 }
 
+struct PumpRoomOutcome {
+    dirty: bool,
+    turned_away: Option<String>,
+}
+
+fn close_room_ui(ui: &Weak<MainWindow>, status_text: &str) {
+    let ui_c = ui.clone();
+    let status = SharedString::from(status_text);
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(w) = ui_c.upgrade() {
+            w.set_in_room(false);
+            w.set_viewing_room(false);
+            w.set_watching_video(false);
+            w.set_sharing_screen(false);
+            w.set_voice_joined(false);
+            w.set_ptt_active(false);
+            w.set_share_picker_open(false);
+            w.set_status_text(status);
+        }
+    });
+}
+
 fn pump_room_events(
     room: &mut ActiveRoom,
     ui: &Weak<MainWindow>,
     toast_expires: &mut Option<Instant>,
-) -> bool {
+) -> PumpRoomOutcome {
     let mut dirty = false;
+    let mut turned_away = None;
     while let Ok(ev) = room.room_rx.try_recv() {
         dirty = true;
         match ev {
@@ -1459,6 +1536,15 @@ fn pump_room_events(
                 room.my_id = Some(my_id);
                 room.owner = owner;
                 room.max_peers = max_peers;
+                room.peers.clear();
+                room.peer_volumes_pct.clear();
+                room.watching_peer = None;
+                room.decoder = None;
+                room.frame_counter = 0;
+                room.last_video_stats.clear();
+                if let Some(v) = room.voice.as_ref() {
+                    v.clear_screen_audio();
+                }
                 let stun: Vec<String> = ice.iter().flat_map(IceServer::stun_urls).collect();
                 let turn: Vec<TurnServer> = ice
                     .iter()
@@ -1469,6 +1555,8 @@ fn pump_room_events(
                         credential,
                     })
                     .collect();
+                room.native_recv.clear();
+                room.native_recv.set_ice_servers(&stun, &turn);
                 room.ice = ice;
                 room.mesh = MeshRtc::new(MeshConfig {
                     stun_servers: stun,
@@ -1508,8 +1596,11 @@ fn pump_room_events(
                 }
             }
             RoomEvent::TurnedAway(reason) => {
-                room.status = reason.message_pt();
-                show_toast(ui, toast_expires, &room.status);
+                let msg = reason.message_pt();
+                room.status = msg.clone();
+                show_toast(ui, toast_expires, &msg);
+                turned_away = Some(msg);
+                break;
             }
             RoomEvent::PeerJoined(id) => {
                 room.peers.insert(id, PeerState::new(id));
@@ -1529,6 +1620,10 @@ fn pump_room_events(
                 if room.watching_peer == Some(id) {
                     room.watching_peer = None;
                     room.decoder = None;
+                    room.last_video_stats.clear();
+                    if let Some(v) = room.voice.as_ref() {
+                        v.clear_screen_audio();
+                    }
                 }
             }
             RoomEvent::PeerUpdated(peer) => {
@@ -1599,7 +1694,7 @@ fn pump_room_events(
             }
         }
     }
-    dirty
+    PumpRoomOutcome { dirty, turned_away }
 }
 
 fn handle_webrtc_signal(room: &mut ActiveRoom, from: u64, data: &Value) {
@@ -1745,9 +1840,12 @@ fn pump_share_events(room: &mut ActiveRoom) -> bool {
                 room.client
                     .send_signal(peer_id, json!({ "native": { "stop": true } }));
             }
-            SignalEvent::Connected { .. }
-            | SignalEvent::Disconnected { .. }
-            | SignalEvent::TargetBitrate(_) => {}
+            SignalEvent::TargetBitrate(bps) => {
+                if let Some(s) = room.local_share.as_ref() {
+                    s.target_bitrate.store(bps, Ordering::Relaxed);
+                }
+            }
+            SignalEvent::Connected { .. } | SignalEvent::Disconnected { .. } => {}
         }
     }
     false
@@ -1827,6 +1925,26 @@ fn pump_webrtc(room: &mut ActiveRoom, ui: &Weak<MainWindow>) -> bool {
                 room.client.send_signal(
                     peer_id,
                     json!({ "native": { "description": { "type": "answer", "sdp": sdp } } }),
+                );
+            }
+            NativeRecvEvent::LocalCandidate {
+                peer_id,
+                candidate,
+                sdp_mid,
+                sdp_mline_index,
+            } => {
+                room.client.send_signal(
+                    peer_id,
+                    json!({
+                        "native": {
+                            "role": "viewer",
+                            "candidate": {
+                                "candidate": candidate,
+                                "sdpMid": sdp_mid,
+                                "sdpMLineIndex": sdp_mline_index,
+                            }
+                        }
+                    }),
                 );
             }
             NativeRecvEvent::VideoFrame { peer_id, data, .. }
