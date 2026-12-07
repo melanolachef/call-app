@@ -13,6 +13,7 @@
 
 /// Kind of screen/window target that can be captured and shared.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum CaptureSourceKind {
     /// Captures the full virtual desktop (or primary display on Windows).
     Desktop,
