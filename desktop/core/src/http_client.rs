@@ -13,10 +13,131 @@ use std::time::Duration;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use rustls_pki_types::ServerName;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use url::Url;
 
 use crate::protocol::{FriendWhere, IceServer};
+
+/// Signed-in CPX Call account returned by `GET /api/me`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccountUser {
+    pub id: i64,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub nick: String,
+}
+
+/// One accepted account friend returned by `GET /api/amigos`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AccountFriend {
+    pub id: i64,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub nick: String,
+    #[serde(default)]
+    pub online: bool,
+    #[serde(default)]
+    pub sala: Option<String>,
+    #[serde(default)]
+    pub pessoas: Option<u32>,
+    #[serde(default)]
+    pub nao_lidas: u32,
+    #[serde(default)]
+    pub ultima_msg: Option<String>,
+    #[serde(default)]
+    pub ultima_minha: bool,
+}
+
+/// Full friends + pending requests payload returned by `GET /api/amigos`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AccountFriendsResp {
+    #[serde(default)]
+    pub amigos: Vec<AccountFriend>,
+    #[serde(default)]
+    pub recebidos: Vec<AccountUser>,
+    #[serde(default)]
+    pub enviados: Vec<AccountUser>,
+}
+
+/// One 30-day direct message returned by `GET /api/mensagens/{id}`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DirectMessage {
+    pub id: i64,
+    pub de: i64,
+    #[serde(default)]
+    pub texto: String,
+    #[serde(default)]
+    pub em: i64,
+}
+
+/// One voice room inside a CPX Call group.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GroupRoomInfo {
+    pub id: String,
+    #[serde(default)]
+    pub nome: String,
+}
+
+/// One persistent text channel inside a CPX Call group.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GroupChannelInfo {
+    pub id: i64,
+    #[serde(default)]
+    pub nome: String,
+}
+
+/// Summary of a CPX Call group returned by `GET /api/grupos` or `POST /api/grupos`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GroupSummary {
+    pub id: i64,
+    #[serde(default)]
+    pub nome: String,
+    #[serde(default)]
+    pub icone: String,
+    #[serde(default)]
+    pub dono: bool,
+    #[serde(default)]
+    pub convite: String,
+    #[serde(default)]
+    pub membros: i64,
+    #[serde(default)]
+    pub salas: Vec<GroupRoomInfo>,
+    #[serde(default)]
+    pub canais: Vec<GroupChannelInfo>,
+}
+
+/// One message in a group text channel (`GET /api/grupos/{id}/mensagens`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GroupMessage {
+    pub id: i64,
+    #[serde(default)]
+    pub nick: String,
+    #[serde(default)]
+    pub texto: String,
+    #[serde(default)]
+    pub gif: String,
+    #[serde(default)]
+    pub em: i64,
+    #[serde(default)]
+    pub voce: bool,
+}
+
+/// One participant currently inside a group's voice room (`GET /api/grupos/{id}/agora`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GroupNowPerson {
+    #[serde(default)]
+    pub nick: String,
+}
+
+/// Live occupancy snapshot of a group (`GET /api/grupos/{id}/agora`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GroupNow {
+    #[serde(default)]
+    pub salas: BTreeMap<String, Vec<GroupNowPerson>>,
+}
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -25,14 +146,24 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct ApiClient {
     base_url: String,
     device_key: String,
+    session_token: Option<String>,
     tls: Arc<ClientConfig>,
 }
 
 impl ApiClient {
     pub fn new(base_url: &str, device_key: &str) -> Self {
+        Self::with_session(base_url, device_key, None)
+    }
+
+    pub fn with_session(base_url: &str, device_key: &str, session_token: Option<&str>) -> Self {
+        let token = session_token
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned);
         Self {
             base_url: base_url.trim_end_matches('/').to_owned(),
             device_key: device_key.to_owned(),
+            session_token: token,
             tls: build_tls_config(),
         }
     }
@@ -73,13 +204,146 @@ impl ApiClient {
         self.get_json(&format!("/api/friends?codes={query}"))
     }
 
+    /// `GET /api/me` — signed-in account info, or `Ok(None)` when signed out / disabled.
+    pub fn fetch_me(&self) -> Result<Option<AccountUser>, String> {
+        let (status, body) = self.request("GET", "/api/me", None)?;
+        if status == 401 || status == 404 {
+            return Ok(None);
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("HTTP {status}: {}", String::from_utf8_lossy(&body)));
+        }
+        let user: AccountUser =
+            serde_json::from_slice(&body).map_err(|e| format!("JSON inválido: {e}"))?;
+        Ok(Some(user))
+    }
+
+    /// `POST /api/me` — updates account `@username` and/or display `nick`.
+    pub fn update_me(
+        &self,
+        username: Option<&str>,
+        nick: Option<&str>,
+    ) -> Result<AccountUser, String> {
+        let mut body = json!({});
+        if let Some(u) = username.map(str::trim).filter(|s| !s.is_empty()) {
+            body["username"] = json!(u);
+        }
+        if let Some(n) = nick.map(str::trim).filter(|s| !s.is_empty()) {
+            body["nick"] = json!(n);
+        }
+        self.post_json("/api/me", &body)
+    }
+
+    /// `POST /auth/sair` — invalidates this session token on the server.
+    pub fn logout(&self) -> Result<(), String> {
+        let _ = self.request("POST", "/auth/sair", Some(b"{}"))?;
+        Ok(())
+    }
+
+    /// `GET /api/amigos` — account friends (with live online/room/unread DM info) + pending requests.
+    pub fn fetch_account_friends(&self) -> Result<AccountFriendsResp, String> {
+        self.get_json("/api/amigos")
+    }
+
+    /// `POST /api/amigos {"username": ...}` — sends a friend request by exact `@username`.
+    pub fn request_account_friend(&self, username: &str) -> Result<Value, String> {
+        self.post_json("/api/amigos", &json!({ "username": username.trim() }))
+    }
+
+    /// `POST /api/amigos/{id}/aceitar` — accepts a received friend request.
+    pub fn accept_account_friend(&self, user_id: i64) -> Result<(), String> {
+        let _: Value = self.post_json(&format!("/api/amigos/{user_id}/aceitar"), &json!({}))?;
+        Ok(())
+    }
+
+    /// `DELETE /api/amigos/{id}` — declines/cancels a request or unfriends.
+    pub fn remove_account_friend(&self, user_id: i64) -> Result<(), String> {
+        let _: Value = self.delete_json(&format!("/api/amigos/{user_id}"))?;
+        Ok(())
+    }
+
+    /// `GET /api/mensagens/{id}` — loads recent 30-day direct messages with a friend.
+    pub fn fetch_dm(&self, friend_id: i64) -> Result<Vec<DirectMessage>, String> {
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            mensagens: Vec<DirectMessage>,
+        }
+        let resp: Resp = self.get_json(&format!("/api/mensagens/{friend_id}"))?;
+        Ok(resp.mensagens)
+    }
+
+    /// `POST /api/mensagens/{id} {"texto": ...}` — sends a direct message to a friend.
+    pub fn send_dm(&self, friend_id: i64, text: &str) -> Result<DirectMessage, String> {
+        self.post_json(
+            &format!("/api/mensagens/{friend_id}"),
+            &json!({ "texto": text }),
+        )
+    }
+
     /// `GET /api/grupos` — groups this device belongs to (when accounts/groups are enabled).
     pub fn list_groups(&self) -> Result<Value, String> {
         self.get_json("/api/grupos")
     }
 
+    /// Typed `GET /api/grupos` returning every group this device/account belongs to.
+    pub fn fetch_groups(&self) -> Result<Vec<GroupSummary>, String> {
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            grupos: Vec<GroupSummary>,
+        }
+        let resp: Resp = self.get_json("/api/grupos")?;
+        Ok(resp.grupos)
+    }
+
+    /// `POST /api/grupos` — creates a new group with its default `#geral` channel and voice room.
+    pub fn create_group(&self, name: &str, nick: &str) -> Result<GroupSummary, String> {
+        self.post_json("/api/grupos", &json!({ "nome": name, "nick": nick }))
+    }
+
+    /// `POST /api/convites/{code}` — joins a group by invite code.
+    pub fn accept_invite(&self, code: &str, nick: &str) -> Result<GroupSummary, String> {
+        let clean: String = code
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if clean.is_empty() {
+            return Err("código de convite inválido".to_owned());
+        }
+        self.post_json(&format!("/api/convites/{clean}"), &json!({ "nick": nick }))
+    }
+
+    /// `POST /api/grupos/{id}/salas` — creates a new voice room inside a group (owner only).
+    pub fn add_group_room(&self, group_id: i64, name: &str) -> Result<GroupSummary, String> {
+        self.post_json(
+            &format!("/api/grupos/{group_id}/salas"),
+            &json!({ "nome": name }),
+        )
+    }
+
+    /// `POST /api/grupos/{id}/canais` — creates a new text channel inside a group (owner only).
+    pub fn add_group_channel(&self, group_id: i64, name: &str) -> Result<GroupSummary, String> {
+        self.post_json(
+            &format!("/api/grupos/{group_id}/canais"),
+            &json!({ "nome": name }),
+        )
+    }
+
+    /// `PUT /api/grupos/nick` — updates your displayed nick across every group.
+    pub fn update_group_nick(&self, nick: &str) -> Result<(), String> {
+        let _: Value = self.put_json("/api/grupos/nick", &json!({ "nick": nick }))?;
+        Ok(())
+    }
+
     /// `GET /api/grupos/{id}/agora` — live voice occupancy and online members.
     pub fn group_now(&self, group_id: &str) -> Result<Value, String> {
+        self.get_json(&format!("/api/grupos/{group_id}/agora"))
+    }
+
+    /// Typed `GET /api/grupos/{id}/agora`.
+    pub fn fetch_group_now(&self, group_id: i64) -> Result<GroupNow, String> {
         self.get_json(&format!("/api/grupos/{group_id}/agora"))
     }
 
@@ -92,6 +356,25 @@ impl ApiClient {
         self.get_json(&path)
     }
 
+    /// Typed `GET /api/grupos/{id}/mensagens?canal=<id>`.
+    pub fn fetch_group_messages(
+        &self,
+        group_id: i64,
+        channel_id: Option<i64>,
+    ) -> Result<Vec<GroupMessage>, String> {
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            mensagens: Vec<GroupMessage>,
+        }
+        let path = match channel_id {
+            Some(ch) if ch > 0 => format!("/api/grupos/{group_id}/mensagens?canal={ch}"),
+            _ => format!("/api/grupos/{group_id}/mensagens"),
+        };
+        let resp: Resp = self.get_json(&path)?;
+        Ok(resp.mensagens)
+    }
+
     /// `POST /api/grupos/{id}/mensagens` — posts a text message in a group channel.
     pub fn send_group_message(
         &self,
@@ -99,9 +382,25 @@ impl ApiClient {
         channel: Option<&str>,
         text: &str,
     ) -> Result<Value, String> {
-        let mut body = serde_json::json!({ "texto": text });
+        let mut body = json!({ "texto": text });
         if let Some(ch) = channel.filter(|s| !s.is_empty()) {
-            body["canal"] = Value::String(ch.to_owned());
+            if let Ok(n) = ch.parse::<i64>() {
+                body["canal"] = json!(n);
+            }
+        }
+        self.post_json(&format!("/api/grupos/{group_id}/mensagens"), &body)
+    }
+
+    /// Typed `POST /api/grupos/{id}/mensagens`.
+    pub fn post_group_message(
+        &self,
+        group_id: i64,
+        channel_id: Option<i64>,
+        text: &str,
+    ) -> Result<GroupMessage, String> {
+        let mut body = json!({ "texto": text });
+        if let Some(ch) = channel_id.filter(|&id| id > 0) {
+            body["canal"] = json!(ch);
         }
         self.post_json(&format!("/api/grupos/{group_id}/mensagens"), &body)
     }
@@ -109,7 +408,7 @@ impl ApiClient {
     pub fn get_json<T: DeserializeOwned>(&self, path_and_query: &str) -> Result<T, String> {
         let (status, body) = self.request("GET", path_and_query, None)?;
         if !(200..300).contains(&status) {
-            return Err(format!("HTTP {status}: {}", String::from_utf8_lossy(&body)));
+            return Err(extract_error_msg(status, &body));
         }
         serde_json::from_slice(&body).map_err(|e| format!("JSON inválido: {e}"))
     }
@@ -122,7 +421,28 @@ impl ApiClient {
         let bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
         let (status, body) = self.request("POST", path_and_query, Some(&bytes))?;
         if !(200..300).contains(&status) {
-            return Err(format!("HTTP {status}: {}", String::from_utf8_lossy(&body)));
+            return Err(extract_error_msg(status, &body));
+        }
+        serde_json::from_slice(&body).map_err(|e| format!("JSON inválido: {e}"))
+    }
+
+    pub fn put_json<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        payload: &Value,
+    ) -> Result<T, String> {
+        let bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+        let (status, body) = self.request("PUT", path_and_query, Some(&bytes))?;
+        if !(200..300).contains(&status) {
+            return Err(extract_error_msg(status, &body));
+        }
+        serde_json::from_slice(&body).map_err(|e| format!("JSON inválido: {e}"))
+    }
+
+    pub fn delete_json<T: DeserializeOwned>(&self, path_and_query: &str) -> Result<T, String> {
+        let (status, body) = self.request("DELETE", path_and_query, None)?;
+        if !(200..300).contains(&status) {
+            return Err(extract_error_msg(status, &body));
         }
         serde_json::from_slice(&body).map_err(|e| format!("JSON inválido: {e}"))
     }
@@ -158,6 +478,9 @@ impl ApiClient {
         if !self.device_key.is_empty() {
             req.push_str(&format!("X-Cpx-Aparelho: {}\r\n", self.device_key));
         }
+        if let Some(tok) = self.session_token.as_deref() {
+            req.push_str(&format!("Cookie: cpx_sessao={tok}\r\n"));
+        }
         if let Some(b) = body {
             req.push_str(&format!(
                 "Content-Type: application/json\r\nContent-Length: {}\r\n",
@@ -183,6 +506,15 @@ impl ApiClient {
             write_and_read(&mut stream, req.as_bytes(), body)
         }
     }
+}
+
+fn extract_error_msg(status: u16, body: &[u8]) -> String {
+    if let Ok(v) = serde_json::from_slice::<Value>(body) {
+        if let Some(msg) = v.get("error").and_then(Value::as_str) {
+            return msg.to_owned();
+        }
+    }
+    format!("HTTP {status}: {}", String::from_utf8_lossy(body))
 }
 
 fn write_and_read<S: Read + Write>(

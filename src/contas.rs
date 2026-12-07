@@ -34,6 +34,7 @@ pub mod perfil;
 const SESSION_COOKIE: &str = "cpx_sessao";
 const STATE_COOKIE: &str = "cpx_oauth";
 const BACK_COOKIE: &str = "cpx_volta";
+const APP_PORT_COOKIE: &str = "cpx_app_port";
 /// Sessions unused for this long are deleted.
 const SESSION_IDLE_SECS: i64 = 365 * 24 * 3600;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -504,6 +505,12 @@ fn clean_back(path: &str) -> Option<&str> {
     ok.then_some(path)
 }
 
+/// An unprivileged localhost port for native desktop OAuth loopback handoff.
+fn clean_app_port(raw: &str) -> Option<u16> {
+    let port: u16 = raw.parse().ok()?;
+    (port >= 1024).then_some(port)
+}
+
 fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
@@ -646,6 +653,7 @@ async fn login(State(contas): State<ContasState>, RawQuery(query): RawQuery) -> 
     let back = query_param(&query, "volta")
         .and_then(clean_back)
         .unwrap_or("/");
+    let app_port = query_param(&query, "app_port").and_then(clean_app_port);
     let state = random_hex(16);
     let url = format!(
         "{}?client_id={}&redirect_uri={}&response_type=code&scope=openid&state={state}&prompt=select_account",
@@ -664,6 +672,17 @@ async fn login(State(contas): State<ContasState>, RawQuery(query): RawQuery) -> 
         header::SET_COOKIE,
         set_cookie(BACK_COOKIE, back, 600, secure),
     );
+    if let Some(port) = app_port {
+        headers.append(
+            header::SET_COOKIE,
+            set_cookie(APP_PORT_COOKIE, &port.to_string(), 600, secure),
+        );
+    } else {
+        headers.append(
+            header::SET_COOKIE,
+            set_cookie(APP_PORT_COOKIE, "", 0, secure),
+        );
+    }
     response
 }
 
@@ -679,6 +698,7 @@ async fn callback(
         .and_then(clean_back)
         .unwrap_or("/")
         .to_owned();
+    let app_port = cookie(&headers, APP_PORT_COOKIE).and_then(clean_app_port);
     let failed = |why: &str| {
         eprintln!("Login com Google falhou: {why}");
         Redirect::to(&format!("{back}?conta=erro")).into_response()
@@ -715,7 +735,11 @@ async fn callback(
         return failed("banco indisponível");
     };
     let secure = contas.secure();
-    let mut response = Redirect::to(&format!("{back}?conta=entrou")).into_response();
+    let target = match app_port {
+        Some(port) => format!("http://127.0.0.1:{port}/cpx-auth?token={token}"),
+        None => format!("{back}?conta=entrou"),
+    };
+    let mut response = Redirect::to(&target).into_response();
     let h = response.headers_mut();
     h.append(
         header::SET_COOKIE,
@@ -723,6 +747,10 @@ async fn callback(
     );
     h.append(header::SET_COOKIE, set_cookie(STATE_COOKIE, "", 0, secure));
     h.append(header::SET_COOKIE, set_cookie(BACK_COOKIE, "", 0, secure));
+    h.append(
+        header::SET_COOKIE,
+        set_cookie(APP_PORT_COOKIE, "", 0, secure),
+    );
     response
 }
 
@@ -878,6 +906,9 @@ pub mod tests {
         assert_eq!(clean_back("//malicioso.exemplo"), None);
         assert_eq!(clean_back("https://malicioso.exemplo"), None);
         assert_eq!(clean_back("/a?b=c"), None);
+        assert_eq!(clean_app_port("49152"), Some(49152));
+        assert_eq!(clean_app_port("80"), None);
+        assert_eq!(clean_app_port("abc"), None);
     }
 
     #[test]

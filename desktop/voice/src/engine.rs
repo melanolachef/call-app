@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::codec::{OpusVoiceDecoder, OpusVoiceEncoder};
-use crate::io::{open_default_input, open_default_output};
+use crate::codec::{OpusStereoDecoder, OpusVoiceDecoder, OpusVoiceEncoder};
+use crate::io::{open_input_device, open_output_device};
 use crate::jitter::{JitterBuffer, PlayoutAction, FRAME_RTP_TICKS, FRAME_SAMPLES};
 use crate::mixer::{AudioMixer, SoundpadMixer, Vad};
 use crate::noise::{NoiseMode, VoiceProcessor};
@@ -35,12 +35,19 @@ enum PlaybackCmd {
         opus: Vec<u8>,
         arrived: Instant,
     },
+    InboundScreenOpus {
+        rtp_ts: u64,
+        opus: Vec<u8>,
+        arrived: Instant,
+    },
+    ClearScreenAudio,
     RemovePeer(u64),
     SetPeerGain {
         peer_id: u64,
         gain: f32,
     },
     SetMasterVolume(f32),
+    SetScreenVolume(f32),
     SetDeafened(bool),
     PlaySound(Vec<f32>, f32),
     Stop,
@@ -48,6 +55,8 @@ enum PlaybackCmd {
 
 enum CaptureCmd {
     SetMuted(bool),
+    SetPttEnabled(bool),
+    SetPttPressed(bool),
     SetNoiseMode(NoiseMode),
     PlaySound(Vec<f32>, f32),
     Stop,
@@ -75,17 +84,29 @@ impl VoiceEngine {
         master_volume: f32,
         on_event: impl Fn(VoiceEvent) + Send + Sync + 'static,
     ) -> Result<Self, String> {
+        Self::start_with_devices(noise_mode, master_volume, None, None, on_event)
+    }
+
+    pub fn start_with_devices(
+        noise_mode: NoiseMode,
+        master_volume: f32,
+        input_device: Option<&str>,
+        output_device: Option<&str>,
+        on_event: impl Fn(VoiceEvent) + Send + Sync + 'static,
+    ) -> Result<Self, String> {
         let on_event = Arc::new(on_event);
         let running = Arc::new(AtomicBool::new(true));
         let (cap_tx, cap_rx) = mpsc::channel();
         let (play_tx, play_rx) = mpsc::channel();
+        let in_dev = input_device.map(str::to_owned);
+        let out_dev = output_device.map(str::to_owned);
 
         let cap_thread = {
             let cb = on_event.clone();
             let flag = running.clone();
             std::thread::Builder::new()
                 .name("cpx-voice-in".to_owned())
-                .spawn(move || run_capture(noise_mode, cap_rx, flag, cb))
+                .spawn(move || run_capture(noise_mode, in_dev, cap_rx, flag, cb))
                 .map_err(|e| format!("thread de captura de voz: {e}"))?
         };
         let play_thread = {
@@ -93,7 +114,7 @@ impl VoiceEngine {
             let flag = running.clone();
             std::thread::Builder::new()
                 .name("cpx-voice-out".to_owned())
-                .spawn(move || run_playback(master_volume, play_rx, flag, cb))
+                .spawn(move || run_playback(master_volume, out_dev, play_rx, flag, cb))
                 .map_err(|e| format!("thread de saída de voz: {e}"))?
         };
 
@@ -115,12 +136,42 @@ impl VoiceEngine {
         });
     }
 
+    pub fn push_screen_audio_opus(&self, rtp_ts: u64, opus: Vec<u8>) {
+        let _ = self.play_tx.send(PlaybackCmd::InboundScreenOpus {
+            rtp_ts,
+            opus,
+            arrived: Instant::now(),
+        });
+    }
+
+    pub fn clear_screen_audio(&self) {
+        let _ = self.play_tx.send(PlaybackCmd::ClearScreenAudio);
+    }
+
+    pub fn set_screen_volume(&self, vol: f32) {
+        let _ = self.play_tx.send(PlaybackCmd::SetScreenVolume(vol));
+    }
+
+    /// Plays a short local UI feedback cue (e.g. join/mute/wake) without
+    /// injecting it into the outgoing microphone stream.
+    pub fn play_local_cue(&self, samples: Vec<f32>, gain: f32) {
+        let _ = self.play_tx.send(PlaybackCmd::PlaySound(samples, gain));
+    }
+
     pub fn remove_peer(&self, peer_id: u64) {
         let _ = self.play_tx.send(PlaybackCmd::RemovePeer(peer_id));
     }
 
     pub fn set_muted(&self, muted: bool) {
         let _ = self.cap_tx.send(CaptureCmd::SetMuted(muted));
+    }
+
+    pub fn set_ptt_enabled(&self, enabled: bool) {
+        let _ = self.cap_tx.send(CaptureCmd::SetPttEnabled(enabled));
+    }
+
+    pub fn set_ptt_pressed(&self, pressed: bool) {
+        let _ = self.cap_tx.send(CaptureCmd::SetPttPressed(pressed));
     }
 
     pub fn set_deafened(&self, deafened: bool) {
@@ -173,11 +224,12 @@ impl Drop for VoiceEngine {
 
 fn run_capture(
     noise_mode: NoiseMode,
+    input_device: Option<String>,
     rx: Receiver<CaptureCmd>,
     running: Arc<AtomicBool>,
     on_event: Arc<dyn Fn(VoiceEvent) + Send + Sync>,
 ) {
-    let Ok(mut input) = open_default_input() else {
+    let Ok(mut input) = open_input_device(input_device.as_deref()) else {
         return;
     };
     let Ok(mut encoder) = OpusVoiceEncoder::new() else {
@@ -187,6 +239,9 @@ fn run_capture(
     let mut soundpad = SoundpadMixer::default();
     let mut vad = Vad::default();
     let mut muted = false;
+    let mut ptt_enabled = false;
+    let mut ptt_pressed = false;
+    let mut gate_gain = 1.0f32;
     let mut last_speaking = false;
     let mut rtp_ts = 0u64;
     let mut pcm = [0.0f32; FRAME_SAMPLES];
@@ -196,6 +251,8 @@ fn run_capture(
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
                 CaptureCmd::SetMuted(m) => muted = m,
+                CaptureCmd::SetPttEnabled(e) => ptt_enabled = e,
+                CaptureCmd::SetPttPressed(p) => ptt_pressed = p,
                 CaptureCmd::SetNoiseMode(mode) => processor.set_mode(mode),
                 CaptureCmd::PlaySound(s, g) => soundpad.play(s, g),
                 CaptureCmd::Stop => return,
@@ -206,27 +263,31 @@ fn run_capture(
             continue;
         }
 
-        if muted {
-            pcm.fill(0.0);
-        } else {
+        let open = !muted && (!ptt_enabled || ptt_pressed);
+        let was_open = gate_gain > 0.001;
+        if open || was_open {
             processor.process(&mut pcm);
+            gate_gain = apply_gate_ramp(&mut pcm, gate_gain, open);
+        } else {
+            pcm.fill(0.0);
         }
 
         // Inject soundpad post-noise-suppression so music/SFX aren't filtered out.
-        if soundpad.is_playing() {
+        let sp_active = soundpad.is_playing();
+        if sp_active {
             soundpad.next_frame(&mut sp_buf);
             for (dst, &src) in pcm.iter_mut().zip(sp_buf.iter()) {
                 *dst = (*dst + src).clamp(-0.98, 0.98);
             }
         }
 
-        let speaking = !muted && vad.update(&pcm);
+        let speaking = open && vad.update(&pcm);
         if speaking != last_speaking {
             last_speaking = speaking;
             on_event(VoiceEvent::LocalSpeaking(speaking));
         }
 
-        if !muted || soundpad.is_playing() {
+        if open || was_open || sp_active {
             if let Ok(opus) = encoder.encode(&pcm) {
                 on_event(VoiceEvent::OutboundOpus {
                     opus: Arc::from(opus),
@@ -238,19 +299,41 @@ fn run_capture(
     }
 }
 
+/// Applies a smooth 5 ms (240-sample at 48 kHz) linear gain ramp when opening
+/// or closing the mute/PTT gate so transitions never click.
+fn apply_gate_ramp(pcm: &mut [f32], current_gain: f32, open: bool) -> f32 {
+    const RAMP_SAMPLES: f32 = 240.0; // 5 ms at 48 kHz
+    let target = if open { 1.0 } else { 0.0 };
+    let mut g = current_gain;
+    let step = 1.0 / RAMP_SAMPLES;
+    for sample in pcm.iter_mut() {
+        if g < target {
+            g = (g + step).min(target);
+        } else if g > target {
+            g = (g - step).max(target);
+        }
+        *sample *= g;
+    }
+    g
+}
+
 fn run_playback(
     master_volume: f32,
+    output_device: Option<String>,
     rx: Receiver<PlaybackCmd>,
     running: Arc<AtomicBool>,
     on_event: Arc<dyn Fn(VoiceEvent) + Send + Sync>,
 ) {
-    let Ok(mut output) = open_default_output() else {
+    let Ok(mut output) = open_output_device(output_device.as_deref()) else {
         return;
     };
     let mut mixer = AudioMixer::new();
     mixer.set_master_volume(master_volume);
     let mut soundpad = SoundpadMixer::default();
     let mut peers: BTreeMap<u64, PeerDecoder> = BTreeMap::new();
+    let mut screen_jitter = JitterBuffer::new();
+    let mut screen_decoder = OpusStereoDecoder::new().ok();
+    let mut screen_pcm = [0.0f32; FRAME_SAMPLES * 2];
     let mut stereo_out = [0.0f32; FRAME_SAMPLES * 2];
     let mut sp_buf = [0.0f32; FRAME_SAMPLES];
     let mut next_tick = Instant::now();
@@ -272,12 +355,23 @@ fn run_playback(
                     });
                     entry.jitter.push(rtp_ts, opus, arrived);
                 }
+                PlaybackCmd::InboundScreenOpus {
+                    rtp_ts,
+                    opus,
+                    arrived,
+                } => {
+                    screen_jitter.push(rtp_ts, opus, arrived);
+                }
+                PlaybackCmd::ClearScreenAudio => {
+                    screen_jitter = JitterBuffer::new();
+                }
                 PlaybackCmd::RemovePeer(id) => {
                     peers.remove(&id);
                     mixer.remove_peer(id);
                 }
                 PlaybackCmd::SetPeerGain { peer_id, gain } => mixer.set_peer_gain(peer_id, gain),
                 PlaybackCmd::SetMasterVolume(v) => mixer.set_master_volume(v),
+                PlaybackCmd::SetScreenVolume(v) => mixer.set_screen_volume(v),
                 PlaybackCmd::SetDeafened(d) => mixer.set_deafened(d),
                 PlaybackCmd::PlaySound(s, g) => soundpad.play(s, g),
                 PlaybackCmd::Stop => return,
@@ -305,6 +399,17 @@ fn run_playback(
             }
         }
 
+        let screen_slice = match (screen_decoder.as_mut(), screen_jitter.pop()) {
+            (Some(dec), PlayoutAction::Packet(pkt)) => {
+                if dec.decode(&pkt, &mut screen_pcm).is_ok() {
+                    Some(screen_pcm.as_slice())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
         let slices: Vec<(u64, &[f32])> = active_ids
             .iter()
             .filter_map(|id| peers.get(id).map(|pd| (*id, pd.pcm.as_slice())))
@@ -315,7 +420,7 @@ fn run_playback(
         } else {
             None
         };
-        mixer.mix(&slices, None, sp, &mut stereo_out);
+        mixer.mix(&slices, screen_slice, sp, &mut stereo_out);
 
         for (&id, pd) in &mut peers {
             let speaking = active_ids.contains(&id) && mixer.is_peer_speaking(id);
@@ -337,5 +442,42 @@ fn run_playback(
         } else if now.duration_since(next_tick) > Duration::from_millis(100) {
             next_tick = now;
         }
+    }
+}
+
+/// Generates a short, smooth-envelope 48 kHz mono sine tone for local UI cues
+/// (join voice, mute/unmute, wake alert) with zero external audio assets.
+pub fn synth_tone(freq_hz: f32, duration_ms: u32, amp: f32) -> Vec<f32> {
+    let total = ((crate::jitter::SAMPLE_RATE as u64 * duration_ms as u64) / 1000) as usize;
+    if total == 0 {
+        return Vec::new();
+    }
+    let sr = crate::jitter::SAMPLE_RATE as f32;
+    (0..total)
+        .map(|i| {
+            let phase = 2.0 * std::f32::consts::PI * freq_hz * (i as f32) / sr;
+            let env = (std::f32::consts::PI * (i as f32) / (total as f32)).sin();
+            phase.sin() * env * amp.clamp(0.0, 0.5)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gate_ramp_fades_smoothly_without_hard_steps() {
+        let mut frame = [1.0f32; FRAME_SAMPLES];
+        let g = apply_gate_ramp(&mut frame, 0.0, true);
+        assert!((g - 1.0).abs() < 1e-5);
+        assert!(frame[0] < 0.01);
+        assert!((frame[240] - 1.0).abs() < 1e-4);
+
+        let mut closing = [1.0f32; FRAME_SAMPLES];
+        let g2 = apply_gate_ramp(&mut closing, 1.0, false);
+        assert!(g2.abs() < 1e-5);
+        assert!(closing[0] > 0.99);
+        assert!(closing[240].abs() < 1e-4);
     }
 }

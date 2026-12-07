@@ -85,6 +85,7 @@ pub struct AppConfig {
     pub invisible: bool,
     pub device_key: String,
     pub friend_secret: String,
+    pub session_token: String,
     pub owner_keys: BTreeMap<String, String>,
     pub saved_rooms: Vec<SavedRoom>,
     pub friends: Vec<SavedFriend>,
@@ -103,6 +104,7 @@ impl Default for AppConfig {
             invisible: false,
             device_key: random_hex(16),
             friend_secret: random_hex(32),
+            session_token: String::new(),
             owner_keys: BTreeMap::new(),
             saved_rooms: Vec::new(),
             friends: Vec::new(),
@@ -132,6 +134,11 @@ impl AppConfig {
             .map_err(|e| std::io::Error::other(format!("serialize config: {e}")))?;
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, json)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
         std::fs::rename(tmp, path)?;
         Ok(())
     }
