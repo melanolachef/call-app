@@ -1,120 +1,59 @@
-# Cliente nativo em Rust: estudo
+# Cliente nativo em Rust (`cpx-app` + `cpx-core` + `cpx-rtc` + `cpx-voice`)
 
-Estudo reunido em 23/11/2026 para escrever o CPX Call nativo em Rust, para
-Windows e Linux. As versões de crates e o estado dos projetos foram conferidos
-nessa data. O que não deu para confirmar está marcado como **não verificado**
-em cada documento. Antes de decidir qualquer ponto, rode o spike
-correspondente.
+_Atualizado em 2026-12-07. O estudo técnico original de 23/11/2026 está preservado
+nos documentos `01` a `05` abaixo como referência histórica; as fases 0 a 3 já
+foram implementadas e mergeadas na `main` (PR #298 / #301)._
 
 | Documento | Assunto |
 |---|---|
-| [01-protocolo.md](01-protocolo.md) | O contrato de hoje: HTTP, WebSocket, mensagens entre participantes, negociação WebRTC e as armadilhas para quem não é navegador |
-| [02-webrtc.md](02-webrtc.md) | Qual WebRTC usar em Rust, bitrate em mesh, quando vale um SFU |
-| [03-captura-encoder.md](03-captura-encoder.md) | Captura de tela e de som do jogo, encoder na placa de vídeo (Windows e Linux), clipes |
-| [04-voz-atalhos.md](04-voz-atalhos.md) | Voz (entrada/saída, Opus, eco e ruído, jitter buffer) e atalhos globais |
-| [05-interface-distribuicao.md](05-interface-distribuicao.md) | Interface nativa, receber e decodificar vídeo, câmera, instalador e atualização |
+| [01-protocolo.md](01-protocolo.md) | Contrato HTTP, WebSocket, mensagens entre participantes e negociação WebRTC (estudo de 23/11) |
+| [02-webrtc.md](02-webrtc.md) | Comparativo WebRTC em Rust, escolha do `str0m`, bitrate em mesh e SFU (estudo de 23/11) |
+| [03-captura-encoder.md](03-captura-encoder.md) | Captura de tela, áudio do jogo, encoders na placa de vídeo e clipes (estudo de 23/11) |
+| [04-voz-atalhos.md](04-voz-atalhos.md) | Pipeline de voz (Opus, RNNoise, jitter buffer) e atalhos globais (estudo de 23/11) |
+| [05-interface-distribuicao.md](05-interface-distribuicao.md) | Interface nativa (Slint), decodificação de vídeo, câmera, instalador e migração do Tauri (estudo de 23/11) |
 
-## Escolhas propostas
+## Escolhas fechadas e implementadas
 
-| Parte | Proposta | Plano B |
-|---|---|---|
-| WebRTC | **str0m** (Rust puro, sans-IO; GCC/pacer, TWCC, NACK/RTX, PLI) | `libwebrtc` da LiveKit, que aceita quadros já codificados |
-| Codec de tela | **H.264** Constrained Baseline/High, packetization-mode=1 | HEVC/AV1 só depois (a RX 5500 XT não faz AV1) |
-| Captura e encoder no Windows | **WGC → video processor D3D11 → MFT de hardware** (o protótipo) | AMF/NVENC direto |
-| Captura e encoder no Linux | **Portal ScreenCast + PipeWire (DMA-BUF) → VA-API** (GStreamer `vah264enc`) | `openh264` em software |
-| Som do jogo | **Process loopback do WASAPI** (exclui o próprio app); monitor do PipeWire no Linux | Loopback clássico |
-| Áudio | **cpal** 0.18 + **opus** 0.4 + **sonora** (eco, ruído e ganho em Rust puro) | `webrtc-audio-processing` (C++) |
-| Jitter buffer de voz | **Nosso**, pequeno, com FEC e PLC do Opus | O NetEQ do `libwebrtc` |
-| Atalhos | Windows: Raw Input (hook de hoje como reserva). Linux: XInput2 no X11, portal `GlobalShortcuts` no Wayland | evdev (grupo `input`) ou só com a janela em foco |
-| Interface | **Slint** 1.19+ (redesenha só quando muda, GIF animado, textura wgpu) | egui |
-| Decodificar vídeo | **gpu-video** (Vulkan Video) → Media Foundation D3D11VA → `openh264` | ffmpeg (`ffmpeg-the-third`) |
-| Instalador e atualização | **cargo-packager** + updater (NSIS no Windows, AppImage e .deb no Linux) | Velopack |
+| Parte | O que está no código hoje (`main`) |
+|---|---|
+| WebRTC | **str0m** (`desktop/rtc/`, Rust puro sans-IO: `ShareSession`, `MeshRtc`, `NativeReceiver`, TURN UDP RFC 5766, controlador de bitrate sem espiral de queda + warmup 4 s) |
+| Protocolo / Contas | **`cpx-core`** (`desktop/core/`: WebSocket com reconexão exponencial, cliente HTTP/HTTPS `rustls`, contas/grupos/DMs, `AppConfig`, código de amigo) |
+| Codec de tela | **H.264** (`packetization-mode=1`) |
+| Captura e encoder (Windows) | **WGC → D3D11 → Media Foundation H.264 GPU** (`desktop/src/share/` no Tauri `0.7.0` e `desktop/app/src/capture.rs` + `video.rs` no `cpx-app`) |
+| Decodificação de vídeo (Windows) | **Media Foundation H.264 + D3D11VA** (`MF_LOW_LATENCY`, recorte por display aperture) com fallback `openh264` |
+| Captura e vídeo (Linux) | **X11 (XRandR / MIT-SHM / janelas)** + **Wayland Portal ScreenCast** + `openh264` (encode/decode em hardware VA-API/Vulkan Video fica para a próxima etapa) |
+| Som do jogo | **WASAPI Process Loopback** no Windows (exclui a árvore do próprio app ou isola a janela); monitor PulseAudio/PipeWire no Linux |
+| Voz e áudio | **`cpx-voice`** (`desktop/voice/`): **WASAPI nativo** no Windows + **PulseAudio/PipeWire** no Linux + seletor de dispositivos, **`rusty-opus`** (Opus 100% Rust puro em todas as plataformas), **`nnnoiseless`** (RNNoise), jitter buffer adaptativo com PLC, mixer por pessoa, VAD e soundpad |
+| Atalhos globais | Windows: hooks globais Win32 (teclado + mouse). Linux: XInput2 no X11 e fallback evdev |
+| Interface e shell | **Slint 1.19** (`desktop/app/ui/app.slint`, licença Royalty-Free 2.0 com crédito visível no app), bandeja do sistema, instância única, deep link `cpxcall://`, notificações WinRT / `notify-send` e login Google em 1 clique (`GET /auth/google?app_port=...`) |
+| Build de teste (Windows) | Workflow [.github/workflows/app-nativo-windows.yml](../../.github/workflows/app-nativo-windows.yml) publicando `cpx-call-nativo-windows-x64.zip` (`cpx-app.exe`, ~9,6 MB) |
 
-## A decisão grande em aberto: str0m ou libwebrtc
+> **Decisão `str0m` × `libwebrtc` (fechada):** ficamos com **`str0m` + `rusty-opus` + `nnnoiseless` + Slint** — 100% Rust, sem depender do binário C++ de 100+ MB do `libwebrtc` nem de toolchain C para `libopus`.
 
-- **str0m:** é Rust de verdade, leve, sem C++ e compila fácil no Windows e no
-  Linux. Em troca, ficam por nossa conta o jitter buffer de voz, o
-  TURN/coleta de candidatos e a junção dos pedidos de quadro-chave. O README
-  dele diz que o uso P2P foi menos testado que o uso como SFU.
-- **libwebrtc (LiveKit):** é o mesmo motor do Chrome. Traz NetEQ, eco/ruído,
-  decoders e TURN prontos, o que é forte nas fases 2 e 3. Em troca, é um
-  download de 100+ MB no build, exige clang no Linux, tem um conflito de CRT
-  no MSVC sem solução prevista e é "menos Rust".
-- **Proposta:** str0m na fase 1, porque só envia vídeo já codificado e é onde
-  ele brilha. Reavaliar antes da fase 2 com o spike de voz: se o nosso jitter
-  buffer com o Opus não ficar tão bom quanto o navegador, migrar para o
-  libwebrtc nas fases 2 e 3.
+## Estado das fases
 
-## Roteiro
+- ✅ **Fase 0 — Base comum (`cpx-core` + `cpx-rtc`):** concluída e na `main`.
+- ✅ **Fase 1 — Compartilhar tela nativo no app Windows (Tauri `0.7.0`):** concluída e publicada na release `app-v0.7.0` (WGC + D3D11 + Media Foundation GPU, seletor com miniaturas, WASAPI Process Loopback, controlador de bitrate sem espiral de queda + warmup 4 s).
+- ✅ **Fase 2 — Voz 100% em Rust (`cpx-voice`):** concluída e na `main` (WASAPI / PulseAudio-PipeWire, `rusty-opus`, `nnnoiseless`, jitter buffer adaptativo, mixer, VAD, soundpad, seletor de dispositivos).
+- ✅ **Fase 3 — Cliente standalone em Slint (`cpx-app`, Windows + Linux):** implementado, compilando e passando testes em CI nos dois sistemas, com artefato `cpx-app.exe` já gerado na `main`.
 
-Cada fase só começa depois que os spikes dela passam. Os spikes, com os
-critérios de pronto, estão em cada documento.
+## O que ainda está em aberto
 
-### Fase 0: base comum (dá para fazer no Pop!_OS)
-1. Biblioteca `cpx-core` com a sinalização do [01](01-protocolo.md): entra
-   numa sala pelo WebSocket, troca perfil e responde às mensagens P2P.
-2. Spike: str0m ↔ Chrome/Edge/Firefox com H.264 de um arquivo e com
-   `openh264`. Medir interop, o BWE inicial (str0m #1127) e a remoção dos NAL
-   de preenchimento.
+### Para a virada `1.0` (substituir o app Tauri)
+- [ ] **Validação em campo no Windows:** testar `cpx-app.exe` ao vivo com jogos e amigos (voz, captura GPU, áudio isolado WASAPI, assistir live, atalhos globais, bandeja e login Google 1-clique).
+- [ ] **Instalador e auto-updater:** empacotar `cpx-app` com `cargo-packager` (NSIS `currentUser` com o mesmo `identifier` `app.cpxcall.desktop` e manifesto `latest.json` para migração transparente do Tauri `0.7.0` para o nativo `1.0`), além de **AppImage** e **`.deb`** no Linux.
+- [ ] **Decodificador VP8 no `cpx-app`:** para assistir transmissões vindas de navegadores que escolhem VP8 em vez de H.264.
+- [ ] **Câmera nativa:** Media Foundation no Windows; Portal Camera + PipeWire no Linux.
+- [ ] **Hardware encode/decode no Linux:** VA-API (`vah264enc`) / Vulkan Video (`gpu-video`).
+- [ ] **Polimento menor:** atualizar o parágrafo "Sobre" em `desktop/app/ui/app.slint` para citar também os backends do Windows (WASAPI, WGC/D3D11VA, Win32).
 
-### Fase 1: compartilhar tela pelo app do Windows
-1. O protótipo `captura.rs` vira o `Capturer`/`Encoder` do
-   [03](03-captura-encoder.md), seção 10. O AMF vai para VBR de baixa
-   latência.
-2. Uma conexão extra por pessoa que assiste: o app sempre oferece
-   (`sendonly`), sinalizada por `{native:{…}}` dentro de `data` ([02](02-webrtc.md)).
-   O servidor não muda; o `webrtc.js` ganha um segundo `RTCPeerConnection`
-   que só responde.
-3. O bitrate fica com o app: o mínimo das estimativas de quem assiste × 0,85
-   e no máximo 1 quadro-chave a cada ~500 ms para todos.
-4. Medir com jogo rodando (PresentMon/typeperf) contra o Edge.
-5. Firefox sem OpenH264 não decodifica: nesse caso volta para o
-   compartilhamento pela WebView.
+### Depois (`1.0+`)
+- [ ] **Clipes (#103):** anel em RAM com os últimos ~30 s já codificados e montagem de MP4 sem recodificar ([03-captura-encoder.md](03-captura-encoder.md), seção 8).
+- [ ] **SFU (#25):** quando o upload de quem compartilha em mesh não der conta (o próprio `str0m` serve de base).
 
-### Fase 2: voz em Rust
-cpal → sonora → Opus → RTP, e RTP → jitter buffer → Opus → mistura (volume
-por pessoa) → saída. O soundpad entra depois da supressão de ruído. O
-apertar para falar passa para Raw Input. Aqui se decide str0m ou libwebrtc.
+## Riscos ainda relevantes
 
-### Fase 3: interface nativa (e Linux)
-1. Slint no lugar do WebView2.
-2. Receber vídeo: gpu-video/Media Foundation → NV12 → shader.
-3. Câmera: Media Foundation no Windows; portal Camera + PipeWire no Linux.
-4. Linux:
-   - captura por portal + PipeWire;
-   - VA-API;
-   - atalhos por XInput2 ou portal;
-   - AppImage e .deb.
-5. Migração do Tauri:
-   - a 0.3.0 do Tauri já sai com atualizador;
-   - o nativo 1.0 usa o mesmo `identifier` e é instalado como mais uma
-     versão;
-   - o Linux estreia direto no nativo.
-
-### Depois
-- Clipes (#103): anel em RAM com os últimos ~30 s já codificados e montagem
-  do MP4 sem recodificar ([03](03-captura-encoder.md), seção 8).
-- SFU (#25): quando o upload de quem compartilha não der conta. O str0m
-  também serve para isso.
-
-## O que dá para fazer em cada máquina
-
-| | Windows | Pop!_OS |
-|---|---|---|
-| `cpx-core` (sinalização, str0m, interop com o navegador) | sim | sim |
-| Captura e encoder da fase 1 (WGC, Media Foundation) | sim | não |
-| Voz (cpal, Opus, sonora) | sim | sim |
-| Interface Slint e decodificação | sim | sim |
-| Captura no Linux (portal, PipeWire, VA-API) | não | sim; melhor no 24.04 em Wayland, porque o 22.04 traz GStreamer 1.20 sem os encoders VA novos |
-
-## Riscos que atravessam tudo
-
-- **COSMIC (Pop 24.04) e GNOME 46 (Ubuntu 24.04) não têm o portal de atalhos
-  globais.** O apertar para falar com o jogo em foco cai no evdev ou só
-  funciona com a janela em foco.
-- **Anti-cheat e jogos rodando como administrador** podem bloquear captura e
-  atalhos (não verificado).
-- **A licença do Slint** (Royalty-free 2.0) exige um crédito visível no app.
-  Ninguém da área jurídica revisou.
-- **O mesh limita pelo upload** de quem compartilha: cerca de 27 Mbit/s para
-  11 pessoas assistindo a 2,5 Mbit/s.
+- **COSMIC (Pop 24.04) e GNOME 46 (Ubuntu 24.04)** ainda não oferecem portal `GlobalShortcuts` (fallback fica em evdev opcional ou atalhos com a janela em foco).
+- **Anti-cheat e jogos rodando como administrador** no Windows podem restringir captura ou hooks em alguns títulos (validar nos testes de campo).
+- **Licença do Slint (Royalty-Free 2.0):** crédito visível já incluído em `desktop/app/ui/app.slint` e no `LEIA-ME.txt`.
+- **Upload em mesh:** continua proporcional ao número de espectadores × bitrate (mitigado pelo orçamento de banda e resolvido de vez só com SFU).

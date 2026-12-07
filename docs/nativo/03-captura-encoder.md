@@ -3,6 +3,7 @@
 _Pesquisa de 2026-11-23. Contexto: fases 1–3 do cliente nativo (ver CLAUDE.md,
 "Próximos passos"). Itens marcados **[não verificado]** não foram confirmados em
 fonte primária nesta pesquisa; confira antes de depender deles._
+_Status em 2026-12-07: Windows (WGC → D3D11 → Media Foundation H.264 GPU + WASAPI Process Loopback) já está em produção no `app-v0.7.0` e no `cpx-app`; Linux já tem X11 MIT-SHM + Wayland Portal ScreenCast + `openh264` (ficando em aberto VA-API/Vulkan Video e Clipes #103). Veja [README.md](README.md)._
 
 ## 1. Resumo e decisões propostas
 

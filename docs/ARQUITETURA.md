@@ -49,9 +49,11 @@ flowchart LR
 | [src/signaling.rs](../src/signaling.rs) | O WebSocket de cada participante, com ping a cada 25 s |
 | [src/presence.rs](../src/presence.rs) | Amigos: código de amigo e quem está em que sala, só em memória |
 | [src/ice.rs](../src/ice.rs) | Credenciais de TURN da Cloudflare, em cache por 12 h |
-| [static/](../static/) | Páginas (`index.html` = início, `room.html` = sala), estilos e scripts comuns |
+| [src/contas.rs](../src/contas.rs) / [src/contas/](../src/contas/) | Contas opcionais (Google OAuth + `app_port`), amigos, grupos, canais de texto e mensagens diretas em SQLite |
+| [src/limits.rs](../src/limits.rs) | Limites contra abuso (rate limit por IP e por conta) |
+| [static/](../static/) | Páginas (`index.html` = início, `room.html` = sala, `termos.html`, `privacidade.html`), estilos, layout mobile e scripts comuns |
 | [static/room/](../static/room/) | O script da sala, um arquivo por assunto (veja abaixo) |
-| [desktop/](../desktop/) | O app para Windows (Tauri 2), veja [APP-WINDOWS.md](APP-WINDOWS.md) |
+| [desktop/](../desktop/) | Workspace Rust: app Windows Tauri 2 (`.` — [APP-WINDOWS.md](APP-WINDOWS.md)) + cliente 100% nativo em Slint (`app/`, `core/`, `rtc/`, `voice/` — [docs/nativo/README.md](nativo/README.md)) |
 | [docs/design/](design/) | O design das telas (Claude Design) |
 
 O script da sala fica dividido em `static/room/`: `estado`, `sessao`
@@ -76,13 +78,8 @@ memória** enquanto a pessoa está lá. Com isso:
   esteja transmitindo) e entra na voz da sala nova sozinho;
 - `PUT /api/grupos/{id}/icone` (só o dono) guarda o ícone do grupo: só imagem
   embutida (`data:image/jpeg|png|webp`), nunca um link.
-- **Chat do grupo (#geral, #223, `src/contas/conversa.rs`):** guardado 30 dias
-  como as mensagens diretas. `GET /api/grupos/{id}/mensagens` (as últimas 50,
-  `?antes=<id>` para as anteriores, `?depois=<id>` para as novas),
-  `POST` com `{"texto"}` e `DELETE .../mensagens/{msg}` (quem mandou ou o
-  dono). Nada é empurrado: a página pergunta o que há de novo a cada 4 s
-  enquanto o chat está na tela (`groupChat` em `static/grupos.js`, usado no
-  Início e na sala). Fica no limite de pedidos das mensagens, não no da conta.
+- **Chat do grupo (múltiplos canais de texto, #223 / #258, `src/contas/conversa.rs`):** vários canais de texto por grupo (criar, renomear e apagar, com `#geral` padrão), suporte a GIFs e emojis, guardado 30 dias como as mensagens diretas. `GET /api/grupos/{id}/mensagens` (as últimas 50, `?antes=<id>` para as anteriores, `?depois=<id>` para as novas), `POST` com `{"texto"}` e `DELETE .../mensagens/{msg}` (quem mandou ou o dono). Nada é empurrado: a página pergunta o que há de novo a cada 4 s enquanto o chat está na tela (`groupChat` em `static/grupos.js`, usado no Início e na sala). Fica no limite de pedidos das mensagens, não no da conta.
+- **Gestão de call no grupo:** arrastar e mover participantes entre salas de voz (#266), botão **Acordar** com som de alerta (#267) e som de saída da call (#268).
 - **Ver outro grupo ou o Início sem sair da call (#223):** na sala larga (≥ 1200 px),
   clicar noutro grupo ou no ícone do Início na coluna da esquerda não troca de
   página: um grupo mostra o #geral e os membros dele, o Início mostra Amigos e
@@ -104,10 +101,11 @@ O cliente só manda uma coisa ao servidor: `{ "to": <id>, "data": <qualquer JSON
 | `{"type":"signal","from","data"}` | Um `data` que outro participante mandou para você |
 | `{"type":"full","max"}` | A sala está cheia |
 
-Todo o resto vive dentro de `data` e só os navegadores entendem: perfil
+Todo o resto vive dentro de `data` e só os clientes entendem: perfil
 (`nick`, `photo`, `hwH264`), SDP (`description`), candidatos ICE
 (`candidate`), `sharing`, `watch`, `voice`, `camera`, `camWatch`, `chat`,
-`reaction` e `restart`.
+`reaction`, `restart` e `native` (sinalização da conexão extra de compartilhamento
+nativo na GPU via `str0m`).
 
 Quem entra por último manda a *offer*, então cada par negocia uma vez só, com
 quatro faixas fixas: **tela**, **som da tela**, **voz** e **câmera**. Começar ou
@@ -121,10 +119,10 @@ parar qualquer uma é só `replaceTrack()`, sem renegociar.
 - **Faixas `sendrecv` negociadas uma vez, por quem entra:** iniciar e parar o compartilhamento é só `replaceTrack()`. Assim não há colisão de offers e o padrão "perfect negotiation" fica dispensável.
 - **H.264 só quando ajuda:** cada navegador detecta se codifica H.264 na placa de vídeo (Media Capabilities, `powerEfficient`) e avisa os outros junto com o nick. Quem compartilha só usa H.264 se tiver encoder de hardware e quem assiste não for Firefox (que depende de um plugin que pode faltar); senão, VP8, que funciona em todo navegador.
 - **Qualidade:** quem compartilha escolhe resolução (480p, 720p, 1080p, 1440p), FPS (15, 30, 60) e a prioridade: Fluidez (`contentHint = "motion"`, `maintain-framerate`) ou Nitidez (`"text"`, `maintain-resolution`). O padrão é 720p a 30 FPS com Fluidez. Os limites ficam no encoder (`scaleResolutionDownBy`, `maxFramerate`, `maxBitrate` ≈ 0,09 bit por pixel por quadro, entre 0,8 e 6 Mb/s; 720p30 ≈ 2,5 Mb/s), o que funciona com qualquer captura, e muda na hora durante a transmissão.
-- **Ajuste automático:** se o encoder relatar que está limitado pela CPU por ~15 s (PC esquentando com o jogo), a transmissão desce um degrau a partir da escolha (Fluidez perde resolução primeiro, Nitidez perde quadros primeiro) e quem compartilha é avisado; depois de 2 minutos tranquilos, sobe de volta (no máximo duas descidas por transmissão). Com 3 ou mais pessoas assistindo, já começa um degrau abaixo.
+- **Ajuste automático e estabilidade com vários espectadores:** se o encoder relatar que está limitado pela CPU por ~15 s (PC esquentando com o jogo), a transmissão desce um degrau a partir da escolha (Fluidez perde resolução primeiro, Nitidez perde quadros primeiro) e quem compartilha é avisado; depois de 2 minutos tranquilos, sobe de volta (no máximo duas descidas por transmissão). No navegador, um orçamento global de upload de 10 Mbps divide a banda de forma justa entre múltiplos espectadores (com `x-google-min-bitrate=600` no SDP e auto-recovery). No compartilhamento nativo em Rust (`desktop/rtc/`), o controlador de bitrate acompanha a estimativa TWCC sem espiral de queda, usa warmup de 4 s e piso contra outliers ao entrar um novo espectador, evitando derrubar a qualidade de quem já assistia.
 - **Assistir sob demanda:** quem compartilha só envia o vídeo para quem clicou em "Assistir" (`replaceTrack` com a faixa para quem assiste e `null` para os outros). Ninguém codifica nem decodifica vídeo que não está sendo visto.
-- **Imagem nítida desde o começo:** o vídeo começa com uma estimativa de banda de 1,5 Mbps (`x-google-start-bitrate`), em vez de abrir em 180p e levar uns 20 s para ficar nítido; se a conexão real for pior, a estimativa cai sozinha.
-- **Som da transmissão:** o áudio vem junto com a tela quando o navegador permite (no Chrome/Edge do Windows, "Tela inteira" com "Compartilhar áudio do sistema", ou uma aba com "Compartilhar áudio da guia"). Sem tratamento de voz (que estraga música e jogo), com `restrictOwnAudio` para o som dos amigos não voltar em eco, e Opus em estéreo a 128 kbps.
+- **Imagem nítida desde o começo:** o vídeo começa com uma estimativa de banda de 1,5 Mbps (`x-google-start-bitrate=1500` e `x-google-min-bitrate=600`), em vez de abrir em 180p e levar uns 20 s para ficar nítido; se a conexão real for pior, a estimativa cai sozinha.
+- **Som da transmissão:** o áudio vem junto com a tela quando o navegador permite (no Chrome/Edge do Windows, "Tela inteira" com "Compartilhar áudio do sistema", ou uma aba com "Compartilhar áudio da guia") — e no app Windows (`0.7.0+`) ou no cliente nativo Rust, vem isolado por janela via **WASAPI Process Loopback** sem vazar as vozes da call. Sem tratamento de voz (que estraga música e jogo), com `restrictOwnAudio` para o som dos amigos não voltar em eco, e Opus em estéreo a 128 kbps.
 - **Voz:** microfone com cancelamento de eco, supressão de ruído e ganho automático. A supressão padrão é o RNNoise (rede neural em WebAssembly, `static/ruido/`, ~1,5% de um núcleo) num AudioWorklet entre o microfone e a mixagem (`static/room/ruido.js`); sem WebAssembly SIMD ou fora de 48 kHz, cai na do navegador; só quem está na voz envia e ouve. Terceira faixa por conexão, com custo desprezível para quem compartilha.
 - **Câmera leve e sob demanda:** 360p a 15 FPS e no máximo 400 kbps (240p, 12 FPS e 250 kbps enquanto a pessoa compartilha a tela). Cada um avisa (`camWatch`) se o card de quem está com câmera aparece na sua tela (aba visível e card à vista), e só então o vídeo é codificado para ele.
 - **Aparência:** cor de destaque, tema (Escuro, Grafite ou Meia-noite) e fundo em degradê ou imagem própria. Só na sua tela, salva no navegador e aplicada no `<head>` para não piscar o visual padrão.

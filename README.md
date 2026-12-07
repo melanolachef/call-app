@@ -41,18 +41,18 @@ entrou, e a conta (opcional) guarda só o @usuário e um identificador do Google
 | **Compartilhar tela** | Cada pessoa compartilha a própria tela, com o **som** do jogo ou da aba. Um botão escolhe a **qualidade**: resolução (480p a 1440p), FPS (15, 30 ou 60) e se, quando faltar fôlego, mantém a fluidez (jogos) ou a nitidez (texto), com atalhos Jogo, Jogo liso e Texto. Quem assiste vê em tela cheia ou numa janela flutuante por cima do jogo. |
 | **Voz** | Canal de voz como no Discord, com supressão de ruído por IA (tira teclado e ventilador, como a do Discord), anel verde em quem fala, **apertar para falar** e atalhos para mutar o microfone (**Ctrl+Shift+M**) e o fone (**Ctrl+Shift+D**), que dá para trocar nas configurações. |
 | **Câmera** | Câmera leve no card de cada pessoa, enviada só para quem está vendo o card. |
-| **Chat** | Mensagens em balões, emojis e reações que flutuam pela tela. Nada fica salvo. |
-| **Block e salas** | Seu **Block** é uma sala fixa com link que nunca muda; as salas por onde você passa ficam na lista, com quem está em cada uma agora. |
-| **Amigos** | Troque **códigos de amigo** (sem conta) e veja em que call cada um está agora, com um clique para entrar. Dá para ficar **invisível**. |
-| **Do seu jeito** | Nick, foto (ou um GIF animado), banner, cor de destaque, tema e fundo, tudo salvo só no seu navegador. |
-| **App para Windows** | A mesma sala numa janela própria, com a tecla de falar e os atalhos do microfone e do fone funcionando **com o jogo em foco**. |
+| **Chat** | Mensagens em balões, emojis, GIFs e reações que flutuam pela tela, além de vários canais de texto nos grupos e mensagens diretas entre amigos. |
+| **Grupos, Block e salas** | Grupos estilo Discord com vários canais de voz e texto, mover pessoas entre salas e botão **Acordar**; seu **Block** é uma sala fixa com link que nunca muda. |
+| **Amigos** | Troque **códigos de amigo** (sem conta) ou adicione por **@usuário** (com conta opcional) e veja em que call cada um está agora, com um clique para entrar. Dá para ficar **invisível**. |
+| **Do seu jeito** | Nick, foto (ou um GIF animado), banner, cor de destaque, tema e fundo. |
+| **App para Windows** | Compartilhamento de tela nativo na placa de vídeo com seletor de miniaturas e áudio isolado do jogo/janela, overlay no jogo, bandeja perto do relógio e tecla de falar / atalhos funcionando **com o jogo em foco**. |
 
 ## Como usar
 
 | Onde | Como |
 |---|---|
-| **Navegador** | Abra **[cpx-call.fly.dev](https://cpx-call.fly.dev)**, escolha um nick e crie uma sala. Chrome, Edge e Firefox no computador; no celular dá para assistir, falar e conversar. |
-| **Windows** | Baixe o **[instalador](https://github.com/melanolachef/call-app/releases/latest/download/CPX-Call-Windows.exe)** (2 MB). O Windows pode avisar que o app não é reconhecido enquanto ele ganha reputação: **Mais informações › Executar assim mesmo**. |
+| **Navegador** | Abra **[cpx-call.fly.dev](https://cpx-call.fly.dev)**, escolha um nick e crie uma sala. Chrome, Edge e Firefox no computador; no celular tem layout de app para assistir, falar, conversar e compartilhar tela. |
+| **Windows** | Baixe o **[instalador](https://github.com/melanolachef/call-app/releases/latest/download/CPX-Call-Windows.exe)** (~4 MB, com atualização automática). O Windows pode avisar que o app não é reconhecido enquanto ele ganha reputação: **Mais informações › Executar assim mesmo**. |
 | **Seu próprio servidor** | Um binário só, sem banco de dados. Veja [Hospedar](docs/HOSPEDAR.md) para rodar no seu PC ou no Fly.io. |
 | **Do código** | `cargo run --release` e abra http://localhost:3000. Detalhes no [CONTRIBUTING.md](CONTRIBUTING.md). |
 
@@ -92,6 +92,7 @@ o hash das sessões; apagar a conta apaga tudo. Detalhes em
 | Entender a arquitetura e as decisões técnicas | [docs/ARQUITETURA.md](docs/ARQUITETURA.md) |
 | Rodar o seu servidor (local, rede, Fly.io, TURN) | [docs/HOSPEDAR.md](docs/HOSPEDAR.md) |
 | Desenvolver ou publicar o app para Windows | [docs/APP-WINDOWS.md](docs/APP-WINDOWS.md) |
+| Acompanhar o cliente 100% nativo em Rust (Windows e Linux) | [docs/nativo/README.md](docs/nativo/README.md) |
 | Ver o design das telas | [docs/design/cpx-call-componentes.html](docs/design/cpx-call-componentes.html) (componentes e sala, atual) e [docs/design/cpx-call-design.html](docs/design/cpx-call-design.html) (início e celular, versão anterior); abra no navegador |
 | Contribuir com código | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Reportar uma falha de segurança | [SECURITY.md](SECURITY.md) |
