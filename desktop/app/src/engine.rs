@@ -195,6 +195,8 @@ struct ActiveRoom {
     voice_rx: Option<Receiver<VoiceEvent>>,
     watching_peer: Option<u64>,
     decoder: Option<VideoDecoder>,
+    received_video_frame: bool,
+    last_pli_at: Option<Instant>,
     frame_counter: u32,
     fps_window_start: Instant,
     last_video_stats: String,
@@ -1057,10 +1059,19 @@ fn handle_command(
                 }
                 r.watching_peer = Some(peer_id);
                 r.decoder = VideoDecoder::new().ok();
+                r.received_video_frame = false;
+                r.last_pli_at = Some(Instant::now());
                 r.frame_counter = 0;
                 r.fps_window_start = Instant::now();
-                r.last_video_stats.clear();
+                let connected = r.mesh.is_connected(peer_id) || r.native_recv.is_connected(peer_id);
+                r.last_video_stats = if connected {
+                    "Aguardando vídeo…".to_owned()
+                } else {
+                    "Conectando P2P…".to_owned()
+                };
                 r.client.set_watch(peer_id, true);
+                r.mesh.request_screen_keyframe(peer_id);
+                r.native_recv.request_keyframe(peer_id);
                 push_room_ui(ui, &state.config, r);
             }
         }
@@ -1074,6 +1085,8 @@ fn handle_command(
                     v.clear_screen_audio();
                 }
                 r.decoder = None;
+                r.received_video_frame = false;
+                r.last_pli_at = None;
                 r.last_video_stats.clear();
                 push_room_ui(ui, &state.config, r);
             }
@@ -1262,6 +1275,8 @@ fn open_room(config: &AppConfig, room_id: &str, owner_key: String) -> Result<Act
         voice_rx: None,
         watching_peer: None,
         decoder: None,
+        received_video_frame: false,
+        last_pli_at: None,
         frame_counter: 0,
         fps_window_start: Instant::now(),
         last_video_stats: String::new(),
@@ -1758,12 +1773,18 @@ fn pump_room_events(
                 room.peer_volumes_pct.clear();
                 room.watching_peer = None;
                 room.decoder = None;
+                room.received_video_frame = false;
+                room.last_pli_at = None;
                 room.frame_counter = 0;
                 room.last_video_stats.clear();
                 if let Some(v) = room.voice.as_ref() {
                     v.clear_screen_audio();
                 }
-                let stun: Vec<String> = ice.iter().flat_map(IceServer::stun_urls).collect();
+                let mut stun: Vec<String> = ice.iter().flat_map(IceServer::stun_urls).collect();
+                if stun.is_empty() {
+                    stun.push("stun:stun.cloudflare.com:3478".to_owned());
+                    stun.push("stun:stun.l.google.com:19302".to_owned());
+                }
                 let turn: Vec<TurnServer> = ice
                     .iter()
                     .flat_map(IceServer::turn_udp_entries)
@@ -1838,6 +1859,8 @@ fn pump_room_events(
                 if room.watching_peer == Some(id) {
                     room.watching_peer = None;
                     room.decoder = None;
+                    room.received_video_frame = false;
+                    room.last_pli_at = None;
                     room.last_video_stats.clear();
                     if let Some(v) = room.voice.as_ref() {
                         v.clear_screen_audio();
@@ -1855,6 +1878,9 @@ fn pump_room_events(
                     room.watching_peer = None;
                     room.native_recv.close(id);
                     room.decoder = None;
+                    room.received_video_frame = false;
+                    room.last_pli_at = None;
+                    room.last_video_stats.clear();
                     if let Some(v) = room.voice.as_ref() {
                         v.clear_screen_audio();
                     }
@@ -2132,6 +2158,14 @@ fn pump_webrtc(room: &mut ActiveRoom, ui: &Weak<MainWindow>) -> bool {
                     v.push_screen_audio_opus(rtp_time_48khz, opus.to_vec());
                 }
             }
+            MeshEvent::Connected { peer_id } => {
+                if room.watching_peer == Some(peer_id) && !room.received_video_frame {
+                    room.last_video_stats = "Aguardando vídeo…".to_owned();
+                    room.mesh.request_screen_keyframe(peer_id);
+                    room.last_pli_at = Some(now);
+                    dirty = true;
+                }
+            }
             MeshEvent::VideoData {
                 peer_id,
                 track: TrackKind::ScreenVideo,
@@ -2141,12 +2175,32 @@ fn pump_webrtc(room: &mut ActiveRoom, ui: &Weak<MainWindow>) -> bool {
             } if room.watching_peer == Some(peer_id) => {
                 dirty |= decode_and_show(room, &data, ui);
             }
+            MeshEvent::VideoData {
+                peer_id,
+                track: TrackKind::ScreenVideo,
+                codec,
+                ..
+            } if room.watching_peer == Some(peer_id) && !room.received_video_frame => {
+                let msg = format!("Codec não suportado ({codec:?})");
+                if room.last_video_stats != msg {
+                    room.last_video_stats = msg;
+                    dirty = true;
+                }
+            }
             _ => {}
         }
     }
 
     for ev in room.native_recv.poll(now) {
         match ev {
+            NativeRecvEvent::Connected { peer_id } => {
+                if room.watching_peer == Some(peer_id) && !room.received_video_frame {
+                    room.last_video_stats = "Aguardando vídeo…".to_owned();
+                    room.native_recv.request_keyframe(peer_id);
+                    room.last_pli_at = Some(now);
+                    dirty = true;
+                }
+            }
             NativeRecvEvent::Answer { peer_id, sdp } => {
                 room.client.send_signal(
                     peer_id,
@@ -2191,6 +2245,20 @@ fn pump_webrtc(room: &mut ActiveRoom, ui: &Weak<MainWindow>) -> bool {
         }
     }
 
+    // While waiting for the very first keyframe of a watched screen, periodically
+    // re-request an RTCP PLI so an already-running stream sends an IDR right away.
+    if let Some(pid) = room.watching_peer {
+        if !room.received_video_frame
+            && room
+                .last_pli_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_millis(1500))
+        {
+            room.mesh.request_screen_keyframe(pid);
+            room.native_recv.request_keyframe(pid);
+            room.last_pli_at = Some(now);
+        }
+    }
+
     dirty
 }
 
@@ -2202,8 +2270,15 @@ fn decode_and_show(room: &mut ActiveRoom, annex_b: &[u8], ui: &Weak<MainWindow>)
         return false;
     };
     let backend = dec.backend_name();
-    room.frame_counter += 1;
     let mut stats_updated = false;
+    if !room.received_video_frame {
+        room.received_video_frame = true;
+        room.last_video_stats = format!("{height}p · {backend}");
+        room.fps_window_start = Instant::now();
+        room.frame_counter = 0;
+        stats_updated = true;
+    }
+    room.frame_counter += 1;
     let elapsed = room.fps_window_start.elapsed();
     if elapsed >= Duration::from_secs(1) {
         let fps = (room.frame_counter as f64 / elapsed.as_secs_f64()).round() as u32;

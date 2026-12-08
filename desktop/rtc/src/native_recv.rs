@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use str0m::change::SdpOffer;
 use str0m::crypto::{self, CryptoProvider};
 use str0m::format::Codec;
-use str0m::media::MediaKind;
+use str0m::media::{KeyframeRequestKind, MediaKind, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, Input, Output, Rtc, RtcError};
 
@@ -54,6 +54,8 @@ struct RecvConn {
     socket: UdpSocket,
     local_addr: SocketAddr,
     sdp_mid: String,
+    video_mid: Option<Mid>,
+    connected: bool,
     next_timeout: Instant,
     stun_tx: Option<TransactionId>,
     srflx_found: bool,
@@ -79,16 +81,11 @@ impl RecvConn {
             .local_addr()
             .map_err(|e| format!("local_addr: {e}"))?;
 
-        let mut config = Rtc::builder()
+        let config = Rtc::builder()
             .set_crypto_provider(crypto)
             .clear_codecs()
-            .enable_opus(true, false);
-        config
-            .codec_config()
-            .add_h264(108.into(), Some(109.into()), true, 0x42e01f);
-        config
-            .codec_config()
-            .add_h264(127.into(), Some(121.into()), true, 0x42001f);
+            .enable_opus(true, false)
+            .enable_h264(true);
         let mut rtc = config.build(now);
         let cand = Candidate::host(local_addr, Protocol::Udp)
             .map_err(|e| format!("host candidate: {e}"))?;
@@ -111,6 +108,8 @@ impl RecvConn {
             socket,
             local_addr,
             sdp_mid,
+            video_mid: None,
+            connected: false,
             next_timeout: now,
             stun_tx: None,
             srflx_found: false,
@@ -283,31 +282,49 @@ impl RecvConn {
                     self.next_timeout = t;
                     return;
                 }
+                Ok(Output::Event(Event::MediaAdded(ma))) => {
+                    if ma.kind == MediaKind::Video && self.video_mid.is_none() {
+                        self.video_mid = Some(ma.mid);
+                    }
+                }
                 Ok(Output::Event(Event::Connected)) => {
+                    self.connected = true;
+                    if let Some(mid) = self.video_mid {
+                        if let Some(mut writer) = self.rtc.writer(mid) {
+                            let _ = writer.request_keyframe(None, KeyframeRequestKind::Pli);
+                        }
+                    }
                     out.push(NativeRecvEvent::Connected {
                         peer_id: self.peer_id,
                     });
                 }
-                Ok(Output::Event(Event::MediaData(data))) => match data.params.spec().codec {
-                    Codec::H264 => out.push(NativeRecvEvent::VideoFrame {
-                        peer_id: self.peer_id,
-                        data: data.data,
-                        rtp_time_90khz: data.time.numer(),
-                    }),
-                    Codec::Opus => out.push(NativeRecvEvent::AudioPacket {
-                        peer_id: self.peer_id,
-                        opus: data.data,
-                        rtp_time_48khz: data.time.numer(),
-                    }),
-                    _ if data.params.spec().codec.kind() == MediaKind::Video => {
-                        out.push(NativeRecvEvent::VideoFrame {
+                Ok(Output::Event(Event::MediaData(data))) => {
+                    if data.params.spec().codec.kind() == MediaKind::Video
+                        && self.video_mid.is_none()
+                    {
+                        self.video_mid = Some(data.mid);
+                    }
+                    match data.params.spec().codec {
+                        Codec::H264 => out.push(NativeRecvEvent::VideoFrame {
                             peer_id: self.peer_id,
                             data: data.data,
                             rtp_time_90khz: data.time.numer(),
-                        });
+                        }),
+                        Codec::Opus => out.push(NativeRecvEvent::AudioPacket {
+                            peer_id: self.peer_id,
+                            opus: data.data,
+                            rtp_time_48khz: data.time.numer(),
+                        }),
+                        _ if data.params.spec().codec.kind() == MediaKind::Video => {
+                            out.push(NativeRecvEvent::VideoFrame {
+                                peer_id: self.peer_id,
+                                data: data.data,
+                                rtp_time_90khz: data.time.numer(),
+                            });
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                },
+                }
                 Ok(Output::Event(_)) => {}
                 Err(RtcError::Io(_)) => {
                     self.next_timeout = Instant::now() + Duration::from_millis(20);
@@ -394,6 +411,27 @@ impl NativeReceiver {
 
     pub fn close(&mut self, peer_id: u64) {
         self.conns.remove(&peer_id);
+    }
+
+    pub fn is_connected(&self, peer_id: u64) -> bool {
+        self.conns.get(&peer_id).is_some_and(|c| c.connected)
+    }
+
+    pub fn request_keyframe(&mut self, peer_id: u64) -> bool {
+        let Some(conn) = self.conns.get_mut(&peer_id) else {
+            return false;
+        };
+        let (true, Some(mid)) = (conn.connected, conn.video_mid) else {
+            return false;
+        };
+        let Some(mut writer) = conn.rtc.writer(mid) else {
+            return false;
+        };
+        let ok = writer
+            .request_keyframe(None, KeyframeRequestKind::Pli)
+            .is_ok();
+        conn.drain(&mut self.pending);
+        ok
     }
 
     pub fn clear(&mut self) {
