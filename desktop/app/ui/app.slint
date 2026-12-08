@@ -1,4 +1,10 @@
 import { ScrollView } from "std-widgets.slint";
+import "./fonts/Inter-Regular.ttf";
+import "./fonts/Inter-Medium.ttf";
+import "./fonts/Inter-SemiBold.ttf";
+import "./fonts/Inter-Bold.ttf";
+import "./fonts/JetBrainsMono-Regular.ttf";
+import "./fonts/JetBrainsMono-Bold.ttf";
 
 export struct PeerItem {
     id: int,
@@ -259,7 +265,7 @@ component CpxInput inherits Rectangle {
         text <=> root.text;
         color: Tokens.text;
         font-size: 13px;
-        font-family: mono ? "JetBrains Mono" : "";
+        font-family: mono ? "JetBrains Mono" : "Inter";
         selection-background-color: Tokens.accent;
         selection-foreground-color: Tokens.on-accent;
         vertical-alignment: center;
@@ -356,6 +362,8 @@ component AccentSwatch inherits Rectangle {
 export component MainWindow inherits Window {
     title: "CPX Call";
     icon: @image-url("../../icons/icon.png");
+    default-font-family: "Inter";
+    default-font-size: 13px;
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 960px;
@@ -3321,7 +3329,7 @@ export component MainWindow inherits Window {
                                 spacing: 6px;
                                 Text { text: "CPX Call · Cliente 100% nativo em Rust"; color: Tokens.text; font-size: 14px; font-weight: 600; }
                                 Text {
-                                    text: "Zero navegador embutido. WebRTC via str0m, voz Opus/RNNoise sobre PipeWire/PulseAudio, captura X11 (XRandR/SHM/janelas) e Wayland Portal ScreenCast, atalhos globais XInput2/evdev e interface em Slint (Royalty-Free 2.0).";
+                                    text: "Zero navegador embutido. WebRTC via str0m, voz Opus/RNNoise (WASAPI no Windows e PipeWire/PulseAudio no Linux), captura GPU WGC/D3D11VA no Windows e X11/Wayland no Linux, atalhos globais nativos e interface em Slint (Royalty-Free 2.0).";
                                     color: Tokens.muted;
                                     font-size: 13px;
                                     wrap: word-wrap;

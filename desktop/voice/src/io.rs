@@ -688,7 +688,10 @@ mod wasapi {
                 },
             },
         };
-        let prop = PROPVARIANT {
+        // Wrap `PROPVARIANT` in `ManuallyDrop` so `PROPVARIANT::drop` does NOT
+        // invoke `PropVariantClear` -> `CoTaskMemFree` on our stack-allocated `params`
+        // (which causes an immediate `STATUS_HEAP_CORRUPTION` crash on Windows).
+        let prop = ManuallyDrop::new(PROPVARIANT {
             Anonymous: PROPVARIANT_0 {
                 Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
                     vt: VT_BLOB,
@@ -704,7 +707,7 @@ mod wasapi {
                     },
                 }),
             },
-        };
+        });
 
         let (tx, rx) = mpsc::channel();
         let handler: IActivateAudioInterfaceCompletionHandler = ActivationHandler {
@@ -712,18 +715,21 @@ mod wasapi {
         }
         .into();
 
-        let _op = unsafe {
+        let op = unsafe {
             ActivateAudioInterfaceAsync(
                 VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
                 &IAudioClient::IID,
-                Some(&prop),
+                Some(&*prop),
                 &handler,
             )
             .map_err(|e| format!("WASAPI Process Loopback indisponível: {}", e.message()))?
         };
-        rx.recv_timeout(Duration::from_secs(3))
+        let result = rx
+            .recv_timeout(Duration::from_secs(3))
             .map_err(|_| "WASAPI Process Loopback não respondeu".to_owned())?
-            .map_err(|e| format!("WASAPI Process Loopback: {}", e.message()))
+            .map_err(|e| format!("WASAPI Process Loopback: {}", e.message()));
+        drop(op);
+        result
     }
 
     /// Real-time 48 kHz mono float32 WASAPI microphone capture.

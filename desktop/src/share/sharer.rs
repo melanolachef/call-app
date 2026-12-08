@@ -453,8 +453,16 @@ fn take_output(
                 let mut ptr = std::ptr::null_mut();
                 let mut len = 0;
                 buffer.Lock(&mut ptr, None, Some(&mut len))?;
-                let raw = std::slice::from_raw_parts(ptr, len as usize).to_vec();
+                let raw = if ptr.is_null() || len == 0 {
+                    Vec::new()
+                } else {
+                    std::slice::from_raw_parts(ptr, len as usize).to_vec()
+                };
                 buffer.Unlock()?;
+                if raw.is_empty() {
+                    ManuallyDrop::drop(&mut out.pEvents);
+                    return Ok(None);
+                }
                 let data = h264::clean_access_unit(&raw);
                 let keyframe = h264::is_keyframe(&data);
                 let time = sample.GetSampleTime().unwrap_or(0);
