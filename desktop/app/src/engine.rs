@@ -25,7 +25,8 @@ use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel
 
 use crate::auth::start_google_login;
 use crate::capture::{
-    fit_dimensions, list_capture_sources, window_pid_for_source, CaptureSource, ScreenCapture,
+    capture_source_thumbnail, fit_dimensions, list_capture_sources, window_pid_for_source,
+    CaptureSource, ScreenCapture,
 };
 use crate::clipboard::copy_to_clipboard;
 use crate::hotkeys::{HotkeyConfig, HotkeyEvent, HotkeyService};
@@ -995,22 +996,116 @@ fn handle_command(
         }
         AppCommand::OpenSharePicker => {
             state.cached_sources = list_capture_sources();
-            let items: Vec<CaptureSourceItem> = state
-                .cached_sources
+            let sources_snapshot = state.cached_sources.clone();
+            let initial_meta: Vec<(String, String, String, bool)> = sources_snapshot
                 .iter()
-                .map(|s| CaptureSourceItem {
-                    id: SharedString::from(&s.id),
-                    label: SharedString::from(&s.label),
-                    detail: SharedString::from(&s.detail),
+                .map(|s| {
+                    (
+                        s.id.clone(),
+                        s.label.clone(),
+                        s.detail.clone(),
+                        s.is_window(),
+                    )
                 })
                 .collect();
+
             let ui_c = ui.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(w) = ui_c.upgrade() {
-                    w.set_capture_sources(ModelRc::new(VecModel::from(items)));
+                    let build = |m: &(String, String, String, bool)| CaptureSourceItem {
+                        id: SharedString::from(&m.0),
+                        label: SharedString::from(&m.1),
+                        detail: SharedString::from(&m.2),
+                        is_window: m.3,
+                        has_thumbnail: false,
+                        thumbnail: Image::default(),
+                    };
+                    let all_items: Vec<CaptureSourceItem> =
+                        initial_meta.iter().map(build).collect();
+                    let screen_items: Vec<CaptureSourceItem> =
+                        initial_meta.iter().filter(|m| !m.3).map(build).collect();
+                    let window_items: Vec<CaptureSourceItem> =
+                        initial_meta.iter().filter(|m| m.3).map(build).collect();
+                    w.set_capture_sources(ModelRc::new(VecModel::from(all_items)));
+                    w.set_screen_sources(ModelRc::new(VecModel::from(screen_items)));
+                    w.set_window_sources(ModelRc::new(VecModel::from(window_items)));
                     w.set_share_picker_open(true);
                 }
             });
+
+            // Capture real 16:9 preview thumbnails asynchronously on a helper
+            // thread so the Share Picker opens instantaneously with zero lag.
+            let ui_thumbs = ui.clone();
+            let _ = std::thread::Builder::new()
+                .name("cpx-share-thumbs".to_owned())
+                .spawn(move || {
+                    struct RawSourceThumb {
+                        id: String,
+                        label: String,
+                        detail: String,
+                        is_window: bool,
+                        thumb: Option<(u32, u32, Vec<u8>)>,
+                    }
+                    let mut captured: Vec<RawSourceThumb> =
+                        Vec::with_capacity(sources_snapshot.len());
+                    let mut budget = 14usize;
+                    for src in &sources_snapshot {
+                        let thumb = if budget > 0 {
+                            budget -= 1;
+                            capture_source_thumbnail(src, 256, 144)
+                        } else {
+                            None
+                        };
+                        captured.push(RawSourceThumb {
+                            id: src.id.clone(),
+                            label: src.label.clone(),
+                            detail: src.detail.clone(),
+                            is_window: src.is_window(),
+                            thumb,
+                        });
+                    }
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = ui_thumbs.upgrade() {
+                            if !w.get_share_picker_open() {
+                                return;
+                            }
+                            let to_item = |raw: &RawSourceThumb| {
+                                let (has_thumbnail, thumbnail) =
+                                    if let Some((tw, th, ref rgb)) = raw.thumb {
+                                        let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
+                                            rgb, tw, th,
+                                        );
+                                        (true, Image::from_rgb8(buf))
+                                    } else {
+                                        (false, Image::default())
+                                    };
+                                CaptureSourceItem {
+                                    id: SharedString::from(&raw.id),
+                                    label: SharedString::from(&raw.label),
+                                    detail: SharedString::from(&raw.detail),
+                                    is_window: raw.is_window,
+                                    has_thumbnail,
+                                    thumbnail,
+                                }
+                            };
+                            let all_items: Vec<CaptureSourceItem> =
+                                captured.iter().map(to_item).collect();
+                            let screen_items: Vec<CaptureSourceItem> = captured
+                                .iter()
+                                .filter(|r| !r.is_window)
+                                .map(to_item)
+                                .collect();
+                            let window_items: Vec<CaptureSourceItem> = captured
+                                .iter()
+                                .filter(|r| r.is_window)
+                                .map(to_item)
+                                .collect();
+                            w.set_capture_sources(ModelRc::new(VecModel::from(all_items)));
+                            w.set_screen_sources(ModelRc::new(VecModel::from(screen_items)));
+                            w.set_window_sources(ModelRc::new(VecModel::from(window_items)));
+                        }
+                    });
+                });
         }
         AppCommand::StartShareSource {
             source_id,

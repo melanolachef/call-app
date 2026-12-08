@@ -499,6 +499,12 @@ fn main() -> Result<(), slint::PlatformError> {
         engine.send(AppCommand::JoinRoom(room_arg));
     }
 
+    ui.show()?;
+    desktop_shell::apply_dark_titlebar();
+    slint::Timer::single_shot(std::time::Duration::from_millis(120), || {
+        desktop_shell::apply_dark_titlebar();
+    });
+
     let result = ui.run();
     engine.send(AppCommand::Shutdown);
     result

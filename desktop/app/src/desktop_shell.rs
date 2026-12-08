@@ -104,6 +104,13 @@ pub fn register_deep_link_protocol() {
     win::register_protocol();
 }
 
+/// Enables the dark native Win32 titlebar (`DWMWA_USE_IMMERSIVE_DARK_MODE`) on
+/// Windows 10/11 so the window frame matches CPX Call's dark UI. No-op elsewhere.
+pub fn apply_dark_titlebar() {
+    #[cfg(windows)]
+    win::apply_dark_titlebar();
+}
+
 /// Keeps the single-instance OS mutex alive while `cpx-app` is running.
 pub struct SingleInstanceGuard {
     #[cfg(windows)]
@@ -227,6 +234,57 @@ mod win {
         fn GetLastError() -> u32;
         fn CloseHandle(handle: *mut c_void) -> i32;
         fn GetCurrentThreadId() -> u32;
+        fn GetCurrentProcessId() -> u32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(cb: unsafe extern "system" fn(HWND, LPARAM) -> i32, lparam: LPARAM) -> i32;
+        fn GetWindowThreadProcessId(hwnd: HWND, process_id: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: HWND) -> i32;
+        fn GetWindowTextLengthW(hwnd: HWND) -> i32;
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: HWND,
+            attribute: u32,
+            value: *const c_void,
+            value_size: u32,
+        ) -> i32;
+    }
+
+    pub fn apply_dark_titlebar() {
+        const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+        const DWMWA_USE_IMMERSIVE_DARK_MODE_PRE_20H1: u32 = 19;
+
+        unsafe extern "system" fn enum_cb(hwnd: HWND, target_pid: LPARAM) -> i32 {
+            let mut pid: u32 = 0;
+            let _ = GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == target_pid as u32
+                && IsWindowVisible(hwnd) != 0
+                && GetWindowTextLengthW(hwnd) > 0
+            {
+                let dark: i32 = 1;
+                let ptr = (&dark as *const i32).cast::<c_void>();
+                let size = std::mem::size_of::<i32>() as u32;
+                if DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ptr, size) != 0 {
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_USE_IMMERSIVE_DARK_MODE_PRE_20H1,
+                        ptr,
+                        size,
+                    );
+                }
+            }
+            1
+        }
+
+        unsafe {
+            let pid = GetCurrentProcessId();
+            let _ = EnumWindows(enum_cb, pid as LPARAM);
+        }
     }
 
     fn to_wide(s: &str) -> Vec<u16> {

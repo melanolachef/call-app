@@ -1,0 +1,336 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tokens } from "../tokens.slint";
+import { CaptureSourceItem } from "../types.slint";
+import { CpxButton, CpxChoice, CpxIcon, CpxSwitch } from "../components.slint";
+
+// Single visual preview card (16:9 thumbnail + label + resolution detail)
+component SourcePreviewCard inherits Rectangle {
+    in property <CaptureSourceItem> src;
+    in property <bool> selected: false;
+    callback picked(string);
+    callback start-now(string);
+
+    horizontal-stretch: 1;
+    height: 176px;
+    border-radius: 10px;
+    background: selected ? Tokens.accent.with-alpha(0.14) : (ta.has-hover ? Tokens.raised : Tokens.frame);
+    border-width: selected ? 2px : 1px;
+    border-color: selected ? Tokens.accent : (ta.has-hover ? Tokens.muted : Tokens.border);
+    clip: true;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 8px;
+
+        // 16:9 thumbnail box
+        Rectangle {
+            height: 112px;
+            border-radius: 6px;
+            background: #09090B;
+            border-width: 1px;
+            border-color: Tokens.line;
+            clip: true;
+
+            if src.has-thumbnail: Image {
+                width: 100%;
+                height: 100%;
+                source: src.thumbnail;
+                image-fit: cover;
+            }
+
+            if !src.has-thumbnail: VerticalLayout {
+                width: 100%;
+                height: 100%;
+                alignment: center;
+                spacing: 6px;
+                HorizontalLayout {
+                    alignment: center;
+                    CpxIcon {
+                        icon-size: 28px;
+                        icon-color: selected ? Tokens.accent : Tokens.faint;
+                        commands: src.is-window
+                            ? "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5z M3 9h18"
+                            : "M2 4h20v13H2z M8 21h8 M12 17v4";
+                    }
+                }
+                Text {
+                    text: src.is-window ? "Janela" : "Tela";
+                    color: Tokens.faint;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                }
+            }
+
+            // Subtle pill badge on top-right
+            if selected: Rectangle {
+                x: parent.width - 76px;
+                y: 6px;
+                width: 70px;
+                height: 20px;
+                border-radius: 10px;
+                background: Tokens.accent;
+                Text {
+                    text: "Selecionado";
+                    color: Tokens.on-accent;
+                    font-size: 9px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Source name + resolution detail
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: src.label;
+                color: Tokens.text;
+                font-size: 12px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: src.detail;
+                color: Tokens.muted;
+                font-size: 10px;
+                font-family: "JetBrains Mono";
+                overflow: elide;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(src.id); }
+        double-clicked => { root.start-now(src.id); }
+    }
+}
+
+// Discord-style Share Picker modal (matches static/room.html `.share-dialog`)
+export component SharePickerModal inherits Rectangle {
+    in-out property <int> share-height: 720;
+    in-out property <int> share-fps: 30;
+    in-out property <bool> share-audio: true;
+    in-out property <int> picker-tab: 0; // 0 = Telas, 1 = Aplicativos
+    in-out property <string> selected-source-id: "";
+
+    in property <[CaptureSourceItem]> screen-sources;
+    in property <[CaptureSourceItem]> window-sources;
+
+    callback close;
+    callback refresh;
+    callback start-share-source(string, bool, int, int);
+
+    width: 100%;
+    height: 100%;
+    background: #000000C4;
+
+    TouchArea { clicked => { root.close(); } }
+
+    Rectangle {
+        width: 720px;
+        height: 590px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Tokens.card;
+        border-width: 1px;
+        border-color: Tokens.border;
+        border-radius: 12px;
+        clip: true;
+        TouchArea {}
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            padding: 20px;
+            spacing: 12px;
+
+            // Header
+            HorizontalLayout {
+                alignment: space-between;
+                VerticalLayout {
+                    spacing: 2px;
+                    Text { text: "Compartilhar tela"; color: Tokens.text; font-size: 18px; font-weight: 700; }
+                    Text { text: "Escolha uma tela ou janela aberta e a qualidade da transmissão."; color: Tokens.muted; font-size: 12px; }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    CpxButton { label: "Atualizar"; variant: "ghost"; small: true; y: 4px; clicked => { root.refresh(); } }
+                    CpxButton { label: "✕"; variant: "ghost"; small: true; y: 4px; clicked => { root.close(); } }
+                }
+            }
+
+            // Tabs: Telas | Aplicativos
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                CpxChoice {
+                    label: "Telas (" + screen-sources.length + ")";
+                    active: picker-tab == 0;
+                    clicked => { root.picker-tab = 0; }
+                }
+                CpxChoice {
+                    label: "Aplicativos (" + window-sources.length + ")";
+                    active: picker-tab == 1;
+                    clicked => { root.picker-tab = 1; }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.line; }
+
+            // 2-Column Visual Thumbnail Grid
+            ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    spacing: 10px;
+                    padding-bottom: 8px;
+                    alignment: start;
+
+                    // TAB 0: Telas
+                    if picker-tab == 0: VerticalLayout {
+                        spacing: 10px;
+
+                        if screen-sources.length == 0: Text {
+                            text: "Nenhuma tela detectada. Clique em Atualizar.";
+                            color: Tokens.muted;
+                            font-size: 13px;
+                        }
+
+                        for row-start in [0, 2, 4, 6, 8, 10, 12, 14]: VerticalLayout {
+                            if row-start < screen-sources.length: HorizontalLayout {
+                                spacing: 10px;
+
+                                SourcePreviewCard {
+                                    src: screen-sources[row-start];
+                                    selected: selected-source-id == screen-sources[row-start].id
+                                        || (selected-source-id == "" && row-start == 0);
+                                    picked(id) => { root.selected-source-id = id; }
+                                    start-now(id) => {
+                                        root.close();
+                                        root.start-share-source(id, root.share-audio, root.share-height, root.share-fps);
+                                    }
+                                }
+
+                                if (row-start + 1) < screen-sources.length: SourcePreviewCard {
+                                    src: screen-sources[row-start + 1];
+                                    selected: selected-source-id == screen-sources[row-start + 1].id;
+                                    picked(id) => { root.selected-source-id = id; }
+                                    start-now(id) => {
+                                        root.close();
+                                        root.start-share-source(id, root.share-audio, root.share-height, root.share-fps);
+                                    }
+                                }
+
+                                if (row-start + 1) >= screen-sources.length: Rectangle {
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+                    }
+
+                    // TAB 1: Aplicativos / Janelas
+                    if picker-tab == 1: VerticalLayout {
+                        spacing: 10px;
+
+                        if window-sources.length == 0: Text {
+                            text: "Nenhuma janela aberta capturável encontrada. Use a aba Telas para compartilhar o monitor inteiro.";
+                            color: Tokens.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+
+                        for row-start in [0, 2, 4, 6, 8, 10, 12, 14, 16, 18]: VerticalLayout {
+                            if row-start < window-sources.length: HorizontalLayout {
+                                spacing: 10px;
+
+                                SourcePreviewCard {
+                                    src: window-sources[row-start];
+                                    selected: selected-source-id == window-sources[row-start].id
+                                        || (selected-source-id == "" && row-start == 0);
+                                    picked(id) => { root.selected-source-id = id; }
+                                    start-now(id) => {
+                                        root.close();
+                                        root.start-share-source(id, root.share-audio, root.share-height, root.share-fps);
+                                    }
+                                }
+
+                                if (row-start + 1) < window-sources.length: SourcePreviewCard {
+                                    src: window-sources[row-start + 1];
+                                    selected: selected-source-id == window-sources[row-start + 1].id;
+                                    picked(id) => { root.selected-source-id = id; }
+                                    start-now(id) => {
+                                        root.close();
+                                        root.start-share-source(id, root.share-audio, root.share-height, root.share-fps);
+                                    }
+                                }
+
+                                if (row-start + 1) >= window-sources.length: Rectangle {
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.line; }
+
+            // Quality presets row
+            HorizontalLayout {
+                spacing: 6px;
+                CpxChoice { label: "720p · 30"; active: share-height == 720 && share-fps == 30; horizontal-stretch: 1; clicked => { root.share-height = 720; root.share-fps = 30; } }
+                CpxChoice { label: "Jogo · 720p60"; active: share-height == 720 && share-fps == 60; horizontal-stretch: 1; clicked => { root.share-height = 720; root.share-fps = 60; } }
+                CpxChoice { label: "Texto · 1080p30"; active: share-height == 1080 && share-fps == 30; horizontal-stretch: 1; clicked => { root.share-height = 1080; root.share-fps = 30; } }
+                CpxChoice { label: "1080p · 60"; active: share-height == 1080 && share-fps == 60; horizontal-stretch: 1; clicked => { root.share-height = 1080; root.share-fps = 60; } }
+                CpxChoice { label: "1440p · 30"; active: share-height == 1440 && share-fps == 30; horizontal-stretch: 1; clicked => { root.share-height = 1440; root.share-fps = 30; } }
+            }
+
+            // Audio toggle + Transmit CTA
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    CpxSwitch { checked <=> root.share-audio; y: 8px; }
+                    Text {
+                        text: "Compartilhar som da tela/jogo";
+                        color: Tokens.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    CpxButton {
+                        label: "Cancelar";
+                        variant: "ghost";
+                        clicked => { root.close(); }
+                    }
+                    CpxButton {
+                        label: "Transmitir";
+                        variant: "primary";
+                        clicked => {
+                            root.close();
+                            root.start-share-source(
+                                root.selected-source-id != ""
+                                    ? root.selected-source-id
+                                    : (root.picker-tab == 1 && root.window-sources.length > 0
+                                        ? root.window-sources[0].id
+                                        : (root.screen-sources.length > 0 ? root.screen-sources[0].id : "desktop")),
+                                root.share-audio,
+                                root.share-height,
+                                root.share-fps,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

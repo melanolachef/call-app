@@ -1,0 +1,728 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tokens } from "../tokens.slint";
+import { AudioDeviceItem } from "../types.slint";
+import { AccentSwatch, CpxButton, CpxChoice, CpxInput, CpxSwitch } from "../components.slint";
+
+// Full-Window Settings View (matches static/index.html `.settings-shell`)
+export component SettingsView inherits Rectangle {
+    in-out property <int> settings-tab: 0;
+    in-out property <string> nick;
+    in-out property <string> server-url;
+    in-out property <bool> invisible;
+    in-out property <string> noise-mode;
+    in-out property <int> master-volume-pct;
+    in-out property <int> share-height;
+    in-out property <int> share-fps;
+    in-out property <bool> share-audio;
+    in-out property <bool> ptt-enabled;
+    in-out property <string> ptt-key;
+    in-out property <string> mute-shortcut;
+    in-out property <string> deafen-shortcut;
+    in-out property <string> username-draft;
+    in-out property <string> manual-token-draft;
+    in-out property <string> selected-input-device;
+    in-out property <string> selected-output-device;
+
+    in property <string> nick-initial;
+    in property <bool> signed-in;
+    in property <bool> google-login-pending;
+    in property <string> account-username;
+    in property <string> friend-code;
+    in property <string> toast-text;
+    in property <string> hotkey-status;
+    in property <string> theme-name;
+    in property <string> accent-hex;
+    in property <[AudioDeviceItem]> input-devices;
+    in property <[AudioDeviceItem]> output-devices;
+
+    callback close-settings;
+    callback save-settings(string, string, bool, string, int, int, int, bool, bool, string, string, string);
+    callback start-google-login;
+    callback sign-out-account;
+    callback save-account-username(string);
+    callback apply-session-token(string);
+    callback copy-text(string, string);
+    callback set-appearance(string, string);
+    callback refresh-audio-devices;
+    callback select-input-device(string);
+    callback select-output-device(string);
+
+    width: 100%;
+    height: 100%;
+    background: Tokens.bg;
+
+    HorizontalLayout {
+        width: 100%;
+        height: 100%;
+        spacing: 0px;
+
+        // Left Nav (236px)
+        Rectangle {
+            width: 236px;
+            background: Tokens.frame;
+
+            VerticalLayout {
+                padding: 18px;
+                padding-top: 32px;
+                spacing: 4px;
+                alignment: start;
+
+                Text { text: "CONTA"; color: Tokens.faint; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 6px;
+                    background: settings-tab == 0 ? Tokens.raised : (st0.has-hover ? Tokens.raised : transparent);
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        Text { text: "Perfil e conta"; color: settings-tab == 0 ? Tokens.text : Tokens.muted; font-size: 14px; font-weight: settings-tab == 0 ? 600 : 500; vertical-alignment: center; }
+                    }
+                    st0 := TouchArea { mouse-cursor: pointer; clicked => { root.settings-tab = 0; } }
+                }
+
+                Rectangle { height: 12px; }
+                Text { text: "APLICATIVO"; color: Tokens.faint; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 6px;
+                    background: settings-tab == 1 ? Tokens.raised : (st1.has-hover ? Tokens.raised : transparent);
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        Text { text: "Aparência"; color: settings-tab == 1 ? Tokens.text : Tokens.muted; font-size: 14px; font-weight: settings-tab == 1 ? 600 : 500; vertical-alignment: center; }
+                    }
+                    st1 := TouchArea { mouse-cursor: pointer; clicked => { root.settings-tab = 1; } }
+                }
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 6px;
+                    background: settings-tab == 2 ? Tokens.raised : (st2.has-hover ? Tokens.raised : transparent);
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        Text { text: "Voz e atalhos"; color: settings-tab == 2 ? Tokens.text : Tokens.muted; font-size: 14px; font-weight: settings-tab == 2 ? 600 : 500; vertical-alignment: center; }
+                    }
+                    st2 := TouchArea { mouse-cursor: pointer; clicked => { root.settings-tab = 2; } }
+                }
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 6px;
+                    background: settings-tab == 3 ? Tokens.raised : (st3.has-hover ? Tokens.raised : transparent);
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        Text { text: "Transmissão"; color: settings-tab == 3 ? Tokens.text : Tokens.muted; font-size: 14px; font-weight: settings-tab == 3 ? 600 : 500; vertical-alignment: center; }
+                    }
+                    st3 := TouchArea { mouse-cursor: pointer; clicked => { root.settings-tab = 3; } }
+                }
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 6px;
+                    background: settings-tab == 4 ? Tokens.raised : (st4.has-hover ? Tokens.raised : transparent);
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        Text { text: "Servidor e sobre"; color: settings-tab == 4 ? Tokens.text : Tokens.muted; font-size: 14px; font-weight: settings-tab == 4 ? 600 : 500; vertical-alignment: center; }
+                    }
+                    st4 := TouchArea { mouse-cursor: pointer; clicked => { root.settings-tab = 4; } }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+                Text { text: "CPX Call Nativo · Rust"; color: Tokens.faint; font-size: 11px; }
+                Text { text: "UI: Slint (Royalty-Free 2.0)"; color: Tokens.faint; font-size: 10px; }
+            }
+        }
+
+        Rectangle { width: 1px; background: Tokens.line; }
+
+        // Right Settings Content
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Tokens.bg;
+
+            ScrollView {
+                width: 100%;
+                height: 100%;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    padding: 36px;
+                    padding-left: 44px;
+                    padding-right: 44px;
+                    spacing: 20px;
+                    alignment: start;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: settings-tab == 0 ? "Perfil e conta"
+                                    : settings-tab == 1 ? "Aparência"
+                                    : settings-tab == 2 ? "Voz e atalhos"
+                                    : settings-tab == 3 ? "Transmissão"
+                                    : "Servidor e sobre";
+                                color: Tokens.text;
+                                font-size: 22px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: settings-tab == 0 ? "Sua conta Google, @usuário, amigos e como a galera vê você."
+                                    : settings-tab == 1 ? "Tema e cor de destaque aplicados na hora, sem custo extra de GPU."
+                                    : settings-tab == 2 ? "Dispositivos, volume, RNNoise, apertar para falar e atalhos globais."
+                                    : settings-tab == 3 ? "Qualidade padrão e captura de som do jogo/sistema."
+                                    : "Endereço do servidor CPX Call e detalhes do cliente nativo.";
+                                color: Tokens.muted;
+                                font-size: 13px;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            CpxButton {
+                                label: "Salvar";
+                                variant: "primary";
+                                clicked => {
+                                    root.save-settings(
+                                        root.nick,
+                                        root.server-url,
+                                        root.invisible,
+                                        root.noise-mode,
+                                        root.master-volume-pct,
+                                        root.share-height,
+                                        root.share-fps,
+                                        root.share-audio,
+                                        root.ptt-enabled,
+                                        root.ptt-key,
+                                        root.mute-shortcut,
+                                        root.deafen-shortcut,
+                                    );
+                                    root.close-settings();
+                                }
+                            }
+                            CpxButton {
+                                label: "✕";
+                                variant: "ghost";
+                                clicked => { root.close-settings(); }
+                            }
+                        }
+                    }
+
+                    if toast-text != "": Rectangle {
+                        height: 36px;
+                        background: Tokens.card;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+                        border-radius: 6px;
+                        Text { text: toast-text; color: Tokens.text; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+
+                    // TAB 0: Perfil e conta Google
+                    if settings-tab == 0: VerticalLayout {
+                        spacing: 0px;
+
+                        Rectangle {
+                            height: 164px;
+                            border-radius: Tokens.radius-md;
+                            border-width: 1px;
+                            border-color: Tokens.border;
+                            background: Tokens.card;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0;
+                                y: 0;
+                                width: 100%;
+                                height: 76px;
+                                background: @linear-gradient(135deg, Tokens.accent 0%, Tokens.raised 100%);
+                            }
+
+                            Rectangle {
+                                x: 18px;
+                                y: 42px;
+                                width: 68px;
+                                height: 68px;
+                                border-radius: 12px;
+                                border-width: 4px;
+                                border-color: Tokens.card;
+                                background: @linear-gradient(180deg, #A5A8AE 0%, #7B7F87 100%);
+                                Text {
+                                    text: nick-initial;
+                                    color: #FFFFFF;
+                                    font-size: 26px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            VerticalLayout {
+                                x: 18px;
+                                y: 114px;
+                                spacing: 2px;
+                                Text { text: nick; color: Tokens.text; font-size: 17px; font-weight: 700; }
+                                Text {
+                                    text: signed-in
+                                        ? (account-username != "" ? "@" + account-username + " · Conectado com Google" : "Conectado com Google · escolha seu @usuário")
+                                        : "Sem conta Google · código " + friend-code;
+                                    color: signed-in ? Tokens.online : Tokens.muted;
+                                    font-size: 12px;
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 18px; }
+
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Conta Google"; color: Tokens.text; font-size: 14px; font-weight: 600; }
+                                Text {
+                                    text: signed-in
+                                        ? "Sua conta está conectada. Seus amigos (@usuário), grupos e DMs sincronizam automaticamente."
+                                        : "Entre com Google pelo navegador para trazer seus amigos, grupos e DMs para o app nativo.";
+                                    color: Tokens.muted;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            if !signed-in: CpxButton {
+                                label: google-login-pending ? "Aguardando navegador…" : "Entrar com Google";
+                                variant: "primary";
+                                y: 2px;
+                                clicked => { root.start-google-login(); }
+                            }
+                            if signed-in: CpxButton {
+                                label: "Sair da conta";
+                                variant: "danger";
+                                y: 2px;
+                                clicked => { root.sign-out-account(); }
+                            }
+                        }
+
+                        if signed-in: VerticalLayout {
+                            Rectangle { height: 1px; background: Tokens.line; }
+                            HorizontalLayout {
+                                padding-top: 16px;
+                                padding-bottom: 16px;
+                                spacing: 16px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    Text { text: "Seu @usuário"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                    Text { text: "3 a 20 letras minúsculas, números ou _."; color: Tokens.muted; font-size: 12px; }
+                                }
+                                CpxInput {
+                                    width: 210px;
+                                    mono: true;
+                                    placeholder: "seu_usuario";
+                                    text <=> root.username-draft;
+                                }
+                                CpxButton {
+                                    label: "Definir @";
+                                    variant: "default";
+                                    clicked => { root.save-account-username(root.username-draft); }
+                                }
+                            }
+                        }
+
+                        if !signed-in: VerticalLayout {
+                            Rectangle { height: 1px; background: Tokens.line; }
+                            HorizontalLayout {
+                                padding-top: 14px;
+                                padding-bottom: 14px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    Text { text: "Conectar por token de sessão (opcional)"; color: Tokens.muted; font-size: 13px; font-weight: 500; }
+                                    Text { text: "Alternativa caso o servidor ainda não tenha o redirecionamento automático do app."; color: Tokens.faint; font-size: 11px; wrap: word-wrap; }
+                                }
+                                CpxInput {
+                                    width: 220px;
+                                    mono: true;
+                                    placeholder: "cookie cpx_sessao";
+                                    text <=> root.manual-token-draft;
+                                }
+                                CpxButton {
+                                    label: "Conectar";
+                                    variant: "ghost";
+                                    clicked => {
+                                        root.apply-session-token(root.manual-token-draft);
+                                        root.manual-token-draft = "";
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Nick"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Aparece no chat, nos grupos e na lista da sala."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            CpxInput { width: 280px; text <=> root.nick; }
+                        }
+
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Ficar invisível para amigos"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "O servidor não mostra em que sala você está."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            CpxSwitch { checked <=> root.invisible; y: 8px; }
+                        }
+
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Seu código de amigo"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Compartilhe com a galera para adicionarem você sem conta."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Rectangle {
+                                    height: 36px;
+                                    border-radius: 6px;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    background: Tokens.card;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        Text { text: friend-code; color: Tokens.text; font-size: 15px; font-weight: 700; font-family: "JetBrains Mono"; vertical-alignment: center; }
+                                    }
+                                }
+                                CpxButton { label: "Copiar"; variant: "default"; small: true; y: 3px; clicked => { root.copy-text(root.friend-code, "Código copiado!"); } }
+                            }
+                        }
+                    }
+
+                    // TAB 1: Aparência
+                    if settings-tab == 1: VerticalLayout {
+                        spacing: 0px;
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        VerticalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 10px;
+                            Text { text: "Tema"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                CpxChoice { label: "Escuro"; active: theme-name == "escuro"; horizontal-stretch: 1; clicked => { root.set-appearance("escuro", root.accent-hex); } }
+                                CpxChoice { label: "Grafite"; active: theme-name == "grafite"; horizontal-stretch: 1; clicked => { root.set-appearance("grafite", root.accent-hex); } }
+                                CpxChoice { label: "Meia-noite"; active: theme-name == "meia-noite"; horizontal-stretch: 1; clicked => { root.set-appearance("meia-noite", root.accent-hex); } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        VerticalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 10px;
+                            Text { text: "Cor de destaque"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                AccentSwatch { swatch-color: #0A84FF; selected: accent-hex == "#0A84FF"; clicked => { root.set-appearance(root.theme-name, "#0A84FF"); } }
+                                AccentSwatch { swatch-color: #7C5CFF; selected: accent-hex == "#7C5CFF"; clicked => { root.set-appearance(root.theme-name, "#7C5CFF"); } }
+                                AccentSwatch { swatch-color: #30D158; selected: accent-hex == "#30D158"; clicked => { root.set-appearance(root.theme-name, "#30D158"); } }
+                                AccentSwatch { swatch-color: #FF9F0A; selected: accent-hex == "#FF9F0A"; clicked => { root.set-appearance(root.theme-name, "#FF9F0A"); } }
+                                AccentSwatch { swatch-color: #FF375F; selected: accent-hex == "#FF375F"; clicked => { root.set-appearance(root.theme-name, "#FF375F"); } }
+                                AccentSwatch { swatch-color: #32ADE6; selected: accent-hex == "#32ADE6"; clicked => { root.set-appearance(root.theme-name, "#32ADE6"); } }
+                            }
+                        }
+                    }
+
+                    // TAB 2: Voz e atalhos
+                    if settings-tab == 2: VerticalLayout {
+                        spacing: 0px;
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        VerticalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    Text { text: "Microfone (entrada)"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                    Text { text: "Escolha qual microfone usar na voz (aplica na hora)."; color: Tokens.muted; font-size: 12px; }
+                                }
+                                CpxButton { label: "Atualizar lista"; variant: "ghost"; small: true; y: 4px; clicked => { root.refresh-audio-devices(); } }
+                            }
+                            VerticalLayout {
+                                spacing: 6px;
+                                for dev in input-devices: Rectangle {
+                                    height: 36px;
+                                    border-radius: 6px;
+                                    background: selected-input-device == dev.id ? Tokens.accent.with-alpha(0.16) : (in-ta.has-hover ? Tokens.raised : Tokens.card);
+                                    border-width: 1px;
+                                    border-color: selected-input-device == dev.id ? Tokens.accent : Tokens.border;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        spacing: 8px;
+                                        Text {
+                                            text: dev.name;
+                                            color: selected-input-device == dev.id ? Tokens.text : Tokens.soft;
+                                            font-size: 13px;
+                                            font-weight: selected-input-device == dev.id ? 600 : 400;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            horizontal-stretch: 1;
+                                        }
+                                        if selected-input-device == dev.id: Text {
+                                            text: "Ativo";
+                                            color: Tokens.accent;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    in-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.selected-input-device = dev.id;
+                                            root.select-input-device(dev.id);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        VerticalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                spacing: 3px;
+                                Text { text: "Saída de áudio (fone ou caixa)"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Onde tocar as vozes da sala e o som das telas."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            VerticalLayout {
+                                spacing: 6px;
+                                for dev in output-devices: Rectangle {
+                                    height: 36px;
+                                    border-radius: 6px;
+                                    background: selected-output-device == dev.id ? Tokens.accent.with-alpha(0.16) : (out-ta.has-hover ? Tokens.raised : Tokens.card);
+                                    border-width: 1px;
+                                    border-color: selected-output-device == dev.id ? Tokens.accent : Tokens.border;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        spacing: 8px;
+                                        Text {
+                                            text: dev.name;
+                                            color: selected-output-device == dev.id ? Tokens.text : Tokens.soft;
+                                            font-size: 13px;
+                                            font-weight: selected-output-device == dev.id ? 600 : 400;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            horizontal-stretch: 1;
+                                        }
+                                        if selected-output-device == dev.id: Text {
+                                            text: "Ativo";
+                                            color: Tokens.accent;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    out-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.selected-output-device = dev.id;
+                                            root.select-output-device(dev.id);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Volume geral da chamada"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Ajusta o volume de saída das vozes (" + master-volume-pct + "%)."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CpxButton { label: "−"; variant: "default"; small: true; y: 4px; clicked => { if (root.master-volume-pct > 20) { root.master-volume-pct -= 20; } } }
+                                Text { text: master-volume-pct + "%"; color: Tokens.text; font-size: 13px; font-family: "JetBrains Mono"; vertical-alignment: center; width: 48px; horizontal-alignment: center; }
+                                CpxButton { label: "+"; variant: "default"; small: true; y: 4px; clicked => { if (root.master-volume-pct < 200) { root.master-volume-pct += 20; } } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Supressão de ruído (RNNoise)"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Filtra teclado e ventoinha em Rust puro."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CpxChoice { label: "Desligada"; active: noise-mode == "off"; clicked => { root.noise-mode = "off"; } }
+                                CpxChoice { label: "Leve"; active: noise-mode == "leve"; clicked => { root.noise-mode = "leve"; } }
+                                CpxChoice { label: "Forte"; active: noise-mode == "forte"; clicked => { root.noise-mode = "forte"; } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Apertar para falar (PTT)"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Abre o microfone só enquanto a tecla estiver pressionada."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            CpxSwitch { checked <=> root.ptt-enabled; y: 8px; }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Tecla do PTT"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Ex.: KeyV, Mouse4, Mouse5, F13, Space, AltLeft."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            CpxInput { width: 240px; mono: true; text <=> root.ptt-key; }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Atalho global do microfone"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Funciona com o jogo em foco."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            CpxInput { width: 240px; mono: true; text <=> root.mute-shortcut; }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Atalho global do fone"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Muta fone e microfone de uma vez."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            CpxInput { width: 240px; mono: true; text <=> root.deafen-shortcut; }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        if hotkey-status != "": HorizontalLayout {
+                            padding-top: 14px;
+                            spacing: 8px;
+                            Rectangle { width: 8px; height: 8px; y: 4px; border-radius: 2px; background: Tokens.online; }
+                            Text { text: hotkey-status; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+                        }
+                    }
+
+                    // TAB 3: Transmissão
+                    if settings-tab == 3: VerticalLayout {
+                        spacing: 0px;
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Qualidade padrão"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Predefinições para jogo fluido ou texto nítido."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CpxChoice { label: "720p · 30"; active: share-height == 720 && share-fps == 30; clicked => { root.share-height = 720; root.share-fps = 30; } }
+                                CpxChoice { label: "720p · 60"; active: share-height == 720 && share-fps == 60; clicked => { root.share-height = 720; root.share-fps = 60; } }
+                                CpxChoice { label: "1080p · 30"; active: share-height == 1080 && share-fps == 30; clicked => { root.share-height = 1080; root.share-fps = 30; } }
+                                CpxChoice { label: "1080p · 60"; active: share-height == 1080 && share-fps == 60; clicked => { root.share-height = 1080; root.share-fps = 60; } }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Compartilhar som da tela/jogo"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Captura em Opus estéreo 48 kHz (WASAPI no Windows e PipeWire/PulseAudio no Linux)."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            CpxSwitch { checked <=> root.share-audio; y: 8px; }
+                        }
+                    }
+
+                    // TAB 4: Servidor e sobre
+                    if settings-tab == 4: VerticalLayout {
+                        spacing: 0px;
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Servidor CPX Call"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Padrão: https://cpx-call.fly.dev (ou http://localhost:3001 para testes)."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            CpxInput { width: 300px; mono: true; text <=> root.server-url; }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        VerticalLayout {
+                            padding-top: 16px;
+                            spacing: 6px;
+                            Text { text: "CPX Call · Cliente 100% nativo em Rust"; color: Tokens.text; font-size: 14px; font-weight: 600; }
+                            Text {
+                                text: "Zero navegador embutido. WebRTC via str0m, voz Opus/RNNoise (WASAPI no Windows e PipeWire/PulseAudio no Linux), captura GPU WGC/D3D11VA no Windows e X11/Wayland no Linux, atalhos globais nativos e interface em Slint (Royalty-Free 2.0).";
+                                color: Tokens.muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

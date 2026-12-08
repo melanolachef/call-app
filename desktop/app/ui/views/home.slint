@@ -1,0 +1,866 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tokens } from "../tokens.slint";
+import { FriendItem, PendingRequestItem, SavedRoomItem } from "../types.slint";
+import { CpxAvatar, CpxButton, CpxIcon, CpxInput, MiniCallBar, SelfProfileBar } from "../components.slint";
+
+// Home View (faithful to static/index.html `.home-panel`: sidebar + Amigos center + Ativo agora)
+export component HomeView inherits HorizontalLayout {
+    in-out property <int> home-tab: 0; // 0=Online, 1=Todos, 2=Pendentes, 3=Adicionar amigo
+    in-out property <string> sidebar-search;
+    in-out property <string> new-room-name;
+    in-out property <string> join-room-input;
+    in-out property <string> add-username-draft;
+    in-out property <string> new-friend-code;
+    in-out property <string> new-friend-label;
+
+    in property <string> nick;
+    in property <string> nick-initial;
+    in property <bool> invisible;
+    in property <bool> signed-in;
+    in property <bool> google-login-pending;
+    in property <string> account-username;
+    in property <string> friend-code;
+    in property <string> toast-text;
+    in property <string> status-text;
+    in property <string> server-url;
+    in property <bool> in-room;
+    in property <string> room-id;
+    in property <bool> voice-joined;
+    in property <int> received-requests-count;
+    in property <[SavedRoomItem]> saved-rooms;
+    in property <[FriendItem]> friends;
+    in property <[PendingRequestItem]> pending-requests;
+
+    callback search-changed(string);
+    callback join-room(string);
+    callback create-room(string);
+    callback join-invite(string);
+    callback open-active-room;
+    callback leave-room;
+    callback open-settings;
+    callback open-login-settings;
+    callback refresh-lobby;
+    callback start-google-login;
+    callback accept-account-friend(int);
+    callback remove-account-friend(int);
+    callback request-account-friend(string);
+    callback add-friend(string, string);
+    callback copy-text(string, string);
+    callback open-dm(int);
+
+    horizontal-stretch: 1;
+    spacing: 0px;
+
+    // Sidebar (248px, matches `.panel-side`)
+    Rectangle {
+        width: 248px;
+        background: Tokens.frame;
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+
+            VerticalLayout {
+                padding: 12px;
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 6px;
+                vertical-stretch: 1;
+
+                // Search box (`panel-search`)
+                Rectangle {
+                    height: 36px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: search-ti.has-focus ? Tokens.muted : Tokens.border;
+                    background: Tokens.bg;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        CpxIcon {
+                            y: 10px;
+                            icon-size: 15px;
+                            icon-color: Tokens.faint;
+                            commands: "M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 1 0 0-13z M20 20l-4.2-4.2";
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            clip: true;
+                            if sidebar-search == "": Text {
+                                width: 100%;
+                                height: 100%;
+                                text: "Buscar amigo ou sala";
+                                color: Tokens.faint;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            search-ti := TextInput {
+                                width: 100%;
+                                height: 100%;
+                                text <=> root.sidebar-search;
+                                color: Tokens.text;
+                                font-size: 13px;
+                                single-line: true;
+                                vertical-alignment: center;
+                                edited => { root.search-changed(self.text); }
+                            }
+                        }
+                    }
+                }
+
+                // Nav item: Amigos
+                Rectangle {
+                    height: 38px;
+                    border-radius: 6px;
+                    background: Tokens.raised;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        alignment: space-between;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            CpxIcon {
+                                y: 10px;
+                                icon-size: 18px;
+                                icon-color: Tokens.text;
+                                commands: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 7a4 4 0 1 0 0 8 4 4 0 1 0 0-8z M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75";
+                            }
+                            Text {
+                                text: "Amigos";
+                                color: Tokens.text;
+                                font-size: 14px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text {
+                            text: friends.length;
+                            color: Tokens.faint;
+                            font-size: 11px;
+                            font-family: "JetBrains Mono";
+                            vertical-alignment: center;
+                        }
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.home-tab = 1; }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-top: 10px;
+                    Text {
+                        text: "SALAS AVULSAS";
+                        color: Tokens.faint;
+                        font-size: 11px;
+                        font-weight: 600;
+                        letter-spacing: 0.4px;
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        alignment: start;
+
+                        for r in saved-rooms: Rectangle {
+                            height: 36px;
+                            border-radius: 6px;
+                            background: rt.has-hover ? Tokens.raised : transparent;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 8px;
+                                alignment: space-between;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: "#";
+                                        color: Tokens.faint;
+                                        font-size: 16px;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: r.name;
+                                        color: Tokens.text;
+                                        font-size: 14px;
+                                        font-weight: 500;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                                if r.count > 0: Text {
+                                    text: r.count;
+                                    color: Tokens.online;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            rt := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.join-room(r.id); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if in-room: VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-bottom: 8px;
+                MiniCallBar {
+                    room-id: root.room-id;
+                    voice-joined: root.voice-joined;
+                    open-room => { root.open-active-room(); }
+                    leave-room => { root.leave-room(); }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.line; }
+
+            SelfProfileBar {
+                nick: root.nick;
+                nick-initial: root.nick-initial;
+                subtitle: signed-in && account-username != ""
+                    ? "@" + account-username
+                    : (invisible ? "Invisível" : "Online");
+                subtitle-color: invisible ? Tokens.muted : Tokens.online;
+                online-dot: !invisible;
+                show-sign-in: !signed-in;
+                open-settings => { root.open-settings(); }
+                open-login => { root.open-login-settings(); }
+            }
+        }
+    }
+
+    Rectangle { width: 1px; background: Tokens.line; }
+
+    // Center: Amigos + tabs (matches `.panel-main`)
+    Rectangle {
+        horizontal-stretch: 1;
+        background: Tokens.bg;
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+
+            Rectangle {
+                height: 56px;
+                background: Tokens.bg;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 10px;
+                    alignment: space-between;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        CpxIcon {
+                            y: 18px;
+                            icon-size: 20px;
+                            icon-color: Tokens.muted;
+                            commands: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 7a4 4 0 1 0 0 8 4 4 0 1 0 0-8z M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75";
+                        }
+                        Text {
+                            text: "Amigos";
+                            color: Tokens.text;
+                            font-size: 16px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            width: 1px;
+                            height: 20px;
+                            y: 18px;
+                            background: Tokens.border;
+                        }
+                        CpxButton {
+                            label: "Online";
+                            variant: home-tab == 0 ? "default" : "ghost";
+                            small: true;
+                            y: 13px;
+                            clicked => { root.home-tab = 0; }
+                        }
+                        CpxButton {
+                            label: "Todos";
+                            variant: home-tab == 1 ? "default" : "ghost";
+                            small: true;
+                            y: 13px;
+                            clicked => { root.home-tab = 1; }
+                        }
+                        if signed-in: CpxButton {
+                            label: received-requests-count > 0
+                                ? "Pendentes (" + received-requests-count + ")"
+                                : "Pendentes";
+                            variant: home-tab == 2 ? "default" : (received-requests-count > 0 ? "live" : "ghost");
+                            small: true;
+                            y: 13px;
+                            clicked => { root.home-tab = 2; }
+                        }
+                        CpxButton {
+                            label: "Adicionar amigo";
+                            variant: "accent";
+                            small: true;
+                            y: 13px;
+                            clicked => { root.home-tab = 3; }
+                        }
+                    }
+
+                    CpxButton {
+                        label: "Atualizar";
+                        variant: "ghost";
+                        small: true;
+                        y: 13px;
+                        clicked => { root.refresh-lobby(); }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.line; }
+
+            if toast-text != "": Rectangle {
+                height: 36px;
+                background: Tokens.card;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    Text { text: toast-text; color: Tokens.text; font-size: 12px; vertical-alignment: center; }
+                }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 16px;
+                    alignment: start;
+
+                    // Google sign-in banner when signed out
+                    if !signed-in && home-tab != 3: Rectangle {
+                        background: Tokens.card;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+                        border-radius: 10px;
+                        HorizontalLayout {
+                            padding: 14px;
+                            spacing: 14px;
+                            alignment: space-between;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text {
+                                    text: "Entre com sua conta Google";
+                                    color: Tokens.text;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "Traz automaticamente seus amigos (@usuário), grupos e mensagens diretas do CPX Call.";
+                                    color: Tokens.muted;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            CpxButton {
+                                label: google-login-pending ? "Abrindo navegador…" : "Entrar com Google";
+                                variant: "primary";
+                                y: 2px;
+                                clicked => { root.start-google-login(); }
+                            }
+                        }
+                    }
+
+                    // TAB 2: Pendentes
+                    if home-tab == 2: VerticalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "PEDIDOS PENDENTES — " + pending-requests.length;
+                            color: Tokens.faint;
+                            font-size: 11px;
+                            font-weight: 600;
+                            letter-spacing: 0.4px;
+                        }
+
+                        if pending-requests.length == 0: Text {
+                            text: "Nenhum pedido de amizade pendente agora.";
+                            color: Tokens.muted;
+                            font-size: 13px;
+                        }
+
+                        for req in pending-requests: VerticalLayout {
+                            Rectangle { height: 1px; background: Tokens.line; }
+                            Rectangle {
+                                height: 58px;
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    spacing: 12px;
+                                    alignment: space-between;
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        horizontal-stretch: 1;
+                                        CpxAvatar { initial: req.initial; size: 36px; y: 11px; }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            horizontal-stretch: 1;
+                                            Text {
+                                                text: req.nick != "" ? req.nick : "@" + req.username;
+                                                color: Tokens.text;
+                                                font-size: 14px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: req.received
+                                                    ? "Pedido recebido · @" + req.username
+                                                    : "Pedido enviado · @" + req.username;
+                                                color: Tokens.muted;
+                                                font-size: 12px;
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        if req.received: CpxButton {
+                                            label: "Aceitar";
+                                            variant: "primary";
+                                            small: true;
+                                            y: 14px;
+                                            clicked => { root.accept-account-friend(req.user-id); }
+                                        }
+                                        CpxButton {
+                                            label: req.received ? "Recusar" : "Cancelar";
+                                            variant: "ghost";
+                                            small: true;
+                                            y: 14px;
+                                            clicked => { root.remove-account-friend(req.user-id); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // TAB 3: Adicionar amigo
+                    if home-tab == 3: VerticalLayout {
+                        spacing: 18px;
+
+                        if signed-in: VerticalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                spacing: 4px;
+                                Text { text: "Adicionar por @usuário"; color: Tokens.text; font-size: 18px; font-weight: 700; }
+                                Text {
+                                    text: "Digite o @usuário exato do seu amigo para mandar um pedido de amizade.";
+                                    color: Tokens.muted;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Rectangle {
+                                background: Tokens.card;
+                                border-width: 1px;
+                                border-color: Tokens.accent;
+                                border-radius: 10px;
+                                HorizontalLayout {
+                                    padding: 8px;
+                                    spacing: 8px;
+                                    CpxInput {
+                                        placeholder: "@usuario";
+                                        text <=> root.add-username-draft;
+                                        mono: true;
+                                        horizontal-stretch: 1;
+                                        accepted => {
+                                            root.request-account-friend(root.add-username-draft);
+                                            root.add-username-draft = "";
+                                        }
+                                    }
+                                    CpxButton {
+                                        label: "Mandar pedido";
+                                        variant: "primary";
+                                        clicked => {
+                                            root.request-account-friend(root.add-username-draft);
+                                            root.add-username-draft = "";
+                                        }
+                                    }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Tokens.line; }
+                        }
+
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: signed-in ? "Ou adicionar por código (sem conta)" : "Adicionar por código de amigo";
+                                color: Tokens.text;
+                                font-size: 16px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: "Digite o código XXXX-XXXX para ver em que sala a pessoa está.";
+                                color: Tokens.muted;
+                                font-size: 13px;
+                            }
+                            Rectangle {
+                                background: Tokens.card;
+                                border-width: 1px;
+                                border-color: Tokens.border;
+                                border-radius: 10px;
+                                HorizontalLayout {
+                                    padding: 8px;
+                                    spacing: 8px;
+                                    CpxInput {
+                                        placeholder: "Código (XXXX-XXXX)";
+                                        text <=> root.new-friend-code;
+                                        mono: true;
+                                        horizontal-stretch: 1;
+                                    }
+                                    CpxInput {
+                                        placeholder: "Apelido (opcional)";
+                                        text <=> root.new-friend-label;
+                                        horizontal-stretch: 1;
+                                    }
+                                    CpxButton {
+                                        label: "Adicionar";
+                                        variant: "default";
+                                        clicked => { root.add-friend(root.new-friend-code, root.new-friend-label); }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            background: Tokens.card;
+                            border-width: 1px;
+                            border-color: Tokens.border;
+                            border-radius: 10px;
+                            HorizontalLayout {
+                                padding: 14px;
+                                alignment: space-between;
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    Text {
+                                        text: signed-in && account-username != "" ? "Seu @usuário e código" : "Seu código de amigo";
+                                        color: Tokens.muted;
+                                        font-size: 12px;
+                                    }
+                                    Text {
+                                        text: signed-in && account-username != ""
+                                            ? "@" + account-username + " · " + friend-code
+                                            : friend-code;
+                                        color: Tokens.text;
+                                        font-size: 16px;
+                                        font-weight: 700;
+                                        font-family: "JetBrains Mono";
+                                    }
+                                }
+                                CpxButton {
+                                    label: "Copiar";
+                                    variant: "default";
+                                    small: true;
+                                    y: 4px;
+                                    clicked => {
+                                        root.copy-text(
+                                            root.signed-in && root.account-username != ""
+                                                ? "@" + root.account-username
+                                                : root.friend-code,
+                                            "Copiado para a área de transferência!",
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // TABS 0 / 1: Amigos list
+                    if home-tab == 0 || home-tab == 1: VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: home-tab == 0 ? "ONLINE AGORA" : "TODOS OS AMIGOS — " + friends.length;
+                            color: Tokens.faint;
+                            font-size: 11px;
+                            font-weight: 600;
+                            letter-spacing: 0.4px;
+                        }
+
+                        if friends.length == 0: Rectangle {
+                            background: Tokens.card;
+                            border-width: 1px;
+                            border-color: Tokens.border;
+                            border-radius: 10px;
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 10px;
+                                Text {
+                                    text: "Nenhum amigo listado ainda";
+                                    color: Tokens.text;
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: signed-in
+                                        ? "Adicione amigos pelo @usuário para ver quem está online, entrar na call e trocar mensagens diretas."
+                                        : "Entre com o Google acima para carregar seus amigos ou adicione pelo código XXXX-XXXX.";
+                                    color: Tokens.muted;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    CpxButton {
+                                        label: "Adicionar amigo";
+                                        variant: "primary";
+                                        small: true;
+                                        clicked => { root.home-tab = 3; }
+                                    }
+                                }
+                            }
+                        }
+
+                        for f in friends: VerticalLayout {
+                            if home-tab == 1 || f.online: VerticalLayout {
+                                spacing: 0px;
+                                Rectangle { height: 1px; background: Tokens.line; }
+                                Rectangle {
+                                    height: 60px;
+                                    border-radius: 6px;
+                                    background: ft.has-hover ? #FFFFFF08 : transparent;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 12px;
+                                        alignment: space-between;
+
+                                        HorizontalLayout {
+                                            spacing: 12px;
+                                            horizontal-stretch: 1;
+                                            CpxAvatar {
+                                                initial: f.initial;
+                                                size: 36px;
+                                                show-dot: true;
+                                                online-dot: f.online;
+                                                y: 12px;
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+                                                    Text {
+                                                        text: f.label != "" ? f.label : f.code;
+                                                        color: f.online ? Tokens.text : Tokens.muted;
+                                                        font-size: 14px;
+                                                        font-weight: 600;
+                                                        overflow: elide;
+                                                    }
+                                                    if f.code != "" && f.label != f.code: Text {
+                                                        text: f.code;
+                                                        color: Tokens.faint;
+                                                        font-size: 12px;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                                Text {
+                                                    text: f.in-call
+                                                        ? "Na sala " + f.room
+                                                        : f.last-msg != ""
+                                                            ? f.last-msg
+                                                            : f.online ? "Online" : "Offline";
+                                                    color: f.in-call ? Tokens.online : Tokens.muted;
+                                                    font-size: 12px;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            if f.account-id > 0: CpxButton {
+                                                label: f.unread > 0 ? "Chat (" + f.unread + ")" : "Conversar";
+                                                variant: f.unread > 0 ? "live" : "default";
+                                                small: true;
+                                                y: 15px;
+                                                clicked => { root.open-dm(f.account-id); }
+                                            }
+                                            if f.in-call: CpxButton {
+                                                label: "Entrar";
+                                                variant: "primary";
+                                                small: true;
+                                                y: 15px;
+                                                clicked => { root.join-room(f.room); }
+                                            }
+                                        }
+                                    }
+                                    ft := TouchArea {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Right Panel: "Ativo agora" (324px, matches `.panel-now`)
+    Rectangle {
+        width: 324px;
+        background: Tokens.bg;
+
+        VerticalLayout {
+            padding: 12px;
+            padding-left: 0px;
+
+            Rectangle {
+                vertical-stretch: 1;
+                background: Tokens.frame;
+                border-radius: Tokens.radius-md;
+                border-width: 1px;
+                border-color: Tokens.line;
+
+                ScrollView {
+                    width: 100%;
+                    height: 100%;
+                    content-width: self.visible-width;
+
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        alignment: start;
+
+                        Text {
+                            text: "Ativo agora";
+                            color: Tokens.text;
+                            font-size: 16px;
+                            font-weight: 700;
+                        }
+
+                        // Friends currently in a call
+                        for f in friends: VerticalLayout {
+                            if f.in-call: Rectangle {
+                                background: Tokens.card;
+                                border-width: 1px;
+                                border-color: Tokens.border;
+                                border-radius: 8px;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 8px;
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        CpxAvatar { initial: f.initial; size: 32px; show-dot: true; online-dot: true; }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            horizontal-stretch: 1;
+                                            Text { text: f.label; color: Tokens.text; font-size: 14px; font-weight: 700; overflow: elide; }
+                                            Text { text: "Em call · " + f.room; color: Tokens.online; font-size: 12px; overflow: elide; }
+                                        }
+                                    }
+                                    CpxButton {
+                                        label: "Entrar na sala";
+                                        variant: "default";
+                                        small: true;
+                                        clicked => { root.join-room(f.room); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Quick create room
+                        Rectangle {
+                            background: Tokens.card;
+                            border-width: 1px;
+                            border-color: Tokens.border;
+                            border-radius: 8px;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+                                Text { text: "Abrir uma sala"; color: Tokens.text; font-size: 14px; font-weight: 600; }
+                                CpxInput {
+                                    placeholder: "Nome da sala (opcional)";
+                                    text <=> root.new-room-name;
+                                    accepted => { root.create-room(root.new-room-name); }
+                                }
+                                CpxButton {
+                                    label: "Criar e entrar";
+                                    variant: "primary";
+                                    clicked => { root.create-room(root.new-room-name); }
+                                }
+                            }
+                        }
+
+                        // Quick join
+                        Rectangle {
+                            background: Tokens.card;
+                            border-width: 1px;
+                            border-color: Tokens.border;
+                            border-radius: 8px;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+                                Text { text: "Entrar com convite"; color: Tokens.text; font-size: 14px; font-weight: 600; }
+                                CpxInput {
+                                    placeholder: "Link de sala ou convite de grupo";
+                                    text <=> root.join-room-input;
+                                    accepted => { root.join-invite(root.join-room-input); }
+                                }
+                                CpxButton {
+                                    label: "Entrar";
+                                    variant: "default";
+                                    clicked => { root.join-invite(root.join-room-input); }
+                                }
+                            }
+                        }
+
+                        for r in saved-rooms: VerticalLayout {
+                            if r.count > 0: Rectangle {
+                                background: Tokens.card;
+                                border-width: 1px;
+                                border-color: Tokens.border;
+                                border-radius: 8px;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 8px;
+                                    HorizontalLayout {
+                                        alignment: space-between;
+                                        Text { text: "# " + r.name; color: Tokens.text; font-size: 14px; font-weight: 700; }
+                                        Text { text: r.count + " na sala"; color: Tokens.online; font-size: 12px; font-weight: 600; }
+                                    }
+                                    CpxButton {
+                                        label: "Entrar na sala";
+                                        variant: "default";
+                                        small: true;
+                                        clicked => { root.join-room(r.id); }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: status-text + " · " + server-url;
+                            color: Tokens.faint;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

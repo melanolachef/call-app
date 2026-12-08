@@ -1,0 +1,91 @@
+// Shared data models exchanged between Rust (main.rs / engine.rs) and Slint UI modules.
+
+export struct PeerItem {
+    id: int,
+    name: string,
+    initial: string,
+    status: string,
+    in-voice: bool,
+    muted: bool,
+    speaking: bool,
+    sharing: bool,
+    is-self: bool,
+    is-owner: bool,
+    volume-pct: int,
+}
+
+export struct LiveScreenItem {
+    peer-id: int,
+    label: string,
+    info: string,
+    watching: bool,
+}
+
+export struct ChatItem {
+    author: string,
+    text: string,
+    system: bool,
+    is-self: bool,
+}
+
+export struct SavedRoomItem {
+    id: string,
+    name: string,
+    initial: string,
+    count: int,
+}
+
+export struct FriendItem {
+    account-id: int,    // >0 for Google account friends, -1 for friend-code friends
+    code: string,       // "@username" or "XXXX-XXXX"
+    label: string,
+    initial: string,
+    online: bool,
+    in-call: bool,
+    room: string,
+    last-msg: string,
+    unread: int,
+}
+
+export struct PendingRequestItem {
+    user-id: int,
+    username: string,
+    nick: string,
+    initial: string,
+    received: bool,     // true = they asked me, false = I asked them
+}
+
+export struct CaptureSourceItem {
+    id: string,
+    label: string,
+    detail: string,
+    is-window: bool,
+    has-thumbnail: bool,
+    thumbnail: image,
+}
+
+export struct AudioDeviceItem {
+    id: string,
+    name: string,
+}
+
+export struct GroupItem {
+    id: int,
+    name: string,
+    initial: string,
+    invite: string,
+    is-owner: bool,
+    members: int,
+    active-count: int,
+}
+
+export struct GroupChannelItem {
+    id: int,
+    name: string,
+}
+
+export struct GroupRoomItem {
+    id: string,
+    name: string,
+    count: int,
+}
