@@ -25,7 +25,8 @@ use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, VecModel
 
 use crate::auth::start_google_login;
 use crate::capture::{
-    fit_dimensions, list_capture_sources, window_pid_for_source, CaptureSource, ScreenCapture,
+    capture_source_thumbnail, fit_dimensions, list_capture_sources, window_pid_for_source,
+    CaptureSource, ScreenCapture,
 };
 use crate::clipboard::copy_to_clipboard;
 use crate::hotkeys::{HotkeyConfig, HotkeyEvent, HotkeyService};
@@ -195,6 +196,8 @@ struct ActiveRoom {
     voice_rx: Option<Receiver<VoiceEvent>>,
     watching_peer: Option<u64>,
     decoder: Option<VideoDecoder>,
+    received_video_frame: bool,
+    last_pli_at: Option<Instant>,
     frame_counter: u32,
     fps_window_start: Instant,
     last_video_stats: String,
@@ -993,22 +996,116 @@ fn handle_command(
         }
         AppCommand::OpenSharePicker => {
             state.cached_sources = list_capture_sources();
-            let items: Vec<CaptureSourceItem> = state
-                .cached_sources
+            let sources_snapshot = state.cached_sources.clone();
+            let initial_meta: Vec<(String, String, String, bool)> = sources_snapshot
                 .iter()
-                .map(|s| CaptureSourceItem {
-                    id: SharedString::from(&s.id),
-                    label: SharedString::from(&s.label),
-                    detail: SharedString::from(&s.detail),
+                .map(|s| {
+                    (
+                        s.id.clone(),
+                        s.label.clone(),
+                        s.detail.clone(),
+                        s.is_window(),
+                    )
                 })
                 .collect();
+
             let ui_c = ui.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(w) = ui_c.upgrade() {
-                    w.set_capture_sources(ModelRc::new(VecModel::from(items)));
+                    let build = |m: &(String, String, String, bool)| CaptureSourceItem {
+                        id: SharedString::from(&m.0),
+                        label: SharedString::from(&m.1),
+                        detail: SharedString::from(&m.2),
+                        is_window: m.3,
+                        has_thumbnail: false,
+                        thumbnail: Image::default(),
+                    };
+                    let all_items: Vec<CaptureSourceItem> =
+                        initial_meta.iter().map(build).collect();
+                    let screen_items: Vec<CaptureSourceItem> =
+                        initial_meta.iter().filter(|m| !m.3).map(build).collect();
+                    let window_items: Vec<CaptureSourceItem> =
+                        initial_meta.iter().filter(|m| m.3).map(build).collect();
+                    w.set_capture_sources(ModelRc::new(VecModel::from(all_items)));
+                    w.set_screen_sources(ModelRc::new(VecModel::from(screen_items)));
+                    w.set_window_sources(ModelRc::new(VecModel::from(window_items)));
                     w.set_share_picker_open(true);
                 }
             });
+
+            // Capture real 16:9 preview thumbnails asynchronously on a helper
+            // thread so the Share Picker opens instantaneously with zero lag.
+            let ui_thumbs = ui.clone();
+            let _ = std::thread::Builder::new()
+                .name("cpx-share-thumbs".to_owned())
+                .spawn(move || {
+                    struct RawSourceThumb {
+                        id: String,
+                        label: String,
+                        detail: String,
+                        is_window: bool,
+                        thumb: Option<(u32, u32, Vec<u8>)>,
+                    }
+                    let mut captured: Vec<RawSourceThumb> =
+                        Vec::with_capacity(sources_snapshot.len());
+                    let mut budget = 14usize;
+                    for src in &sources_snapshot {
+                        let thumb = if budget > 0 {
+                            budget -= 1;
+                            capture_source_thumbnail(src, 256, 144)
+                        } else {
+                            None
+                        };
+                        captured.push(RawSourceThumb {
+                            id: src.id.clone(),
+                            label: src.label.clone(),
+                            detail: src.detail.clone(),
+                            is_window: src.is_window(),
+                            thumb,
+                        });
+                    }
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = ui_thumbs.upgrade() {
+                            if !w.get_share_picker_open() {
+                                return;
+                            }
+                            let to_item = |raw: &RawSourceThumb| {
+                                let (has_thumbnail, thumbnail) =
+                                    if let Some((tw, th, ref rgb)) = raw.thumb {
+                                        let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
+                                            rgb, tw, th,
+                                        );
+                                        (true, Image::from_rgb8(buf))
+                                    } else {
+                                        (false, Image::default())
+                                    };
+                                CaptureSourceItem {
+                                    id: SharedString::from(&raw.id),
+                                    label: SharedString::from(&raw.label),
+                                    detail: SharedString::from(&raw.detail),
+                                    is_window: raw.is_window,
+                                    has_thumbnail,
+                                    thumbnail,
+                                }
+                            };
+                            let all_items: Vec<CaptureSourceItem> =
+                                captured.iter().map(to_item).collect();
+                            let screen_items: Vec<CaptureSourceItem> = captured
+                                .iter()
+                                .filter(|r| !r.is_window)
+                                .map(to_item)
+                                .collect();
+                            let window_items: Vec<CaptureSourceItem> = captured
+                                .iter()
+                                .filter(|r| r.is_window)
+                                .map(to_item)
+                                .collect();
+                            w.set_capture_sources(ModelRc::new(VecModel::from(all_items)));
+                            w.set_screen_sources(ModelRc::new(VecModel::from(screen_items)));
+                            w.set_window_sources(ModelRc::new(VecModel::from(window_items)));
+                        }
+                    });
+                });
         }
         AppCommand::StartShareSource {
             source_id,
@@ -1057,10 +1154,19 @@ fn handle_command(
                 }
                 r.watching_peer = Some(peer_id);
                 r.decoder = VideoDecoder::new().ok();
+                r.received_video_frame = false;
+                r.last_pli_at = Some(Instant::now());
                 r.frame_counter = 0;
                 r.fps_window_start = Instant::now();
-                r.last_video_stats.clear();
+                let connected = r.mesh.is_connected(peer_id) || r.native_recv.is_connected(peer_id);
+                r.last_video_stats = if connected {
+                    "Aguardando vídeo…".to_owned()
+                } else {
+                    "Conectando P2P…".to_owned()
+                };
                 r.client.set_watch(peer_id, true);
+                r.mesh.request_screen_keyframe(peer_id);
+                r.native_recv.request_keyframe(peer_id);
                 push_room_ui(ui, &state.config, r);
             }
         }
@@ -1074,6 +1180,8 @@ fn handle_command(
                     v.clear_screen_audio();
                 }
                 r.decoder = None;
+                r.received_video_frame = false;
+                r.last_pli_at = None;
                 r.last_video_stats.clear();
                 push_room_ui(ui, &state.config, r);
             }
@@ -1262,6 +1370,8 @@ fn open_room(config: &AppConfig, room_id: &str, owner_key: String) -> Result<Act
         voice_rx: None,
         watching_peer: None,
         decoder: None,
+        received_video_frame: false,
+        last_pli_at: None,
         frame_counter: 0,
         fps_window_start: Instant::now(),
         last_video_stats: String::new(),
@@ -1758,12 +1868,18 @@ fn pump_room_events(
                 room.peer_volumes_pct.clear();
                 room.watching_peer = None;
                 room.decoder = None;
+                room.received_video_frame = false;
+                room.last_pli_at = None;
                 room.frame_counter = 0;
                 room.last_video_stats.clear();
                 if let Some(v) = room.voice.as_ref() {
                     v.clear_screen_audio();
                 }
-                let stun: Vec<String> = ice.iter().flat_map(IceServer::stun_urls).collect();
+                let mut stun: Vec<String> = ice.iter().flat_map(IceServer::stun_urls).collect();
+                if stun.is_empty() {
+                    stun.push("stun:stun.cloudflare.com:3478".to_owned());
+                    stun.push("stun:stun.l.google.com:19302".to_owned());
+                }
                 let turn: Vec<TurnServer> = ice
                     .iter()
                     .flat_map(IceServer::turn_udp_entries)
@@ -1838,6 +1954,8 @@ fn pump_room_events(
                 if room.watching_peer == Some(id) {
                     room.watching_peer = None;
                     room.decoder = None;
+                    room.received_video_frame = false;
+                    room.last_pli_at = None;
                     room.last_video_stats.clear();
                     if let Some(v) = room.voice.as_ref() {
                         v.clear_screen_audio();
@@ -1855,6 +1973,9 @@ fn pump_room_events(
                     room.watching_peer = None;
                     room.native_recv.close(id);
                     room.decoder = None;
+                    room.received_video_frame = false;
+                    room.last_pli_at = None;
+                    room.last_video_stats.clear();
                     if let Some(v) = room.voice.as_ref() {
                         v.clear_screen_audio();
                     }
@@ -2132,6 +2253,14 @@ fn pump_webrtc(room: &mut ActiveRoom, ui: &Weak<MainWindow>) -> bool {
                     v.push_screen_audio_opus(rtp_time_48khz, opus.to_vec());
                 }
             }
+            MeshEvent::Connected { peer_id } => {
+                if room.watching_peer == Some(peer_id) && !room.received_video_frame {
+                    room.last_video_stats = "Aguardando vídeo…".to_owned();
+                    room.mesh.request_screen_keyframe(peer_id);
+                    room.last_pli_at = Some(now);
+                    dirty = true;
+                }
+            }
             MeshEvent::VideoData {
                 peer_id,
                 track: TrackKind::ScreenVideo,
@@ -2141,12 +2270,32 @@ fn pump_webrtc(room: &mut ActiveRoom, ui: &Weak<MainWindow>) -> bool {
             } if room.watching_peer == Some(peer_id) => {
                 dirty |= decode_and_show(room, &data, ui);
             }
+            MeshEvent::VideoData {
+                peer_id,
+                track: TrackKind::ScreenVideo,
+                codec,
+                ..
+            } if room.watching_peer == Some(peer_id) && !room.received_video_frame => {
+                let msg = format!("Codec não suportado ({codec:?})");
+                if room.last_video_stats != msg {
+                    room.last_video_stats = msg;
+                    dirty = true;
+                }
+            }
             _ => {}
         }
     }
 
     for ev in room.native_recv.poll(now) {
         match ev {
+            NativeRecvEvent::Connected { peer_id } => {
+                if room.watching_peer == Some(peer_id) && !room.received_video_frame {
+                    room.last_video_stats = "Aguardando vídeo…".to_owned();
+                    room.native_recv.request_keyframe(peer_id);
+                    room.last_pli_at = Some(now);
+                    dirty = true;
+                }
+            }
             NativeRecvEvent::Answer { peer_id, sdp } => {
                 room.client.send_signal(
                     peer_id,
@@ -2191,6 +2340,20 @@ fn pump_webrtc(room: &mut ActiveRoom, ui: &Weak<MainWindow>) -> bool {
         }
     }
 
+    // While waiting for the very first keyframe of a watched screen, periodically
+    // re-request an RTCP PLI so an already-running stream sends an IDR right away.
+    if let Some(pid) = room.watching_peer {
+        if !room.received_video_frame
+            && room
+                .last_pli_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_millis(1500))
+        {
+            room.mesh.request_screen_keyframe(pid);
+            room.native_recv.request_keyframe(pid);
+            room.last_pli_at = Some(now);
+        }
+    }
+
     dirty
 }
 
@@ -2202,8 +2365,15 @@ fn decode_and_show(room: &mut ActiveRoom, annex_b: &[u8], ui: &Weak<MainWindow>)
         return false;
     };
     let backend = dec.backend_name();
-    room.frame_counter += 1;
     let mut stats_updated = false;
+    if !room.received_video_frame {
+        room.received_video_frame = true;
+        room.last_video_stats = format!("{height}p · {backend}");
+        room.fps_window_start = Instant::now();
+        room.frame_counter = 0;
+        stats_updated = true;
+    }
+    room.frame_counter += 1;
     let elapsed = room.fps_window_start.elapsed();
     if elapsed >= Duration::from_secs(1) {
         let fps = (room.frame_counter as f64 / elapsed.as_secs_f64()).round() as u32;

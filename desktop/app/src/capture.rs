@@ -39,6 +39,56 @@ pub struct CaptureSource {
     pub kind: CaptureSourceKind,
 }
 
+impl CaptureSource {
+    pub fn is_window(&self) -> bool {
+        matches!(self.kind, CaptureSourceKind::Window { .. })
+    }
+}
+
+/// Captures a single downscaled RGB24 preview thumbnail for a monitor or window
+/// source (for the Discord-style share picker). Returns `None` for interactive
+/// portals, unavailable backends, or all-black protected frames.
+pub fn capture_source_thumbnail(
+    source: &CaptureSource,
+    max_w: u32,
+    max_h: u32,
+) -> Option<(u32, u32, Vec<u8>)> {
+    if matches!(source.kind, CaptureSourceKind::WaylandPortal) {
+        return None;
+    }
+    let mut cap = ScreenCapture::open_source(source, max_h).ok()?;
+    let (src_w, src_h) = cap.source_dimensions();
+    if src_w < 2 || src_h < 2 {
+        return None;
+    }
+    let (mut dst_w, mut dst_h) = fit_dimensions(src_w, src_h, max_h);
+    if dst_w > max_w {
+        dst_w = (max_w & !1).max(2);
+        dst_h = (((src_h as u64 * dst_w as u64) / src_w as u64) as u32 & !1).max(2);
+    }
+    let mut rgb = Vec::with_capacity((dst_w * dst_h * 3) as usize);
+    cap.capture_rgb(dst_w, dst_h, &mut rgb).ok()?;
+    if rgb.len() != (dst_w * dst_h * 3) as usize {
+        return None;
+    }
+    // Reject completely black frames (e.g. minimized or DRM-protected windows) so
+    // the picker falls back to a clean vector icon placeholder.
+    let stride = ((rgb.len() / 192).max(3) / 3).max(1) * 3;
+    let mut has_content = false;
+    let mut idx = 0;
+    while idx + 2 < rgb.len() {
+        if rgb[idx] > 6 || rgb[idx + 1] > 6 || rgb[idx + 2] > 6 {
+            has_content = true;
+            break;
+        }
+        idx += stride;
+    }
+    if !has_content {
+        return None;
+    }
+    Some((dst_w, dst_h, rgb))
+}
+
 /// Lists available screens/monitors/windows on the current machine.
 pub fn list_capture_sources() -> Vec<CaptureSource> {
     #[cfg(target_os = "linux")]

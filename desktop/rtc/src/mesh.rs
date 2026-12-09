@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::crypto::{self, CryptoProvider};
 use str0m::format::Codec;
-use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid};
+use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcError};
 
@@ -138,17 +138,13 @@ impl MeshPeer {
         socket.set_nonblocking(true)?;
         let local_addr = socket.local_addr()?;
 
-        let mut config = Rtc::builder()
+        // Advertise Opus + all standard H.264 profiles (no VP8) so browsers
+        // always negotiate H.264, which cpx-app decodes natively (D3D11VA / OpenH264).
+        let config = Rtc::builder()
             .set_crypto_provider(crypto)
             .clear_codecs()
             .enable_opus(true, false)
-            .enable_vp8(true);
-        config
-            .codec_config()
-            .add_h264(108.into(), Some(109.into()), true, 0x42e01f);
-        config
-            .codec_config()
-            .add_h264(127.into(), Some(121.into()), true, 0x42001f);
+            .enable_h264(true);
         let mut rtc = config.build(now);
 
         let host_cand = Candidate::host(local_addr, Protocol::Udp)
@@ -290,6 +286,20 @@ impl MeshPeer {
                 MediaTime::new(pkt.rtp_time_48khz, Frequency::FORTY_EIGHT_KHZ),
                 pkt.data.clone(),
             )
+            .is_ok();
+        self.drain(out);
+        ok
+    }
+
+    fn request_screen_keyframe(&mut self, out: &mut Vec<MeshEvent>) -> bool {
+        let (true, Some(mid)) = (self.connected, self.screen_video_mid) else {
+            return false;
+        };
+        let Some(mut writer) = self.rtc.writer(mid) else {
+            return false;
+        };
+        let ok = writer
+            .request_keyframe(None, KeyframeRequestKind::Pli)
             .is_ok();
         self.drain(out);
         ok
@@ -673,6 +683,19 @@ impl MeshRtc {
 
     pub fn peer_count(&self) -> usize {
         self.peers.len()
+    }
+
+    /// Returns whether the P2P ICE/DTLS session with `peer_id` is connected.
+    pub fn is_connected(&self, peer_id: u64) -> bool {
+        self.peers.get(&peer_id).is_some_and(|p| p.connected)
+    }
+
+    /// Sends an RTCP PLI keyframe request on `peer_id`'s screen video track.
+    pub fn request_screen_keyframe(&mut self, peer_id: u64) -> bool {
+        let Some(peer) = self.peers.get_mut(&peer_id) else {
+            return false;
+        };
+        peer.request_screen_keyframe(&mut self.pending)
     }
 }
 
