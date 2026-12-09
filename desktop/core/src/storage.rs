@@ -91,6 +91,8 @@ pub struct AppConfig {
     pub friends: Vec<SavedFriend>,
     pub voice: VoicePrefs,
     pub quality: QualityPrefs,
+    pub autostart: bool,
+    pub minimize_to_tray: bool,
 }
 
 impl Default for AppConfig {
@@ -110,6 +112,8 @@ impl Default for AppConfig {
             friends: Vec::new(),
             voice: VoicePrefs::default(),
             quality: QualityPrefs::default(),
+            autostart: false,
+            minimize_to_tray: true,
         }
     }
 }

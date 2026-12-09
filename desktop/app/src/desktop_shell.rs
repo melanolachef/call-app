@@ -111,6 +111,44 @@ pub fn apply_dark_titlebar() {
     win::apply_dark_titlebar();
 }
 
+/// Enables or disables starting `cpx-app` automatically on OS login.
+/// - Windows: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\CPXCall`
+/// - Linux: `$XDG_CONFIG_HOME/autostart/cpx-call.desktop`
+pub fn set_autostart(enabled: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        win::set_autostart(enabled)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
+            })
+            .ok_or_else(|| "não foi possível localizar ~/.config".to_owned())?;
+        let dir = base.join("autostart");
+        let file = dir.join("cpx-call.desktop");
+        if !enabled {
+            let _ = std::fs::remove_file(&file);
+            return Ok(());
+        }
+        std::fs::create_dir_all(&dir).map_err(|e| format!("erro criando autostart: {e}"))?;
+        let exe = std::env::current_exe().map_err(|e| format!("executável atual: {e}"))?;
+        let desktop = format!(
+            "[Desktop Entry]\nType=Application\nName=CPX Call\nComment=Voz, chat e tela em Rust\nExec=\"{}\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+            exe.display()
+        );
+        std::fs::write(&file, desktop).map_err(|e| format!("erro salvando autostart: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = enabled;
+        Err("abrir com o sistema não suportado nesta plataforma".to_owned())
+    }
+}
+
 /// Keeps the single-instance OS mutex alive while `cpx-app` is running.
 pub struct SingleInstanceGuard {
     #[cfg(windows)]
@@ -192,8 +230,8 @@ mod win {
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
-        REG_OPTION_NON_VOLATILE, REG_SZ,
+        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
     };
     use windows_sys::Win32::UI::Shell::{
         Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -344,6 +382,44 @@ mod win {
             None,
             &command,
         );
+    }
+
+    pub fn set_autostart(enabled: bool) -> Result<(), String> {
+        const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+        const VALUE_NAME: &str = "CPXCall";
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| format!("executável atual: {e}"))?;
+            let command = format!("\"{}\"", exe.to_string_lossy());
+            if set_reg_sz(RUN_KEY, Some(VALUE_NAME), &command) {
+                Ok(())
+            } else {
+                Err("não foi possível gravar chave de inicialização no registro".to_owned())
+            }
+        } else {
+            let sub_w = to_wide(RUN_KEY);
+            let val_w = to_wide(VALUE_NAME);
+            let mut hkey: HKEY = null_mut();
+            let rc = unsafe {
+                RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    sub_w.as_ptr(),
+                    0,
+                    null(),
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_WRITE,
+                    null(),
+                    &mut hkey,
+                    null_mut(),
+                )
+            };
+            if rc == 0 && !hkey.is_null() {
+                unsafe {
+                    let _ = RegDeleteValueW(hkey, val_w.as_ptr());
+                    let _ = RegCloseKey(hkey);
+                }
+            }
+            Ok(())
+        }
     }
 
     fn set_reg_sz(subkey: &str, value_name: Option<&str>, data: &str) -> bool {

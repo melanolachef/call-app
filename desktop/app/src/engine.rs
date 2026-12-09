@@ -134,6 +134,8 @@ pub enum AppCommand {
     RefreshAudioDevices,
     SelectInputDevice(String),
     SelectOutputDevice(String),
+    SetAutostart(bool),
+    SetMinimizeToTray(bool),
     ImageCached {
         key: String,
         image: Option<DecodedImage>,
@@ -1591,6 +1593,47 @@ fn handle_command(
                 format!("Saída de áudio: {name}")
             };
             show_toast(ui, &mut state.toast_expires, &label);
+        }
+        AppCommand::SetAutostart(enabled) => match crate::desktop_shell::set_autostart(enabled) {
+            Ok(()) => {
+                state.config.autostart = enabled;
+                let _ = state.config.save(&default_config_path());
+                show_toast(
+                    ui,
+                    &mut state.toast_expires,
+                    if enabled {
+                        "CPX Call será aberto automaticamente ao iniciar o sistema."
+                    } else {
+                        "Inicialização automática desativada."
+                    },
+                );
+            }
+            Err(err) => {
+                let ui_c = ui.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = ui_c.upgrade() {
+                        w.set_autostart_enabled(!enabled);
+                    }
+                });
+                show_toast(
+                    ui,
+                    &mut state.toast_expires,
+                    &format!("Não deu para alterar inicialização automática: {err}"),
+                );
+            }
+        },
+        AppCommand::SetMinimizeToTray(enabled) => {
+            state.config.minimize_to_tray = enabled;
+            let _ = state.config.save(&default_config_path());
+            show_toast(
+                ui,
+                &mut state.toast_expires,
+                if enabled {
+                    "Fechar a janela em call mantém o app na bandeja."
+                } else {
+                    "Fechar a janela encerrará o app mesmo em call."
+                },
+            );
         }
         AppCommand::ImageCached { key, image } => {
             state.image_inflight.remove(&key);
