@@ -11,7 +11,7 @@ component SourcePreviewCard inherits Rectangle {
     callback start-now(string);
 
     horizontal-stretch: 1;
-    height: 176px;
+    height: 190px;
     border-radius: 10px;
     background: selected ? Tokens.accent.with-alpha(0.14) : (ta.has-hover ? Tokens.raised : Tokens.frame);
     border-width: selected ? 2px : 1px;
@@ -19,12 +19,12 @@ component SourcePreviewCard inherits Rectangle {
     clip: true;
 
     VerticalLayout {
-        padding: 8px;
+        padding: 10px;
         spacing: 8px;
 
         // 16:9 thumbnail box
         Rectangle {
-            height: 112px;
+            height: 118px;
             border-radius: 6px;
             background: #09090B;
             border-width: 1px;
@@ -61,11 +61,10 @@ component SourcePreviewCard inherits Rectangle {
                 }
             }
 
-            // Subtle pill badge on top-right
             if selected: Rectangle {
-                x: parent.width - 76px;
+                x: parent.width - 78px;
                 y: 6px;
-                width: 70px;
+                width: 72px;
                 height: 20px;
                 border-radius: 10px;
                 background: Tokens.accent;
@@ -80,20 +79,20 @@ component SourcePreviewCard inherits Rectangle {
             }
         }
 
-        // Source name + resolution detail
+        // Source name + resolution detail (generous vertical space, never clipped)
         VerticalLayout {
-            spacing: 2px;
+            spacing: 3px;
             Text {
                 text: src.label;
                 color: Tokens.text;
-                font-size: 12px;
+                font-size: 13px;
                 font-weight: 600;
                 overflow: elide;
             }
             Text {
                 text: src.detail;
                 color: Tokens.muted;
-                font-size: 10px;
+                font-size: 11px;
                 font-family: "JetBrains Mono";
                 overflow: elide;
             }
@@ -129,8 +128,8 @@ export component SharePickerModal inherits Rectangle {
     TouchArea { clicked => { root.close(); } }
 
     Rectangle {
-        width: 720px;
-        height: 590px;
+        width: 740px;
+        height: 610px;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         background: Tokens.card;
@@ -187,10 +186,9 @@ export component SharePickerModal inherits Rectangle {
 
                 VerticalLayout {
                     spacing: 10px;
-                    padding-bottom: 8px;
+                    padding-bottom: 12px;
                     alignment: start;
 
-                    // TAB 0: Telas
                     if picker-tab == 0: VerticalLayout {
                         spacing: 10px;
 
@@ -232,7 +230,6 @@ export component SharePickerModal inherits Rectangle {
                         }
                     }
 
-                    // TAB 1: Aplicativos / Janelas
                     if picker-tab == 1: VerticalLayout {
                         spacing: 10px;
 
@@ -279,14 +276,30 @@ export component SharePickerModal inherits Rectangle {
 
             Rectangle { height: 1px; background: Tokens.line; }
 
-            // Quality presets row
-            HorizontalLayout {
+            // Quality presets row + upload estimate
+            VerticalLayout {
                 spacing: 6px;
-                CpxChoice { label: "720p · 30"; active: share-height == 720 && share-fps == 30; horizontal-stretch: 1; clicked => { root.share-height = 720; root.share-fps = 30; } }
-                CpxChoice { label: "Jogo · 720p60"; active: share-height == 720 && share-fps == 60; horizontal-stretch: 1; clicked => { root.share-height = 720; root.share-fps = 60; } }
-                CpxChoice { label: "Texto · 1080p30"; active: share-height == 1080 && share-fps == 30; horizontal-stretch: 1; clicked => { root.share-height = 1080; root.share-fps = 30; } }
-                CpxChoice { label: "1080p · 60"; active: share-height == 1080 && share-fps == 60; horizontal-stretch: 1; clicked => { root.share-height = 1080; root.share-fps = 60; } }
-                CpxChoice { label: "1440p · 30"; active: share-height == 1440 && share-fps == 30; horizontal-stretch: 1; clicked => { root.share-height = 1440; root.share-fps = 30; } }
+                HorizontalLayout {
+                    spacing: 6px;
+                    CpxChoice { label: "720p · 30"; active: share-height == 720 && share-fps == 30; horizontal-stretch: 1; clicked => { root.share-height = 720; root.share-fps = 30; } }
+                    CpxChoice { label: "Jogo · 720p60"; active: share-height == 720 && share-fps == 60; horizontal-stretch: 1; clicked => { root.share-height = 720; root.share-fps = 60; } }
+                    CpxChoice { label: "Texto · 1080p30"; active: share-height == 1080 && share-fps == 30; horizontal-stretch: 1; clicked => { root.share-height = 1080; root.share-fps = 30; } }
+                    CpxChoice { label: "1080p · 60"; active: share-height == 1080 && share-fps == 60; horizontal-stretch: 1; clicked => { root.share-height = 1080; root.share-fps = 60; } }
+                    CpxChoice { label: "1440p · 30"; active: share-height == 1440 && share-fps == 30; horizontal-stretch: 1; clicked => { root.share-height = 1440; root.share-fps = 30; } }
+                }
+                Text {
+                    text: share-height >= 1440
+                        ? "Upload estimado: ~6,0 Mbps por espectador · ideal para tela grande"
+                        : share-height >= 1080 && share-fps >= 60
+                            ? "Upload estimado: ~7,0 Mbps por espectador · exige boa conexão"
+                            : share-height >= 1080
+                                ? "Upload estimado: ~4,2 Mbps por espectador · texto e código bem nítidos"
+                                : share-fps >= 60
+                                    ? "Upload estimado: ~3,5 Mbps por espectador · ótimo equilíbrio para jogos"
+                                    : "Upload estimado: ~1,8 Mbps por espectador · super leve";
+                    color: Tokens.faint;
+                    font-size: 11px;
+                }
             }
 
             // Audio toggle + Transmit CTA
@@ -297,11 +310,18 @@ export component SharePickerModal inherits Rectangle {
                 HorizontalLayout {
                     spacing: 10px;
                     CpxSwitch { checked <=> root.share-audio; y: 8px; }
-                    Text {
-                        text: "Compartilhar som da tela/jogo";
-                        color: Tokens.text;
-                        font-size: 13px;
-                        vertical-alignment: center;
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: "Compartilhar som da tela/jogo";
+                            color: Tokens.text;
+                            font-size: 13px;
+                        }
+                        Text {
+                            text: "Captura o áudio do jogo/sistema em estéreo 48 kHz";
+                            color: Tokens.faint;
+                            font-size: 11px;
+                        }
                     }
                 }
 

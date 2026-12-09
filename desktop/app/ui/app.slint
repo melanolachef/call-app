@@ -13,13 +13,15 @@ import {
     FriendItem,
     GroupChannelItem,
     GroupItem,
+    GroupMemberItem,
     GroupRoomItem,
+    GroupRoomPersonItem,
     LiveScreenItem,
     PeerItem,
     PendingRequestItem,
     SavedRoomItem,
 } from "./types.slint";
-import { NavRail } from "./components.slint";
+import { CpxButton, NavRail } from "./components.slint";
 import { HomeView } from "./views/home.slint";
 import { GroupView } from "./views/group.slint";
 import { RoomView } from "./views/room.slint";
@@ -36,7 +38,9 @@ export {
     FriendItem,
     GroupChannelItem,
     GroupItem,
+    GroupMemberItem,
     GroupRoomItem,
+    GroupRoomPersonItem,
     LiveScreenItem,
     PeerItem,
     PendingRequestItem,
@@ -64,6 +68,8 @@ export component MainWindow inherits Window {
     in-out property <bool> new-group-open: false;
     in-out property <bool> join-modal-open: false;
     in-out property <bool> dm-open: false;
+    in-out property <bool> lightbox-open: false;
+    in-out property <image> lightbox-image;
     in-out property <string> status-text: "Pronto";
     in-out property <string> toast-text: "";
 
@@ -137,6 +143,10 @@ export component MainWindow inherits Window {
     in-out property <string> active-channel-name: "geral";
     in-out property <[GroupChannelItem]> group-channels: [];
     in-out property <[GroupRoomItem]> group-rooms: [];
+    in-out property <[GroupRoomPersonItem]> group-room-people: [];
+    in-out property <[GroupMemberItem]> group-members: [];
+    in-out property <int> group-online-count: 0;
+    in-out property <int> group-offline-count: 0;
     in-out property <[ChatItem]> group-messages: [];
     in-out property <string> group-chat-draft: "";
     in-out property <string> new-channel-name: "";
@@ -144,12 +154,16 @@ export component MainWindow inherits Window {
 
     // Room state & models
     in-out property <string> room-id: "";
+    in-out property <string> room-title: "";
     in-out property <int> peer-count: 1;
     in-out property <int> max-peers: 12;
     in-out property <bool> voice-joined: false;
     in-out property <bool> voice-muted: false;
     in-out property <bool> voice-deafened: false;
     in-out property <bool> sharing-screen: false;
+    in-out property <int> share-viewers-count: 0;
+    in-out property <bool> room-chat-open: true;
+    in-out property <int> unread-chat-count: 0;
     in-out property <string> chat-draft: "";
     in-out property <[PeerItem]> peers: [];
     in-out property <[LiveScreenItem]> live-screens: [];
@@ -179,6 +193,7 @@ export component MainWindow inherits Window {
     callback adjust-peer-volume(int, int);
     callback send-reaction(string);
     callback copy-text(string, string);
+    callback open-url(string);
     callback add-friend(string, string);
     callback refresh-lobby();
     callback search-changed(string);
@@ -310,6 +325,10 @@ export component MainWindow inherits Window {
                 invisible: root.invisible;
                 group-channels: root.group-channels;
                 group-rooms: root.group-rooms;
+                group-room-people: root.group-room-people;
+                group-members: root.group-members;
+                group-online-count: root.group-online-count;
+                group-offline-count: root.group-offline-count;
                 group-messages: root.group-messages;
 
                 copy-text(txt, lbl) => { root.copy-text(txt, lbl); }
@@ -321,6 +340,11 @@ export component MainWindow inherits Window {
                 open-active-room => { root.viewing-room = true; }
                 leave-room => { root.leave-room(); }
                 open-settings => { root.settings-open = true; }
+                open-url(url) => { root.open-url(url); }
+                open-image-preview(img) => {
+                    root.lightbox-image = img;
+                    root.lightbox-open = true;
+                }
             }
 
             // VIEW C: ROOM
@@ -328,7 +352,10 @@ export component MainWindow inherits Window {
                 chat-draft <=> root.chat-draft;
                 share-height <=> root.share-height;
                 share-fps <=> root.share-fps;
+                chat-open <=> root.room-chat-open;
+                unread-chat-count <=> root.unread-chat-count;
                 room-id: root.room-id;
+                room-title: root.room-title;
                 server-url: root.server-url;
                 status-text: root.status-text;
                 toast-text: root.toast-text;
@@ -340,6 +367,7 @@ export component MainWindow inherits Window {
                 ptt-enabled: root.ptt-enabled;
                 ptt-active: root.ptt-active;
                 sharing-screen: root.sharing-screen;
+                share-viewers-count: root.share-viewers-count;
                 watching-video: root.watching-video;
                 watching-peer-id: root.watching-peer-id;
                 watching-label: root.watching-label;
@@ -369,6 +397,7 @@ export component MainWindow inherits Window {
                 adjust-peer-volume(id, delta) => { root.adjust-peer-volume(id, delta); }
                 send-reaction(emoji) => { root.send-reaction(emoji); }
                 open-settings => { root.settings-open = true; }
+                open-url(url) => { root.open-url(url); }
             }
         }
     }
@@ -428,6 +457,7 @@ export component MainWindow inherits Window {
         dm-messages: root.dm-messages;
         close-dm => { root.close-dm(); }
         send-dm(txt) => { root.send-dm(txt); }
+        open-url(url) => { root.open-url(url); }
     }
 
     if share-picker-open: SharePickerModal {
@@ -451,5 +481,36 @@ export component MainWindow inherits Window {
         invite-input <=> root.invite-input;
         close => { root.join-modal-open = false; }
         join-invite(raw) => { root.join-invite(raw); }
+    }
+
+    // ================= FULLSCREEN IMAGE LIGHTBOX =================
+    if lightbox-open: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000D8;
+        TouchArea { clicked => { root.lightbox-open = false; } }
+
+        Rectangle {
+            width: parent.width - 96px;
+            height: parent.height - 96px;
+            x: 48px;
+            y: 48px;
+            background: transparent;
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.lightbox-image;
+                image-fit: contain;
+            }
+        }
+
+        CpxButton {
+            x: parent.width - 54px;
+            y: 16px;
+            label: "✕";
+            variant: "default";
+            small: true;
+            clicked => { root.lightbox-open = false; }
+        }
     }
 }

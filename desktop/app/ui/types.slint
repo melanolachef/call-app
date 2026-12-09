@@ -23,7 +23,16 @@ export struct LiveScreenItem {
 
 export struct ChatItem {
     author: string,
+    initial: string,
     text: string,
+    time: string,
+    day-sep: string,
+    grouped: bool,
+    link-url: string,
+    has-image: bool,
+    image-data: image,
+    image-w: int,
+    image-h: int,
     system: bool,
     is-self: bool,
 }
@@ -88,4 +97,20 @@ export struct GroupRoomItem {
     id: string,
     name: string,
     count: int,
+}
+
+export struct GroupRoomPersonItem {
+    room-id: string,
+    nick: string,
+    initial: string,
+}
+
+export struct GroupMemberItem {
+    id: int,
+    nick: string,
+    username: string,
+    initial: string,
+    online: bool,
+    is-owner: bool,
+    room-name: string,
 }

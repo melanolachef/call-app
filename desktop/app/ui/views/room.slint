@@ -9,22 +9,22 @@ component PeerTileCard inherits Rectangle {
     callback watch-screen(int);
 
     horizontal-stretch: 1;
-    min-height: 158px;
+    min-height: 186px;
     border-radius: Tokens.radius-md;
     background: Tokens.frame;
     border-width: (peer.speaking || peer.sharing) ? 1.5px : 1px;
     border-color: peer.speaking ? Tokens.online : (peer.sharing ? Tokens.live : Tokens.line);
 
     VerticalLayout {
-        padding: 16px;
-        spacing: 10px;
+        padding: 18px;
+        spacing: 12px;
         alignment: center;
 
         HorizontalLayout {
             alignment: center;
             CpxAvatar {
                 initial: peer.initial;
-                size: 56px;
+                size: 64px;
                 speaking: peer.speaking;
                 show-dot: peer.in-voice;
                 online-dot: !peer.muted;
@@ -32,12 +32,12 @@ component PeerTileCard inherits Rectangle {
         }
 
         VerticalLayout {
-            spacing: 3px;
+            spacing: 4px;
             alignment: center;
             Text {
                 text: peer.name;
                 color: Tokens.text;
-                font-size: 14px;
+                font-size: 15px;
                 font-weight: 600;
                 horizontal-alignment: center;
                 overflow: elide;
@@ -76,8 +76,10 @@ export component RoomView inherits VerticalLayout {
     in-out property <int> share-fps: 30;
     in-out property <bool> chat-open: true;
     in-out property <bool> reactions-open: false;
+    in-out property <int> unread-chat-count: 0;
 
     in property <string> room-id;
+    in property <string> room-title;
     in property <string> server-url;
     in property <string> status-text;
     in property <string> toast-text;
@@ -89,6 +91,7 @@ export component RoomView inherits VerticalLayout {
     in property <bool> ptt-enabled;
     in property <bool> ptt-active;
     in property <bool> sharing-screen;
+    in property <int> share-viewers-count;
     in property <bool> watching-video;
     in property <int> watching-peer-id;
     in property <string> watching-label;
@@ -118,6 +121,7 @@ export component RoomView inherits VerticalLayout {
     callback adjust-peer-volume(int, int);
     callback send-reaction(string);
     callback open-settings;
+    callback open-url(string);
 
     horizontal-stretch: 1;
     spacing: 0px;
@@ -159,7 +163,7 @@ export component RoomView inherits VerticalLayout {
                     }
                 }
 
-                // .room-link pill (room id + Copy Invite integrated)
+                // .room-link pill (friendly room title + Copy Invite integrated)
                 Rectangle {
                     height: 34px;
                     y: 11px;
@@ -176,19 +180,17 @@ export component RoomView inherits VerticalLayout {
 
                         HorizontalLayout {
                             spacing: 6px;
-                            Text {
-                                text: "#";
-                                color: Tokens.faint;
-                                font-size: 14px;
-                                font-weight: 700;
-                                vertical-alignment: center;
+                            CpxIcon {
+                                y: 9px;
+                                icon-size: 15px;
+                                icon-color: Tokens.online;
+                                commands: "M11 5L6 9H2v6h4l5 4V5z M15.54 8.46a5 5 0 0 1 0 7.07";
                             }
                             Text {
-                                text: room-id;
+                                text: room-title != "" ? room-title : room-id;
                                 color: Tokens.text;
                                 font-size: 13px;
                                 font-weight: 700;
-                                font-family: "JetBrains Mono";
                                 vertical-alignment: center;
                             }
                         }
@@ -244,7 +246,9 @@ export component RoomView inherits VerticalLayout {
                         spacing: 6px;
                         Rectangle { width: 7px; height: 7px; y: 9px; border-radius: 4px; background: Tokens.live; }
                         Text {
-                            text: "AO VIVO";
+                            text: share-viewers-count > 0
+                                ? "AO VIVO · " + share-viewers-count + " assistindo"
+                                : "AO VIVO";
                             color: Tokens.live;
                             font-size: 11px;
                             font-weight: 700;
@@ -259,7 +263,6 @@ export component RoomView inherits VerticalLayout {
                 spacing: 12px;
                 alignment: end;
 
-                // .seats occupancy bars (matching static/room.html)
                 HorizontalLayout {
                     height: 14px;
                     spacing: 3px;
@@ -308,7 +311,7 @@ export component RoomView inherits VerticalLayout {
 
     Rectangle { height: 1px; background: Tokens.line; }
 
-    // ================= 3-COLUMN ROOM WORKSPACE (matches assets/screenshot.png) =================
+    // ================= 3-COLUMN ROOM WORKSPACE =================
     Rectangle {
         vertical-stretch: 1;
         background: Tokens.bg;
@@ -506,7 +509,7 @@ export component RoomView inherits VerticalLayout {
                     }
                 }
 
-                // Card 2: "Suas salas" (matches assets/screenshot.png left lower card!)
+                // Card 2: "Suas salas"
                 Rectangle {
                     height: 174px;
                     background: Tokens.frame;
@@ -646,12 +649,12 @@ export component RoomView inherits VerticalLayout {
                     }
                 }
 
-                // Stage area (watched screen OR live banner + participant tiles grid)
+                // Stage area (watched screen OR live banner + centered participant tiles)
                 Rectangle {
                     vertical-stretch: 1;
                     background: transparent;
 
-                    // CASE 1: Watching a live screen (matches static/room.html `.screen`)
+                    // CASE 1: Watching a live screen
                     if watching-video: Rectangle {
                         width: 100%;
                         height: 100%;
@@ -666,7 +669,6 @@ export component RoomView inherits VerticalLayout {
                             height: 100%;
                             spacing: 0px;
 
-                            // .screen-head on TOP (matches static/room.html!)
                             Rectangle {
                                 height: 44px;
                                 background: Tokens.frame;
@@ -678,7 +680,23 @@ export component RoomView inherits VerticalLayout {
 
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        Rectangle { width: 8px; height: 8px; y: 18px; border-radius: 4px; background: Tokens.live; }
+                                        Rectangle {
+                                            height: 20px;
+                                            y: 12px;
+                                            border-radius: 4px;
+                                            background: Tokens.live;
+                                            HorizontalLayout {
+                                                padding-left: 6px;
+                                                padding-right: 6px;
+                                                Text {
+                                                    text: "AO VIVO";
+                                                    color: #0B0B0C;
+                                                    font-size: 10px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
                                         Text {
                                             text: watching-label;
                                             color: Tokens.text;
@@ -707,7 +725,6 @@ export component RoomView inherits VerticalLayout {
 
                             Rectangle { height: 1px; background: Tokens.line; }
 
-                            // Full-bleed H.264 video surface
                             Rectangle {
                                 vertical-stretch: 1;
                                 background: #000000;
@@ -721,19 +738,18 @@ export component RoomView inherits VerticalLayout {
                         }
                     }
 
-                    // CASE 2: Not watching a screen — show .screen.idle live banner(s) + #tiles participant grid
+                    // CASE 2: Not watching a screen — live banner(s) + centered #tiles stage
                     if !watching-video: VerticalLayout {
                         width: 100%;
                         height: 100%;
-                        spacing: 10px;
+                        spacing: 12px;
 
-                        // Active live screen idle cards (matches static/room.html `.screen.idle`)
                         for s in live-screens: Rectangle {
                             height: 62px;
                             background: Tokens.frame;
                             border-radius: Tokens.radius-md;
                             border-width: 1px;
-                            border-color: Tokens.live.with-alpha(0.55);
+                            border-color: Tokens.live.with-alpha(0.6);
 
                             HorizontalLayout {
                                 padding-left: 14px;
@@ -762,7 +778,21 @@ export component RoomView inherits VerticalLayout {
                                         alignment: center;
                                         horizontal-stretch: 1;
                                         spacing: 2px;
-                                        Text { text: s.label; color: Tokens.text; font-size: 14px; font-weight: 700; overflow: elide; }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: start;
+                                            Text { text: s.label; color: Tokens.text; font-size: 14px; font-weight: 700; overflow: elide; }
+                                            Rectangle {
+                                                height: 18px;
+                                                border-radius: 4px;
+                                                background: Tokens.live;
+                                                HorizontalLayout {
+                                                    padding-left: 5px;
+                                                    padding-right: 5px;
+                                                    Text { text: "AO VIVO"; color: #0B0B0C; font-size: 9px; font-weight: 800; vertical-alignment: center; }
+                                                }
+                                            }
+                                        }
                                         Text { text: s.info; color: Tokens.muted; font-size: 11px; font-family: "JetBrains Mono"; }
                                     }
                                 }
@@ -777,18 +807,36 @@ export component RoomView inherits VerticalLayout {
                             }
                         }
 
-                        // Participant tiles grid (#tiles, 2 columns up to 12 peers)
-                        ScrollView {
+                        // Solo participant: perfectly centered balanced card (no awkward top strip!)
+                        if peers.length == 1: VerticalLayout {
+                            vertical-stretch: 1;
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                PeerTileCard {
+                                    width: 340px;
+                                    height: 214px;
+                                    horizontal-stretch: 0;
+                                    peer: peers[0];
+                                    watch-screen(pid) => { root.watch-screen(pid); }
+                                }
+                            }
+                        }
+
+                        // 2+ participants: centered 2-column balanced tile grid
+                        if peers.length > 1: ScrollView {
                             vertical-stretch: 1;
                             content-width: self.visible-width;
 
                             VerticalLayout {
-                                spacing: 10px;
-                                alignment: start;
+                                spacing: 12px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                alignment: peers.length <= 4 ? center : start;
 
                                 for row-start in [0, 2, 4, 6, 8, 10]: VerticalLayout {
                                     if row-start < peers.length: HorizontalLayout {
-                                        spacing: 10px;
+                                        spacing: 12px;
 
                                         PeerTileCard {
                                             peer: peers[row-start];
@@ -799,6 +847,10 @@ export component RoomView inherits VerticalLayout {
                                             peer: peers[row-start + 1];
                                             watch-screen(pid) => { root.watch-screen(pid); }
                                         }
+
+                                        if (row-start + 1) >= peers.length: Rectangle {
+                                            horizontal-stretch: 1;
+                                        }
                                     }
                                 }
                             }
@@ -806,7 +858,7 @@ export component RoomView inherits VerticalLayout {
                     }
                 }
 
-                // Quick reaction tray (pops cleanly above floating dock when toggled)
+                // Quick reaction tray
                 if reactions-open: HorizontalLayout {
                     alignment: center;
                     Rectangle {
@@ -896,7 +948,6 @@ export component RoomView inherits VerticalLayout {
                             if voice-joined: HorizontalLayout {
                                 spacing: 6px;
 
-                                // Mic mute/unmute
                                 CpxCircleButton {
                                     y: 8px;
                                     tone: voice-muted ? "danger" : (ptt-enabled && ptt-active ? "online" : "default");
@@ -906,7 +957,6 @@ export component RoomView inherits VerticalLayout {
                                     clicked => { root.toggle-mute(); }
                                 }
 
-                                // Deafen
                                 CpxCircleButton {
                                     y: 8px;
                                     tone: voice-deafened ? "danger" : "default";
@@ -914,7 +964,6 @@ export component RoomView inherits VerticalLayout {
                                     clicked => { root.toggle-deafen(); }
                                 }
 
-                                // Disconnect voice (stay in room)
                                 CpxCircleButton {
                                     y: 8px;
                                     tone: "default";
@@ -958,7 +1007,6 @@ export component RoomView inherits VerticalLayout {
                                     }
                                 }
 
-                                // Compact Jogo | Texto preset toggle (matches static/room.html)
                                 Rectangle {
                                     height: 36px;
                                     y: 10px;
@@ -1021,28 +1069,54 @@ export component RoomView inherits VerticalLayout {
                                 }
                             }
 
-                            // Active sharing .live-pill
+                            // Active sharing .live-pill (matches static/room.html `.live-pill`)
                             if sharing-screen: Rectangle {
                                 height: 40px;
                                 y: 8px;
                                 border-radius: 20px;
-                                background: Tokens.live-bg;
+                                background: #161618;
                                 border-width: 1px;
                                 border-color: Tokens.live;
 
                                 HorizontalLayout {
-                                    padding-left: 12px;
-                                    padding-right: 6px;
+                                    padding-left: 8px;
+                                    padding-right: 5px;
                                     spacing: 8px;
 
-                                    Rectangle { width: 8px; height: 8px; y: 16px; border-radius: 4px; background: Tokens.live; }
+                                    Rectangle {
+                                        height: 22px;
+                                        y: 9px;
+                                        border-radius: 4px;
+                                        background: Tokens.live;
+                                        HorizontalLayout {
+                                            padding-left: 6px;
+                                            padding-right: 6px;
+                                            Text {
+                                                text: "AO VIVO";
+                                                color: #0B0B0C;
+                                                font-size: 10px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
                                     Text {
                                         text: share-height + "p · " + share-fps + " fps";
-                                        color: Tokens.live;
+                                        color: Tokens.text;
                                         font-size: 12px;
-                                        font-weight: 700;
+                                        font-weight: 600;
                                         font-family: "JetBrains Mono";
                                         vertical-alignment: center;
+                                    }
+                                    if share-viewers-count > 0: HorizontalLayout {
+                                        spacing: 6px;
+                                        Rectangle { width: 1px; height: 18px; y: 11px; background: Tokens.border; }
+                                        Text {
+                                            text: share-viewers-count + " assistindo";
+                                            color: Tokens.muted;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                     CpxButton {
                                         label: "Trocar";
@@ -1073,12 +1147,39 @@ export component RoomView inherits VerticalLayout {
                                 clicked => { root.reactions-open = !root.reactions-open; }
                             }
 
-                            // Collapsible chat toggle
-                            CpxCircleButton {
+                            // Collapsible chat toggle with unread yellow badge
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
                                 y: 8px;
-                                tone: chat-open ? "active" : "default";
-                                icon-commands: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z";
-                                clicked => { root.chat-open = !root.chat-open; }
+                                CpxCircleButton {
+                                    tone: chat-open ? "active" : "default";
+                                    icon-commands: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z";
+                                    clicked => {
+                                        root.chat-open = !root.chat-open;
+                                        if (root.chat-open) {
+                                            root.unread-chat-count = 0;
+                                        }
+                                    }
+                                }
+                                if !chat-open && unread-chat-count > 0: Rectangle {
+                                    x: 24px;
+                                    y: -2px;
+                                    width: 18px;
+                                    height: 18px;
+                                    border-radius: 9px;
+                                    border-width: 2px;
+                                    border-color: Tokens.frame;
+                                    background: Tokens.live;
+                                    Text {
+                                        text: unread-chat-count > 9 ? "9+" : unread-chat-count;
+                                        color: #0B0B0C;
+                                        font-size: 9px;
+                                        font-weight: 800;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
                             }
 
                             // Red Leave Room button (#FF453A)
@@ -1093,7 +1194,7 @@ export component RoomView inherits VerticalLayout {
                 }
             }
 
-            // -------- RIGHT CHAT CARD (300px, collapsible, matches assets/screenshot.png) --------
+            // -------- RIGHT CHAT CARD (300px, collapsible) --------
             if chat-open: Rectangle {
                 width: 300px;
                 background: Tokens.frame;
@@ -1146,13 +1247,14 @@ export component RoomView inherits VerticalLayout {
                             alignment: start;
 
                             for m in chat-messages: VerticalLayout {
-                                spacing: 3px;
+                                spacing: 4px;
 
-                                // Centered system divider (matches static/room.html `.msg.sys`)
-                                if m.system: HorizontalLayout {
-                                    spacing: 8px;
-                                    alignment: center;
-                                    Rectangle { horizontal-stretch: 1; height: 1px; y: 7px; background: Tokens.line; }
+                                // Clean centered system pill (never squishes side lines on wrap)
+                                if m.system: VerticalLayout {
+                                    padding-top: 4px;
+                                    padding-bottom: 4px;
+                                    padding-left: 8px;
+                                    padding-right: 8px;
                                     Text {
                                         text: m.text;
                                         color: Tokens.faint;
@@ -1160,12 +1262,16 @@ export component RoomView inherits VerticalLayout {
                                         horizontal-alignment: center;
                                         wrap: word-wrap;
                                     }
-                                    Rectangle { horizontal-stretch: 1; height: 1px; y: 7px; background: Tokens.line; }
                                 }
 
                                 if !m.system && !m.is-self: VerticalLayout {
                                     spacing: 3px;
-                                    Text { text: m.author; color: Tokens.muted; font-size: 11px; font-weight: 600; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        Text { text: m.author; color: Tokens.muted; font-size: 11px; font-weight: 600; }
+                                        if m.time != "": Text { text: m.time; color: Tokens.faint; font-size: 10px; font-family: "JetBrains Mono"; vertical-alignment: center; }
+                                    }
                                     Rectangle {
                                         background: Tokens.raised;
                                         border-radius: 8px;
@@ -1173,7 +1279,18 @@ export component RoomView inherits VerticalLayout {
                                             padding: 8px;
                                             padding-left: 10px;
                                             padding-right: 10px;
+                                            spacing: 4px;
                                             Text { text: m.text; color: Tokens.text; font-size: 13px; wrap: word-wrap; }
+                                            if m.link-url != "": Text {
+                                                text: "Abrir link ↗";
+                                                color: Tokens.accent;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.open-url(m.link-url); }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1187,7 +1304,18 @@ export component RoomView inherits VerticalLayout {
                                             padding: 8px;
                                             padding-left: 10px;
                                             padding-right: 10px;
+                                            spacing: 4px;
                                             Text { text: m.text; color: Tokens.on-accent; font-size: 13px; wrap: word-wrap; }
+                                            if m.link-url != "": Text {
+                                                text: "Abrir link ↗";
+                                                color: Tokens.on-accent;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.open-url(m.link-url); }
+                                                }
+                                            }
                                         }
                                     }
                                 }
