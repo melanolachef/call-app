@@ -1,8 +1,8 @@
 # Contas (opcionais) e amizades
 
-Plano das issues #156 a #159. Conta é **opcional**: quem só recebeu um link
-entra como sempre, sem login. A conta dá um @usuário, a lista de amigos em
-qualquer aparelho e, nas próximas fases, presença (online, em call, invisível).
+Plano das issues #156 a #159 (implementadas). Conta é **opcional**: quem só recebeu um link
+entra como sempre, sem login. A conta dá um @usuário, lista de amigos em
+qualquer aparelho, presença (online, em call, invisível), grupos e mensagens diretas.
 
 ## O que muda no princípio "o servidor não guarda nada"
 
@@ -18,8 +18,8 @@ do Fly):
 | `group_messages` | chat de texto do grupo (#geral, #223): grupo, membro que mandou (número no grupo), nick naquela hora, texto, quando; **apagadas depois de 30 dias**, ao sair ou ser tirado do grupo (as suas), ao apagar a conta, ou com o grupo | fotos, chat das salas, IP |
 
 Continua sem guardar: mensagens, salas, quem esteve em qual sala, vídeo, voz.
-"Apagar conta" apaga a linha do usuário e, em cascata, sessões (e, na fase 2,
-amizades). Sessões sem uso por um ano são apagadas ao iniciar o servidor.
+"Apagar conta" apaga a linha do usuário e, em cascata, sessões e amizades.
+Sessões sem uso por um ano são apagadas ao iniciar o servidor.
 
 ## Login com Google (fase 1)
 
@@ -36,6 +36,12 @@ Fluxo de código no servidor, escopo só `openid`:
    HttpOnly, SameSite=Lax, Secure em produção) e volta para a página.
 4. Sem @usuário ainda, a página abre "Escolha seu @usuário".
 
+**App 100% nativo em Rust (`cpx-app`):** abre `GET /auth/google?app_port=<porta>`
+no navegador padrão; o servidor grava a porta local no cookie `cpx_app_port`
+(somente `1024..=65535`) e, ao final do callback do Google, redireciona para
+`http://127.0.0.1:<porta>/callback?token=<cpx_sessao>`, autenticando o app
+localmente em 1 clique sem copiar cookie.
+
 APIs: `GET /api/me` (404 com contas desligadas, 401 sem sessão),
 `POST /api/me {username?, nick?}`, `DELETE /api/me`, `POST /auth/sair {todos?}`.
 POST/DELETE só aceitam JSON: um formulário de outro site não consegue mandar
@@ -45,8 +51,9 @@ SameSite=Lax.
 @usuário: 3 a 20 caracteres, letras minúsculas, números e `_`, começando com
 letra; único sem diferenciar maiúsculas; alguns nomes reservados.
 
-## Próximas fases
+## Fases concluídas
 
+- **1 (#156) Login com Google — feita** (incluindo fluxo `app_port` para o app nativo Rust).
 - **2 (#157) Amizades — feita:** busca exata por @usuário
   (`GET /api/usuarios/{u}`, sem listar nem completar nomes), pedido, aceitar
   (só quem recebeu), recusar/cancelar/desfazer (`/api/amigos`), pedidos
@@ -64,9 +71,8 @@ letra; único sem diferenciar maiúsculas; alguns nomes reservados.
   ou GIF `https://` do KLIPY, ou um GIF próprio pequeno conferido
   bloco a bloco (#175), nos mesmos tamanhos máximos. Ao entrar, o
   perfil salvo vale no aparelho; conta sem perfil recebe o do aparelho.
-
-Antes de abrir para o público: limites contra abuso (#149) e as páginas de
-termos e privacidade (#152), que precisam dizer exatamente o que está acima.
+- **Limites contra abuso (#149) e páginas legais (#152) — feitas:** `src/limits.rs`
+  (rate limit por IP e por conta) e páginas `/termos` e `/privacidade` em produção.
 
 ## Configurar
 

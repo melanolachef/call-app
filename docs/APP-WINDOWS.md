@@ -5,8 +5,8 @@ consegue: a **tecla de falar** e os atalhos do **microfone** e do **fone**
 (Ctrl+Shift+M e Ctrl+Shift+D, se a pessoa não trocar em Configurações → Voz)
 funcionam com o jogo em primeiro plano.
 
-- **Download:** [CPX-Call-Windows.exe](https://github.com/melanolachef/call-app/releases/latest/download/CPX-Call-Windows.exe) (sempre a versão mais nova), também no botão **Baixar app para Windows** do início, que só aparece no Windows.
-- **Instalação:** só para o seu usuário, sem pedir administrador. Usa o WebView2 que já vem no Windows 10 e 11, então o instalador tem cerca de 2 MB.
+- **Download:** [CPX-Call-Windows.exe](https://github.com/melanolachef/call-app/releases/latest/download/CPX-Call-Windows.exe) (sempre a versão mais nova, atualmente `0.7.0`), também no botão **Baixar app para Windows** do início, que só aparece no Windows.
+- **Instalação:** só para o seu usuário, sem pedir administrador. Usa o WebView2 que já vem no Windows 10 e 11, então o instalador tem cerca de 4 MB.
 
 ## Como funciona
 
@@ -43,6 +43,12 @@ A página só pode chamar os comandos do próprio app: a permissão fica em
 [desktop/capabilities/remote.json](../desktop/capabilities/remote.json), restrita
 aos endereços do CPX Call.
 
+Desde a versão **0.7.0**, o app também inclui em Rust:
+- **Compartilhamento de tela nativo na GPU** (`desktop/src/share/` + `desktop/rtc/`): captura via Windows Graphics Capture (WGC), conversão D3D11 e encoding H.264 por hardware no Media Foundation, enviado em WebRTC (`str0m`) sem pesar no navegador.
+- **Seletor nativo de telas e janelas com miniaturas** estilo Discord.
+- **Áudio isolado por janela** via WASAPI Process Loopback + Opus (compartilha o som do jogo/programa sem vazar as vozes da call).
+- **Overlay no jogo** (`desktop/src/overlay.rs`), com posição configurável nos cantos ou "No meio da tela".
+
 ## Desenvolver
 
 ```sh
@@ -64,7 +70,7 @@ cargo tauri build      # target/release/bundle/nsis/CPX Call_<versão>_x64-setup
 
 ## Publicar uma versão
 
-1. Suba a versão em [desktop/tauri.conf.json](../desktop/tauri.conf.json) e [desktop/Cargo.toml](../desktop/Cargo.toml).
+1. Suba a versão em [desktop/tauri.conf.json](../desktop/tauri.conf.json) e [desktop/Cargo.toml](../desktop/Cargo.toml), e atualize o lockfile (`cd desktop && cargo update -w`, obrigatório porque o CI usa `--locked`).
    Escreva as novidades da versão em [desktop/NOVIDADES.md](../desktop/NOVIDADES.md),
    numa seção `## X.Y.Z` no topo: ela vira o texto do release.
 2. Faça o merge na `main`.
@@ -124,3 +130,15 @@ Configuração no repositório (**Settings › Secrets and variables › Actions
 
 Mesmo assinado, o SmartScreen do Windows pode avisar nas primeiras versões até o
 certificado ganhar reputação com os downloads.
+
+## App 100% nativo em Rust (`cpx-app.exe`, sem WebView2)
+
+Em paralelo ao app Tauri (`CPX-Call-Windows.exe`), o workspace [desktop/](../desktop/)
+agora contém o cliente **100% nativo em Rust** (`desktop/app/`, interface em Slint,
+voz em `cpx-voice`, WebRTC em `cpx-rtc` e protocolo em `cpx-core`). Veja o estado
+completo em [docs/nativo/README.md](nativo/README.md).
+
+Para baixar o executável de testes (`cpx-app.exe`):
+1. No GitHub, abra **Actions › App Nativo Rust (Windows) › Run workflow** na branch `main` (ou crie uma tag `nativo-v*`), rodando [.github/workflows/app-nativo-windows.yml](../.github/workflows/app-nativo-windows.yml).
+2. Baixe o artifact **`cpx-call-nativo-windows-x64`** (`cpx-call-nativo-windows-x64.zip`).
+3. Extraia e execute `cpx-app.exe` diretamente — ele não substitui o app Tauri atual enquanto estiver em testes.

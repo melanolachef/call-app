@@ -14,8 +14,11 @@ together. A Rust server (axum + tokio, `src/`) only relays WebRTC signaling and
 chat over WebSocket and stores nothing; media goes peer to peer (mesh).
 Pages are plain HTML/JS embedded in the binary (`static/`, the room script split
 in `static/room/` and concatenated in `ROOM_JS` order in `src/main.rs`). A
-Windows app (`desktop/`, Tauri 2) loads the site and adds global push-to-talk.
-Details: [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
+workspace in `desktop/` holds the Windows Tauri 2 app (`cpx-call-desktop`, which
+loads the site and adds global shortcuts, overlay, tray and native GPU screen
+sharing + WASAPI audio) and the standalone 100% native Rust client (`cpx-app`
+in Slint, plus shared crates `cpx-core`, `cpx-rtc` and `cpx-voice`).
+Details: [docs/ARQUITETURA.md](docs/ARQUITETURA.md) and [docs/nativo/README.md](docs/nativo/README.md).
 
 ## How we work
 
@@ -40,7 +43,8 @@ Details: [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 | | Windows (main) | Pop!_OS (notebook) |
 |---|---|---|
 | Server (`cargo run`) | yes | yes |
-| `desktop/` app, `desktop/examples/captura.rs` | yes (needs VS Build Tools C++) | no: Windows-only APIs (keyboard hook, Windows Graphics Capture, Media Foundation) |
+| `desktop/` Tauri app, `desktop/examples/captura.rs` | yes (needs VS Build Tools C++) | no: Windows-only APIs (keyboard hook, WGC, Media Foundation) |
+| `desktop/` native crates (`cpx-core`, `cpx-rtc`, `cpx-voice`, `cpx-app`) | yes | yes (X11/Wayland, PulseAudio/PipeWire, Slint) |
 | Shell quirks | Windows PowerShell 5.1: no `&&`, use `;` or `if ($?) {}` | bash |
 
 Browser testing with Playwright: on Pop!_OS port 3000 is often taken by
@@ -62,51 +66,56 @@ novo ou teste no Pop!_OS. O CI compila e testa o app.
 ## Releases
 
 - Site: production at https://cpx-call.fly.dev, deployed by hand with `fly deploy` from `main`.
-- Windows app: bump the version in `desktop/tauri.conf.json` and
-  `desktop/Cargo.toml`, add a `## X.Y.Z` section on top of
-  `desktop/NOVIDADES.md` (it becomes the release text, for users, in
-  Portuguese), and merge to `main`. `.github/workflows/app-windows.yml` checks
-  whether `app-vX.Y.Z` already exists; if it's a new version, it builds, creates
-  the tag and publishes `CPX-Call-Windows.exe` + `latest.json` automatically
-  (pushing `app-vX.Y.Z` manually still works too).
+- Windows app (Tauri): bump the version in `desktop/tauri.conf.json`,
+  `desktop/Cargo.toml` and `desktop/Cargo.lock` (`cd desktop && cargo update -w`),
+  add a `## X.Y.Z` section on top of `desktop/NOVIDADES.md` (it becomes the
+  release text, for users, in Portuguese), and merge to `main`.
+  `.github/workflows/app-windows.yml` checks whether `app-vX.Y.Z` already exists;
+  if it's a new version, it builds, creates the tag and publishes
+  `CPX-Call-Windows.exe` + `latest.json` automatically (pushing `app-vX.Y.Z`
+  manually still works too).
+- Standalone native Rust app (`cpx-app.exe`, Slint, zero WebView2): built via
+  `.github/workflows/app-nativo-windows.yml` (manual `workflow_dispatch` on
+  `main` or tag `nativo-v*`), publishing `cpx-call-nativo-windows-x64.zip` as a
+  downloadable Actions artifact.
 - Code signing: free via SignPath Foundation, wired in the workflow but skipped
   until the repository variables in [docs/APP-WINDOWS.md](docs/APP-WINDOWS.md) exist.
 
 ## Estado atual
 
-_Atualizado em 2026-12-01._
+_Atualizado em 2026-12-07._
 
-- **Produção (`main`, PR #270 mergeado em 30/11, app Windows `app-v0.6.0`):** tudo até o pacote de 30/11 (contas, amigos, DMs agrupadas, grupos estilo Discord com vários canais de texto + GIF/emoji + mover participante entre salas de voz, botão Acordar, som de saída, painel de qualidade estilo Discord, supressão de ruído IA Leve/Forte, bandeja, autostart, avisos, overlay no jogo + "no meio da tela", soundpad com atalhos, release automático do app Windows, etapa 1 em `desktop/src/share/` e etapa 2 em `desktop/rtc` + `{ native: ... }` em `webrtc.js`).
-- **Branch `feat/nativo-compartilhar` (01/12) — App nativo em Rust (Etapa 3 + núcleo completo + app standalone Slint):**
-  - **`cpx-rtc` (`desktop/rtc/`):** `ShareSession` + `FramePusher`/`AudioPusher` em thread dedicada, áudio Opus 48 kHz estéreo, cliente **TURN UDP** (RFC 5766) sans-IO em Rust puro (`turn.rs`), **malha bidirecional de 4 transceivers** (`MeshRtc` em `mesh.rs`, compatível com navegadores para tela/som/voz/câmera) e receptor `{ native: ... }` (`NativeReceiver` em `native_recv.rs`). **18 testes passando.**
-  - **`cpx-core` (`desktop/core/`):** protocolo completo do CPX Call, cliente WebSocket com reconexão exponencial (`RoomClient`), cliente HTTP/HTTPS (`ApiClient` sobre `rustls`), armazenamento local JSON (`AppConfig`) e código de amigo (`XXXX-XXXX` compatível com `src/presence.rs`). **5 testes passando.**
-  - **`cpx-voice` (`desktop/voice/`):** motor de voz full-duplex em Rust (`VoiceEngine`), jitter buffer adaptativo com PLC (`JitterBuffer`), mixer multi-peer com volume individual + VAD + soundpad (`AudioMixer`/`SoundpadMixer`), supressão de ruído neural **RNNoise em Rust puro** (`nnnoiseless`), **Opus real** via `libopus.so.0` dinâmico no Linux (`codec.rs`), e E/S de áudio via `libpulse-simple.so.0` dinâmico no Linux (PulseAudio/PipeWire sem `-dev`). **6 testes passando.**
-  - **`cpx-app` (`desktop/app/`):** cliente desktop **100% nativo em Rust (zero WebView2/JS)** usando **Slint 1.19** (`ui/app.slint` com tokens do design, Lobby, Amigos, Salas recentes, Sala com palco de vídeo ao vivo, lista de participantes/telas, chat e Configurações) + decodificador/codificador **OpenH264** (`video.rs`) + motor completo (`engine.rs`). Compilado e testado no Pop!_OS Linux (`desktop/target/debug/cpx-app`).
-  - **Ponte Tauri no app Windows (`desktop/src/native_share.rs` + `static/room/`):** 8 comandos Tauri ligando `Sharer` + `ShareSession` (incluindo TURN e `nativeAudio` na recepção), toggle beta no `#share-dialog` e em Configurações › App para Windows, `isSharing()` unificado e teste E2E real em Chromium com 2 participantes.
-  - **CI (`.github/workflows/ci.yml`):** atualizado para rodar `clippy` e `test` nos 4 crates nativos (`cpx-rtc`, `cpx-core`, `cpx-voice`, `cpx-app`) no Linux e `--workspace` no Windows.
+- **Produção (`main`, PR #301 mergeado e deployado no Fly em 07/12; app Windows `app-v0.7.0` publicado com auto-update):**
+  - **Compartilhamento de tela e lives (PRs #288, #289, #290, #292, #293, #294, #299):** captura e encoding H.264 nativo na GPU via `str0m` + Media Foundation (`desktop/src/share/` + `desktop/rtc`), seletor nativo estilo Discord com miniaturas de telas e janelas, áudio isolado por janela via WASAPI Process Loopback + Opus (sem eco da call), correção da espiral de queda de bitrate (`0.85x` TWCC removida em `desktop/rtc/src/bitrate.rs`), warmup de 4 s + piso contra outliers ao entrar novo espectador (`desktop/rtc/src/viewer.rs`) e orçamento de upload de 10 Mbps + `x-google-min-bitrate=600` + auto-recovery no navegador (`static/room/compartilhar.js`, `webrtc.js`).
+  - **Mobile (PRs #295, #297 e anteriores):** layout dedicado estilo app com 3 abas e player tela cheia, correção de pipocos no áudio (AudioContext ocioso, DTX, jitter buffer e prioridade de voz), entrada na sala sem entrar automaticamente na voz e botão de compartilhar tela restaurado no Android e iOS.
+  - **Servidor e segurança (`b2fd3b7`):** corrigidos os pontos pendentes da revisão de segurança de 26/11 (inundação de fila sem expulsar quem recebe, timeout de pong, sala trancada ao reconectar, cota TURN por conexão e expulsão), páginas `/termos` e `/privacidade` + `src/limits.rs` ativos, e suporte a `GET /auth/google?app_port=<porta>` em `src/contas.rs` para login Google em 1 clique no app nativo.
+  - **Salas, grupos e app Tauri `0.7.0`:** contas, amigos, DMs, grupos estilo Discord com vários canais de texto + GIF/emoji + mover participante entre salas, botão Acordar, som de saída, supressão de ruído IA Leve/Forte, bandeja, autostart, avisos, overlay no jogo + "no meio da tela", soundpad com atalhos e release automático `app-v0.7.0` com `latest.json` assinado.
+- **App 100% nativo em Rust (`cpx-app`, mergeado na `main` via PR #298; artefato `cpx-call-nativo-windows-x64.zip` ~9,6 MB gerado na `main`):**
+  - **`cpx-core` (`desktop/core/`):** protocolo completo, WebSocket com reconexão exponencial, cliente HTTP/HTTPS (`rustls`), contas/grupos/DMs, `AppConfig` em JSON e código de amigo.
+  - **`cpx-rtc` (`desktop/rtc/`):** `ShareSession` + `FramePusher`/`AudioPusher`, TURN UDP (RFC 5766) sans-IO em Rust puro, `MeshRtc` bidirecional de 4 transceivers, `NativeReceiver` com STUN/TURN e controlador de bitrate sem espiral de queda + warmup de 4 s.
+  - **`cpx-voice` (`desktop/voice/`):** motor full-duplex com `rusty-opus` (**Opus 100% em Rust puro** no Windows e Linux), `nnnoiseless` (RNNoise), jitter buffer adaptativo com PLC, mixer multi-peer + VAD + soundpad, WASAPI nativo no Windows (mic, saída e Process Loopback) e PulseAudio/PipeWire no Linux, com seletor de dispositivos de áudio.
+  - **`cpx-app` (`desktop/app/`):** cliente standalone em **Slint 1.19** (Royalty-Free 2.0, zero WebView2/JS) para Windows e Linux — encode GPU WGC+D3D11+Media Foundation e decode GPU Media Foundation D3D11VA no Windows, X11 MIT-SHM + Wayland Portal ScreenCast + OpenH264 no Linux, atalhos globais Win32 / XInput2 / evdev, bandeja do sistema + instância única + deep link `cpxcall://`, notificações WinRT/`notify-send`, login Google 1-clique via `app_port` e workflow `.github/workflows/app-nativo-windows.yml`.
 - **Testar contas localmente:** `DATABASE_PATH=<arquivo>`,
   `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` com qualquer valor e
   `PUBLIC_URL=http://localhost:3000`; criar usuários e sessões direto no
   SQLite (`token_hash` = SHA-256 do token) e mandar o cookie `cpx_sessao`.
-- **Revisão de segurança de 26/11:** 15 problemas; corrigidos #8, #12 e
-  #13. O mais grave restante é a fila cheia expulsar quem recebe em vez de quem
-  inunda (`rooms.rs`).
-- **Produção sem TURN:** falta pôr `TURN_KEY_ID`/`TURN_KEY_API_TOKEN` (já
-  seguro depois do #167; criar alerta de gastos na Cloudflare antes).
-- **Falta testar:** build completo do `desktop/` no Windows (CI) e teste real com
-  GPU/jogo na branch `feat/nativo-compartilhar`, Android/iPhone reais e "relay"
-  numa rede que bloqueie P2P; confirmar deploy no Fly.
-- **Celular compartilhando tela:** o Safari do iOS 27 tem `getDisplayMedia`
-  (iPhone já pode pelo site); Android não (precisaria de app nativo). A
-  mensagem em `static/room/inicio.js` diz errado "precisa de HTTPS".
-- **Assinatura do instalador:** falta a inscrição na SignPath (o mantenedor faz).
+- **Ainda em aberto (produção / infra):**
+  - **Produção sem TURN:** falta pôr `TURN_KEY_ID`/`TURN_KEY_API_TOKEN` no Fly (criar alerta de gastos na Cloudflare antes).
+  - **Assinatura do instalador:** falta a inscrição na SignPath (o mantenedor faz).
+  - **Testes reais em campo:** validar `cpx-app.exe` no Windows com jogos e amigos, live com 2+ espectadores na `0.7.0`, Android/iPhone reais e "relay" numa rede que bloqueie P2P.
+  - **Detalhe menor no site:** a mensagem em `static/room/inicio.js` quando `!navigator.mediaDevices?.getDisplayMedia` ainda fala só em "precisa de HTTPS ou localhost".
 
 ## Próximos passos
 
-0. **Agora:** abrir PR da `feat/nativo-compartilhar` → `development` para validar o build/clippy/testes do `desktop/` completo no Windows e Linux (CI); testar `cpx-app` ao vivo no Pop!_OS e a captura GPU real no Windows; próximos incrementos do nativo: captura real de tela/monitor no Linux (Portal ScreenCast + PipeWire/X11) e no Windows (escolha de monitor/janela + WASAPI process loopback para som do jogo + WASAPI mic/saída + Opus no Windows), decodificador VP8 (para assistir navegadores sem H.264), câmera nativa, atalhos globais no `cpx-app` e empacotamento (`cargo-packager`). Em paralelo: corrigir o resto da revisão de segurança (fila/inundação, pong, sala trancada ao reconectar, TURN por conexão, expulsão); confirmar deploy no Fly; #153 e #154.
-1. **App nativo ("o mais Rust possível"):** toda a espinha dorsal já está de pé e testada (`cpx-core` + `cpx-rtc` com TURN/áudio/MeshRtc + `cpx-voice` com RNNoise/Opus/JitterBuffer/Mixer/PulseAudio + `cpx-app` standalone em Slint 1.19 + OpenH264). Faltam as integrações específicas de hardware/SO acima (WASAPI áudio no Windows, PipeWire ScreenCast no Linux, VP8, câmera e empacotamento) para substituir o Tauri em produção.
+0. **Validar em campo (`app-v0.7.0` + `cpx-app.exe` + mobile):** testar `cpx-app.exe` no Windows com jogos/amigos (login Google 1-clique, WASAPI voz/loopback, captura GPU, assistir live, atalhos globais e bandeja), confirmar estabilidade da live com 2+ espectadores e testar compartilhamento no celular.
+1. **Levar o `cpx-app` (100% Rust) para a `1.0` e substituir o Tauri:**
+   - instalador NSIS + auto-updater (`cargo-packager`, mesmo `identifier` para migração transparente a partir do Tauri `0.7.0`) e pacotes Linux (AppImage / `.deb`);
+   - decodificador VP8 no `cpx-app` (para assistir navegadores que não enviam H.264);
+   - câmera nativa (Media Foundation no Windows; Portal Camera + PipeWire no Linux);
+   - encode/decode por hardware no Linux (VA-API / Vulkan Video);
+   - atualizar o texto "Sobre" em `desktop/app/ui/app.slint` para citar também os backends do Windows.
 2. **Atividade dos amigos (#260):** desenhar conexões opcionais (Spotify via OAuth, LoL / jogos via detecção local no app Windows) respeitando privacidade e servidor leve.
-3. **Segurança / ECA Digital** (discussão em aberto): fechar acesso ao grupo, moderação, denúncia, termos/idade; registros mínimos só depois de consulta jurídica.
+3. **Segurança / ECA Digital** (discussão em aberto) + issues pendentes `#153` e `#154`: fechar acesso ao grupo, moderação, denúncia, termos/idade; registros mínimos só depois de consulta jurídica.
 4. **Soundpad, depois:** botão no celular.
-5. **Clipes no app** (#103, estudo): buffer dos últimos ~30 s já codificados em RAM sobre o pipeline da fase 1, tecla → MP4 pelo Media Foundation.
+5. **Clipes no app** (#103, estudo): buffer dos últimos ~30 s já codificados em RAM sobre o pipeline da GPU, tecla → MP4 sem recodificar.
 6. **Ideias para devs:** quadro colaborativo estilo Excalidraw (#127), código no chat (#128), cartões do GitHub (#129) e apontar sobre a tela compartilhada (#130).

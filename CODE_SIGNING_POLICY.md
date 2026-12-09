@@ -27,5 +27,6 @@ Todo membro com acesso de escrita precisa usar autenticação em dois fatores no
 
 O app não envia nenhuma informação para outros sistemas além do servidor do
 CPX Call que a pessoa escolhe usar (por padrão, [cpx-call.fly.dev](https://cpx-call.fly.dev)),
-e do STUN/TURN usado para conectar as chamadas. O servidor não guarda contas,
-mensagens nem registros de quem entrou; veja [O servidor não guarda nada](README.md#o-servidor-não-guarda-nada).
+e do STUN/TURN usado para conectar as chamadas. A conta é opcional e o servidor
+guarda o mínimo necessário; veja [O servidor guarda o mínimo](README.md#o-servidor-guarda-o-mínimo)
+e [docs/CONTAS.md](docs/CONTAS.md).

@@ -3,6 +3,7 @@
 _Estudo de 2026-11-23. Parte do plano "o mais Rust possível" (ver CLAUDE.md,
 Próximos passos, item 1). Fatos de versões conferidos na web nesta data; o que
 não deu para confirmar está marcado com **(não verificado)**._
+_Status em 2026-12-07: interface em **Slint 1.19** (Royalty-Free 2.0) e decodificação GPU **Media Foundation D3D11VA** (Windows) + `openh264` já implementadas em `desktop/app/`; o app Tauri já está na `0.7.0` com auto-updater (`tauri-plugin-updater` + `latest.json`). Continuam em aberto: câmera nativa, decodificador VP8, empacotamento/migração NSIS (`cargo-packager`) e AppImage/`.deb`. Veja [README.md](README.md)._
 
 Escopo: (1) qual framework de interface substitui o WebView2 na última fase,
 (2) como quem assiste recebe, decodifica e desenha o vídeo, (3) câmera nativa,
