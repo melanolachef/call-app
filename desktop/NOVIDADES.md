@@ -4,6 +4,10 @@ Cada versão tem uma seção `## X.Y.Z`, a mais nova em cima. Ao publicar a tag
 `app-vX.Y.Z`, o workflow põe a seção dessa versão no texto do release (e o
 aviso de instalação no fim). Escreva para quem usa o app, sem termos técnicos.
 
+## 0.7.1
+
+- **Correção de travamento ao compartilhar tela no Windows**: corrigimos um erro na captura de áudio do jogo/janela que podia fechar o app ao iniciar a transmissão.
+
 ## 0.7.0
 
 - **Compartilhamento de tela nativo na placa de vídeo**: compartilhar tela ou jogo ficou muito mais leve, fluido e nítido, sem pesar no navegador.
