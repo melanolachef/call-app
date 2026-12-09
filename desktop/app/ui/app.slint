@@ -11,6 +11,7 @@ import {
     CaptureSourceItem,
     ChatItem,
     FriendItem,
+    GifPickerItem,
     GroupChannelItem,
     GroupItem,
     GroupMemberItem,
@@ -36,6 +37,7 @@ export {
     CaptureSourceItem,
     ChatItem,
     FriendItem,
+    GifPickerItem,
     GroupChannelItem,
     GroupItem,
     GroupMemberItem,
@@ -148,6 +150,8 @@ export component MainWindow inherits Window {
     in-out property <int> group-online-count: 0;
     in-out property <int> group-offline-count: 0;
     in-out property <[ChatItem]> group-messages: [];
+    in-out property <[GifPickerItem]> gif-results: [];
+    in-out property <bool> gif-loading: false;
     in-out property <string> group-chat-draft: "";
     in-out property <string> new-channel-name: "";
     in-out property <string> new-voice-room-name: "";
@@ -164,6 +168,8 @@ export component MainWindow inherits Window {
     in-out property <int> share-viewers-count: 0;
     in-out property <bool> room-chat-open: true;
     in-out property <int> unread-chat-count: 0;
+    in-out property <bool> video-fullscreen: false;
+    in-out property <int> screen-volume-pct: 100;
     in-out property <string> chat-draft: "";
     in-out property <[PeerItem]> peers: [];
     in-out property <[LiveScreenItem]> live-screens: [];
@@ -192,6 +198,10 @@ export component MainWindow inherits Window {
     callback wake-peer(int);
     callback adjust-peer-volume(int, int);
     callback send-reaction(string);
+    callback play-soundpad(string);
+    callback set-screen-volume(int);
+    callback set-fullscreen(bool);
+    callback toggle-invisible();
     callback copy-text(string, string);
     callback open-url(string);
     callback add-friend(string, string);
@@ -213,6 +223,9 @@ export component MainWindow inherits Window {
     callback select-group(int);
     callback select-group-channel(int);
     callback send-group-chat(string);
+    callback send-group-gif(string);
+    callback paste-group-image();
+    callback search-gifs(string);
     callback create-group(string);
     callback join-invite(string);
     callback add-group-channel(string);
@@ -235,7 +248,7 @@ export component MainWindow inherits Window {
             height: 100%;
             spacing: 0px;
 
-            NavRail {
+            if !video-fullscreen: NavRail {
                 in-room: root.in-room;
                 viewing-room: root.viewing-room;
                 active-group-id: root.active-group-id;
@@ -253,7 +266,7 @@ export component MainWindow inherits Window {
                 open-join-modal => { root.join-modal-open = true; }
             }
 
-            Rectangle { width: 1px; background: Tokens.line; }
+            if !video-fullscreen: Rectangle { width: 1px; background: Tokens.line; }
 
             // VIEW A: HOME
             if !viewing-room && active-group-id < 0: HomeView {
@@ -293,6 +306,7 @@ export component MainWindow inherits Window {
                     root.settings-tab = 0;
                     root.settings-open = true;
                 }
+                toggle-invisible => { root.toggle-invisible(); }
                 refresh-lobby => { root.refresh-lobby(); }
                 start-google-login => { root.start-google-login(); }
                 accept-account-friend(id) => { root.accept-account-friend(id); }
@@ -330,6 +344,8 @@ export component MainWindow inherits Window {
                 group-online-count: root.group-online-count;
                 group-offline-count: root.group-offline-count;
                 group-messages: root.group-messages;
+                gif-results: root.gif-results;
+                gif-loading: root.gif-loading;
 
                 copy-text(txt, lbl) => { root.copy-text(txt, lbl); }
                 select-group-channel(id) => { root.select-group-channel(id); }
@@ -337,9 +353,13 @@ export component MainWindow inherits Window {
                 add-group-room(name) => { root.add-group-room(name); }
                 join-room(id) => { root.join-room(id); }
                 send-group-chat(msg) => { root.send-group-chat(msg); }
+                send-group-gif(url) => { root.send-group-gif(url); }
+                paste-group-image => { root.paste-group-image(); }
+                search-gifs(q) => { root.search-gifs(q); }
                 open-active-room => { root.viewing-room = true; }
                 leave-room => { root.leave-room(); }
                 open-settings => { root.settings-open = true; }
+                toggle-invisible => { root.toggle-invisible(); }
                 open-url(url) => { root.open-url(url); }
                 open-image-preview(img) => {
                     root.lightbox-image = img;
@@ -354,6 +374,8 @@ export component MainWindow inherits Window {
                 share-fps <=> root.share-fps;
                 chat-open <=> root.room-chat-open;
                 unread-chat-count <=> root.unread-chat-count;
+                video-fullscreen <=> root.video-fullscreen;
+                screen-volume-pct <=> root.screen-volume-pct;
                 room-id: root.room-id;
                 room-title: root.room-title;
                 server-url: root.server-url;
@@ -396,7 +418,11 @@ export component MainWindow inherits Window {
                 wake-peer(id) => { root.wake-peer(id); }
                 adjust-peer-volume(id, delta) => { root.adjust-peer-volume(id, delta); }
                 send-reaction(emoji) => { root.send-reaction(emoji); }
+                play-soundpad(id) => { root.play-soundpad(id); }
+                set-screen-volume(pct) => { root.set-screen-volume(pct); }
+                set-fullscreen(fs) => { root.set-fullscreen(fs); }
                 open-settings => { root.settings-open = true; }
+                toggle-invisible => { root.toggle-invisible(); }
                 open-url(url) => { root.open-url(url); }
             }
         }

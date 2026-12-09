@@ -163,6 +163,30 @@ pub struct GroupDetail {
     pub membros: Vec<GroupMemberInfo>,
 }
 
+/// One GIF media rendition returned by `GET /api/gifs`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GifMedia {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub w: u32,
+    #[serde(default)]
+    pub h: u32,
+}
+
+/// One GIF search result returned by `GET /api/gifs`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GifResult {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub preview: GifMedia,
+    #[serde(default)]
+    pub gif: GifMedia,
+}
+
 /// One participant currently inside a group's voice room (`GET /api/grupos/{id}/agora`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GroupNowPerson {
@@ -523,6 +547,57 @@ impl ApiClient {
         self.post_json(&format!("/api/grupos/{group_id}/mensagens"), &body)
     }
 
+    /// `POST /api/grupos/{id}/mensagens {"gif": ...}` — sends a GIF to a group channel.
+    pub fn post_group_gif(
+        &self,
+        group_id: i64,
+        channel_id: Option<i64>,
+        gif_url: &str,
+    ) -> Result<GroupMessage, String> {
+        let mut body = json!({ "gif": gif_url });
+        if let Some(ch) = channel_id.filter(|&id| id > 0) {
+            body["canal"] = json!(ch);
+        }
+        self.post_json(&format!("/api/grupos/{group_id}/mensagens"), &body)
+    }
+
+    /// `POST /api/grupos/{id}/imagens[?canal=<id>]` — uploads a PNG/JPEG/WebP picture (<= 512 KB).
+    pub fn upload_group_image(
+        &self,
+        group_id: i64,
+        channel_id: Option<i64>,
+        bytes: &[u8],
+        content_type: &str,
+    ) -> Result<GroupMessage, String> {
+        let path = match channel_id {
+            Some(ch) if ch > 0 => format!("/api/grupos/{group_id}/imagens?canal={ch}"),
+            _ => format!("/api/grupos/{group_id}/imagens"),
+        };
+        let (status, resp) =
+            self.request_with_content_type("POST", &path, Some(bytes), content_type)?;
+        if !(200..300).contains(&status) {
+            return Err(extract_error_msg(status, &resp));
+        }
+        serde_json::from_slice(&resp).map_err(|e| format!("JSON inválido: {e}"))
+    }
+
+    /// `GET /api/gifs[?q=...]` — trending or searched GIFs proxied by the CPX Call server.
+    pub fn search_gifs(&self, query: &str) -> Result<Vec<GifResult>, String> {
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            results: Vec<GifResult>,
+        }
+        let q = query.trim();
+        let path = if q.is_empty() {
+            "/api/gifs".to_owned()
+        } else {
+            format!("/api/gifs?q={}", percent_encode(q))
+        };
+        let resp: Resp = self.get_json(&path)?;
+        Ok(resp.results)
+    }
+
     pub fn get_json<T: DeserializeOwned>(&self, path_and_query: &str) -> Result<T, String> {
         let (status, body) = self.request("GET", path_and_query, None)?;
         if !(200..300).contains(&status) {
@@ -571,6 +646,16 @@ impl ApiClient {
         path_and_query: &str,
         body: Option<&[u8]>,
     ) -> Result<(u16, Vec<u8>), String> {
+        self.request_with_content_type(method, path_and_query, body, "application/json")
+    }
+
+    fn request_with_content_type(
+        &self,
+        method: &str,
+        path_and_query: &str,
+        body: Option<&[u8]>,
+        content_type: &str,
+    ) -> Result<(u16, Vec<u8>), String> {
         let full = format!("{}{}", self.base_url, path_and_query);
         let url = Url::parse(&full).map_err(|e| format!("URL inválida: {e}"))?;
         let host = url
@@ -601,7 +686,7 @@ impl ApiClient {
         }
         if let Some(b) = body {
             req.push_str(&format!(
-                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                "Content-Type: {content_type}\r\nContent-Length: {}\r\n",
                 b.len()
             ));
         }
@@ -624,6 +709,20 @@ impl ApiClient {
             write_and_read(&mut stream, req.as_bytes(), body)
         }
     }
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push('+');
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn extract_error_msg(status: u16, body: &[u8]) -> String {

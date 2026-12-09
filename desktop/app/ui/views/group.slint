@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Tokens } from "../tokens.slint";
-import { ChatItem, GroupChannelItem, GroupMemberItem, GroupRoomItem, GroupRoomPersonItem } from "../types.slint";
-import { CpxAvatar, CpxButton, CpxIcon, CpxInput, MiniCallBar, SelfProfileBar } from "../components.slint";
+import { ChatItem, GifPickerItem, GroupChannelItem, GroupMemberItem, GroupRoomItem, GroupRoomPersonItem } from "../types.slint";
+import { CpxAvatar, CpxButton, CpxChoice, CpxIcon, CpxInput, MiniCallBar, SelfProfileBar } from "../components.slint";
 
 // Group View — faithful to static/index.html `.home-panel.group-mode`
 // (Canais de texto + Salas de voz com ocupantes + Chat rico com imagens/links + Painel de Membros retrátil)
@@ -10,6 +10,9 @@ export component GroupView inherits HorizontalLayout {
     in-out property <string> new-channel-name;
     in-out property <string> new-voice-room-name;
     in-out property <bool> members-open: true;
+    in-out property <bool> picker-open: false;
+    in-out property <int> picker-tab: 0; // 0=Emojis, 1=GIFs
+    in-out property <string> gif-query: "";
 
     in property <string> active-group-name;
     in property <string> active-group-invite;
@@ -33,6 +36,8 @@ export component GroupView inherits HorizontalLayout {
     in property <int> group-online-count;
     in property <int> group-offline-count;
     in property <[ChatItem]> group-messages;
+    in property <[GifPickerItem]> gif-results;
+    in property <bool> gif-loading;
 
     callback copy-text(string, string);
     callback select-group-channel(int);
@@ -40,9 +45,13 @@ export component GroupView inherits HorizontalLayout {
     callback add-group-room(string);
     callback join-room(string);
     callback send-group-chat(string);
+    callback send-group-gif(string);
+    callback paste-group-image;
+    callback search-gifs(string);
     callback open-active-room;
     callback leave-room;
     callback open-settings;
+    callback toggle-invisible;
     callback open-url(string);
     callback open-image-preview(image);
 
@@ -268,12 +277,13 @@ export component GroupView inherits HorizontalLayout {
                 nick: root.nick;
                 nick-initial: root.nick-initial;
                 subtitle: signed-in && account-username != ""
-                    ? "@" + account-username
+                    ? (invisible ? "@" + account-username + " · Invisível" : "@" + account-username)
                     : (invisible ? "Invisível" : "Online");
                 subtitle-color: invisible ? Tokens.muted : Tokens.online;
                 online-dot: !invisible;
                 show-sign-in: false;
                 open-settings => { root.open-settings(); }
+                toggle-status => { root.toggle-invisible(); }
             }
         }
     }
@@ -515,11 +525,179 @@ export component GroupView inherits HorizontalLayout {
                 }
             }
 
+            // Emoji + GIF picker tray above the group chat composer
+            if picker-open: Rectangle {
+                height: 256px;
+                background: Tokens.frame;
+                border-width: 1px;
+                border-color: Tokens.line;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: space-between;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            CpxChoice {
+                                label: "Emojis";
+                                active: picker-tab == 0;
+                                clicked => { root.picker-tab = 0; }
+                            }
+                            CpxChoice {
+                                label: "GIFs";
+                                active: picker-tab == 1;
+                                clicked => {
+                                    root.picker-tab = 1;
+                                    if (root.gif-results.length == 0) {
+                                        root.search-gifs(root.gif-query);
+                                    }
+                                }
+                            }
+                        }
+                        CpxButton {
+                            label: "✕";
+                            variant: "ghost";
+                            small: true;
+                            clicked => { root.picker-open = false; }
+                        }
+                    }
+
+                    // TAB 0: Popular Emojis grid
+                    if picker-tab == 0: VerticalLayout {
+                        spacing: 6px;
+                        for row in [
+                            ["😂", "🔥", "❤️", "👍", "👏", "🎉", "😭", "💀", "🤯", "🫡", "🤝", "😎"],
+                            ["😡", "🤔", "👀", "💯", "🚀", "🎮", "👑", "🏆", "⚡", "🫠", "🤣", "🙏"],
+                        ]: HorizontalLayout {
+                            spacing: 4px;
+                            for em in row: Rectangle {
+                                horizontal-stretch: 1;
+                                height: 38px;
+                                border-radius: 6px;
+                                background: em-ta.has-hover ? Tokens.raised-2 : Tokens.card;
+                                Text {
+                                    text: em;
+                                    font-size: 20px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                em-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.group-chat-draft = root.group-chat-draft + em;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // TAB 1: Live GIF Search (/api/gifs)
+                    if picker-tab == 1: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            CpxInput {
+                                placeholder: "Buscar GIFs (ex.: risada, gg, gato)...";
+                                text <=> root.gif-query;
+                                horizontal-stretch: 1;
+                                accepted => { root.search-gifs(root.gif-query); }
+                            }
+                            CpxButton {
+                                label: "Buscar";
+                                variant: "default";
+                                small: true;
+                                y: 3px;
+                                clicked => { root.search-gifs(root.gif-query); }
+                            }
+                        }
+
+                        if gif-loading: Text {
+                            text: "Carregando GIFs…";
+                            color: Tokens.muted;
+                            font-size: 12px;
+                        }
+
+                        if !gif-loading && gif-results.length == 0: Text {
+                            text: "Nenhum GIF encontrado (ou busca de GIFs desativada no servidor).";
+                            color: Tokens.faint;
+                            font-size: 12px;
+                        }
+
+                        ScrollView {
+                            vertical-stretch: 1;
+                            content-width: self.visible-width;
+
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for r-start in [0, 4, 8, 12]: VerticalLayout {
+                                    if r-start < gif-results.length: HorizontalLayout {
+                                        spacing: 6px;
+                                        for col in [0, 1, 2, 3]: VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            if (r-start + col) < gif-results.length: Rectangle {
+                                                height: 82px;
+                                                border-radius: 6px;
+                                                background: Tokens.card;
+                                                border-width: 1px;
+                                                border-color: gif-ta.has-hover ? Tokens.accent : Tokens.border;
+                                                clip: true;
+
+                                                if gif-results[r-start + col].has-preview: Image {
+                                                    width: 100%;
+                                                    height: 100%;
+                                                    source: gif-results[r-start + col].preview;
+                                                    image-fit: cover;
+                                                }
+                                                if !gif-results[r-start + col].has-preview: Text {
+                                                    text: gif-results[r-start + col].title != "" ? gif-results[r-start + col].title : "GIF";
+                                                    color: Tokens.muted;
+                                                    font-size: 11px;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                    wrap: word-wrap;
+                                                }
+                                                gif-ta := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => {
+                                                        root.send-group-gif(gif-results[r-start + col].gif-url);
+                                                        root.picker-open = false;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Rectangle { height: 1px; background: Tokens.line; }
 
             HorizontalLayout {
                 padding: 14px;
                 spacing: 8px;
+                CpxButton {
+                    label: "🖼 Print";
+                    variant: "ghost";
+                    small: true;
+                    y: 3px;
+                    clicked => { root.paste-group-image(); }
+                }
+                CpxButton {
+                    label: "😀 GIF";
+                    variant: picker-open ? "default" : "ghost";
+                    small: true;
+                    y: 3px;
+                    clicked => { root.picker-open = !root.picker-open; }
+                }
                 CpxInput {
                     placeholder: "Conversar em #" + active-channel-name;
                     text <=> root.group-chat-draft;

@@ -24,6 +24,8 @@ component PeerTileCard inherits Rectangle {
             alignment: center;
             CpxAvatar {
                 initial: peer.initial;
+                has-photo: peer.has-photo;
+                photo: peer.photo;
                 size: 64px;
                 speaking: peer.speaking;
                 show-dot: peer.in-voice;
@@ -76,7 +78,11 @@ export component RoomView inherits VerticalLayout {
     in-out property <int> share-fps: 30;
     in-out property <bool> chat-open: true;
     in-out property <bool> reactions-open: false;
+    in-out property <bool> soundpad-open: false;
+    in-out property <bool> chat-emoji-open: false;
     in-out property <int> unread-chat-count: 0;
+    in-out property <bool> video-fullscreen: false;
+    in-out property <int> screen-volume-pct: 100;
 
     in property <string> room-id;
     in property <string> room-title;
@@ -120,14 +126,18 @@ export component RoomView inherits VerticalLayout {
     callback wake-peer(int);
     callback adjust-peer-volume(int, int);
     callback send-reaction(string);
+    callback play-soundpad(string);
+    callback set-screen-volume(int);
+    callback set-fullscreen(bool);
     callback open-settings;
+    callback toggle-invisible;
     callback open-url(string);
 
     horizontal-stretch: 1;
     spacing: 0px;
 
-    // ================= TOP BAR (56px, matches static/room.html `<header>`) =================
-    Rectangle {
+    // ================= TOP BAR (56px, hidden in fullscreen watch mode) =================
+    if !video-fullscreen: Rectangle {
         height: 56px;
         background: Tokens.frame;
 
@@ -309,7 +319,7 @@ export component RoomView inherits VerticalLayout {
         }
     }
 
-    Rectangle { height: 1px; background: Tokens.line; }
+    if !video-fullscreen: Rectangle { height: 1px; background: Tokens.line; }
 
     // ================= 3-COLUMN ROOM WORKSPACE =================
     Rectangle {
@@ -317,11 +327,11 @@ export component RoomView inherits VerticalLayout {
         background: Tokens.bg;
 
         HorizontalLayout {
-            padding: 12px;
-            spacing: 12px;
+            padding: video-fullscreen ? 0px : 12px;
+            spacing: video-fullscreen ? 0px : 12px;
 
-            // -------- LEFT SIDEBAR COLUMN (268px, separated rounded cards) --------
-            VerticalLayout {
+            // -------- LEFT SIDEBAR COLUMN (268px, hidden in fullscreen watch) --------
+            if !video-fullscreen: VerticalLayout {
                 width: 268px;
                 spacing: 10px;
 
@@ -425,6 +435,8 @@ export component RoomView inherits VerticalLayout {
                                                 horizontal-stretch: 1;
                                                 CpxAvatar {
                                                     initial: p.initial;
+                                                    has-photo: p.has-photo;
+                                                    photo: p.photo;
                                                     size: 32px;
                                                     speaking: p.speaking;
                                                     show-dot: p.in-voice;
@@ -628,6 +640,7 @@ export component RoomView inherits VerticalLayout {
                     online-dot: voice-joined && !voice-muted && !voice-deafened;
                     card-style: true;
                     open-settings => { root.open-settings(); }
+                    toggle-status => { root.toggle-invisible(); }
                 }
             }
 
@@ -713,12 +726,79 @@ export component RoomView inherits VerticalLayout {
                                         }
                                     }
 
-                                    CpxButton {
-                                        label: "Parar";
-                                        variant: "ghost";
-                                        small: true;
-                                        y: 7px;
-                                        clicked => { root.stop-watching(); }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+
+                                        // Live screen audio volume controls
+                                        CpxButton {
+                                            label: screen-volume-pct == 0 ? "🔇" : "🔊";
+                                            variant: "ghost";
+                                            small: true;
+                                            y: 7px;
+                                            clicked => {
+                                                root.screen-volume-pct = root.screen-volume-pct == 0 ? 100 : 0;
+                                                root.set-screen-volume(root.screen-volume-pct);
+                                            }
+                                        }
+                                        CpxButton {
+                                            label: "−";
+                                            variant: "ghost";
+                                            small: true;
+                                            y: 7px;
+                                            clicked => {
+                                                if (root.screen-volume-pct >= 20) {
+                                                    root.screen-volume-pct -= 20;
+                                                    root.set-screen-volume(root.screen-volume-pct);
+                                                }
+                                            }
+                                        }
+                                        Text {
+                                            text: screen-volume-pct + "%";
+                                            color: Tokens.soft;
+                                            font-size: 11px;
+                                            font-family: "JetBrains Mono";
+                                            vertical-alignment: center;
+                                            width: 36px;
+                                            horizontal-alignment: center;
+                                        }
+                                        CpxButton {
+                                            label: "+";
+                                            variant: "ghost";
+                                            small: true;
+                                            y: 7px;
+                                            clicked => {
+                                                if (root.screen-volume-pct < 200) {
+                                                    root.screen-volume-pct += 20;
+                                                    root.set-screen-volume(root.screen-volume-pct);
+                                                }
+                                            }
+                                        }
+
+                                        // Fullscreen watch toggle
+                                        CpxButton {
+                                            label: video-fullscreen ? "Sair tela cheia" : "Tela cheia";
+                                            variant: "ghost";
+                                            small: true;
+                                            y: 7px;
+                                            clicked => {
+                                                root.video-fullscreen = !root.video-fullscreen;
+                                                root.set-fullscreen(root.video-fullscreen);
+                                            }
+                                        }
+
+                                        CpxButton {
+                                            label: "Parar";
+                                            variant: "ghost";
+                                            small: true;
+                                            y: 7px;
+                                            clicked => {
+                                                if (root.video-fullscreen) {
+                                                    root.video-fullscreen = false;
+                                                    root.set-fullscreen(false);
+                                                }
+                                                root.stop-watching();
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -858,8 +938,41 @@ export component RoomView inherits VerticalLayout {
                     }
                 }
 
+                // Soundpad tray (plays clips directly into the voice call)
+                if soundpad-open && !video-fullscreen: HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 22px;
+                        background: Tokens.frame;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            for pad in [
+                                { id: "buzina", label: "📣 Buzina" },
+                                { id: "vitoria", label: "🏆 Vitória" },
+                                { id: "derrota", label: "🎺 Derrota" },
+                                { id: "moeda", label: "🪙 Moeda" },
+                                { id: "alarme", label: "🔔 Alarme" },
+                                { id: "ping", label: "✨ Ping" },
+                            ]: CpxButton {
+                                label: pad.label;
+                                variant: "default";
+                                small: true;
+                                pill: true;
+                                y: 7px;
+                                clicked => { root.play-soundpad(pad.id); }
+                            }
+                        }
+                    }
+                }
+
                 // Quick reaction tray
-                if reactions-open: HorizontalLayout {
+                if reactions-open && !video-fullscreen: HorizontalLayout {
                     alignment: center;
                     Rectangle {
                         height: 44px;
@@ -897,7 +1010,7 @@ export component RoomView inherits VerticalLayout {
                 }
 
                 // ================= FLOATING PILL CONTROL DOCK (.controls) =================
-                HorizontalLayout {
+                if !video-fullscreen: HorizontalLayout {
                     alignment: center;
 
                     Rectangle {
@@ -1139,12 +1252,26 @@ export component RoomView inherits VerticalLayout {
 
                             Rectangle { width: 1px; height: 24px; y: 16px; background: Tokens.border; }
 
+                            // Soundpad toggle (musical note icon)
+                            CpxCircleButton {
+                                y: 8px;
+                                tone: soundpad-open ? "active" : "default";
+                                icon-commands: "M9 18V5l12-2v13 M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z";
+                                clicked => {
+                                    root.soundpad-open = !root.soundpad-open;
+                                    if (root.soundpad-open) { root.reactions-open = false; }
+                                }
+                            }
+
                             // Reactions toggle
                             CpxCircleButton {
                                 y: 8px;
                                 tone: reactions-open ? "active" : "default";
                                 icon-commands: "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20z M8 14s1.5 2 4 2 4-2 4-2 M9 9h.01 M15 9h.01";
-                                clicked => { root.reactions-open = !root.reactions-open; }
+                                clicked => {
+                                    root.reactions-open = !root.reactions-open;
+                                    if (root.reactions-open) { root.soundpad-open = false; }
+                                }
                             }
 
                             // Collapsible chat toggle with unread yellow badge
@@ -1194,8 +1321,8 @@ export component RoomView inherits VerticalLayout {
                 }
             }
 
-            // -------- RIGHT CHAT CARD (300px, collapsible) --------
-            if chat-open: Rectangle {
+            // -------- RIGHT CHAT CARD (300px, collapsible, hidden in fullscreen) --------
+            if chat-open && !video-fullscreen: Rectangle {
                 width: 300px;
                 background: Tokens.frame;
                 border-radius: Tokens.radius-md;
@@ -1323,8 +1450,33 @@ export component RoomView inherits VerticalLayout {
                         }
                     }
 
+                    if chat-emoji-open: HorizontalLayout {
+                        spacing: 4px;
+                        for em in ["😂", "🔥", "❤️", "👍", "👏", "🎉", "💀", "🫡"]: Rectangle {
+                            horizontal-stretch: 1;
+                            height: 30px;
+                            border-radius: 6px;
+                            background: cem-ta.has-hover ? Tokens.raised-2 : Tokens.card;
+                            Text { text: em; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                            cem-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.chat-draft = root.chat-draft + em;
+                                    root.chat-emoji-open = false;
+                                }
+                            }
+                        }
+                    }
+
                     HorizontalLayout {
-                        spacing: 8px;
+                        spacing: 6px;
+                        CpxButton {
+                            label: "😀";
+                            variant: chat-emoji-open ? "default" : "ghost";
+                            small: true;
+                            y: 3px;
+                            clicked => { root.chat-emoji-open = !root.chat-emoji-open; }
+                        }
                         CpxInput {
                             placeholder: "Mensagem";
                             text <=> root.chat-draft;

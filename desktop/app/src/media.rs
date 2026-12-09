@@ -37,6 +37,173 @@ pub fn decode_image_bytes(bytes: &[u8], max_dim: u32) -> Option<DecodedImage> {
     })
 }
 
+/// Decodes a `data:image/...;base64,...` URI (used for group icons and peer avatars).
+pub fn decode_data_url_image(data_url: &str, max_dim: u32) -> Option<DecodedImage> {
+    let rest = data_url.trim().strip_prefix("data:image/")?;
+    let (_, b64) = rest.split_once(";base64,")?;
+    let raw = decode_base64(b64)?;
+    decode_image_bytes(&raw, max_dim)
+}
+
+/// Pure-Rust standard Base64 decoder (ignores ASCII whitespace).
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
+    let mut acc: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Ensures an image fits inside the CPX Call server's 512 KB upload limit,
+/// resizing and re-encoding as JPEG when larger than 480 KB.
+pub fn prepare_image_for_upload(bytes: &[u8]) -> Option<(Vec<u8>, &'static str)> {
+    const MAX_BYTES: usize = 480 * 1024;
+    if bytes.is_empty() {
+        return None;
+    }
+    let fmt = image::guess_format(bytes).ok()?;
+    let mime = match fmt {
+        image::ImageFormat::Png => "image/png",
+        image::ImageFormat::Jpeg => "image/jpeg",
+        image::ImageFormat::Gif => "image/gif",
+        image::ImageFormat::WebP => "image/webp",
+        _ => "image/jpeg",
+    };
+    if bytes.len() <= MAX_BYTES
+        && matches!(
+            fmt,
+            image::ImageFormat::Png
+                | image::ImageFormat::Jpeg
+                | image::ImageFormat::Gif
+                | image::ImageFormat::WebP
+        )
+    {
+        return Some((bytes.to_vec(), mime));
+    }
+    let img = image::load_from_memory(bytes).ok()?;
+    for max_dim in [1280u32, 960, 720, 540] {
+        let scaled = if img.width() > max_dim || img.height() > max_dim {
+            img.resize(max_dim, max_dim, FilterType::Triangle)
+        } else {
+            img.clone()
+        };
+        let mut out = Vec::new();
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82);
+        if enc.encode_image(&scaled.to_rgb8()).is_ok() && out.len() <= MAX_BYTES {
+            return Some((out, "image/jpeg"));
+        }
+    }
+    None
+}
+
+/// Synthesizes a fun 48 kHz mono soundpad clip for the room call.
+pub fn synth_soundpad_clip(id: &str) -> Vec<f32> {
+    const SR: f32 = 48_000.0;
+    let push_note = |buf: &mut Vec<f32>, freq: f32, ms: u32, amp: f32, harmonics: bool| {
+        let n = ((SR * ms as f32) / 1000.0) as usize;
+        for i in 0..n {
+            let t = i as f32 / SR;
+            let env = if i < 240 {
+                i as f32 / 240.0
+            } else if i + 720 > n {
+                (n - i) as f32 / 720.0
+            } else {
+                1.0
+            };
+            let phase = 2.0 * std::f32::consts::PI * freq * t;
+            let s = if harmonics {
+                (phase.sin() * 0.65 + (2.0 * phase).sin() * 0.25 + (3.0 * phase).sin() * 0.10)
+                    * amp
+                    * env
+            } else {
+                phase.sin() * amp * env
+            };
+            buf.push(s);
+        }
+    };
+
+    let mut out = Vec::with_capacity(48_000);
+    match id {
+        "buzina" => {
+            // Classic airhorn triple blast
+            for &(ms, gap) in &[(130u32, 45u32), (130, 45), (360, 0)] {
+                let n = ((SR * ms as f32) / 1000.0) as usize;
+                for i in 0..n {
+                    let t = i as f32 / SR;
+                    let env = if i < 200 {
+                        i as f32 / 200.0
+                    } else if i + 600 > n {
+                        (n - i) as f32 / 600.0
+                    } else {
+                        1.0
+                    };
+                    let f1 = 440.0;
+                    let f2 = 554.37;
+                    let f3 = 659.25;
+                    let w = (2.0 * std::f32::consts::PI * f1 * t).sin() * 0.35
+                        + (2.0 * std::f32::consts::PI * f2 * t).sin() * 0.35
+                        + (2.0 * std::f32::consts::PI * f3 * t).sin() * 0.30;
+                    out.push((w * 1.4).tanh() * 0.32 * env);
+                }
+                out.resize(out.len() + ((SR * gap as f32) / 1000.0) as usize, 0.0);
+            }
+        }
+        "vitoria" => {
+            // Upbeat victory fanfare (C5 - E5 - G5 - C6)
+            push_note(&mut out, 523.25, 110, 0.28, true);
+            push_note(&mut out, 659.25, 110, 0.28, true);
+            push_note(&mut out, 783.99, 110, 0.28, true);
+            push_note(&mut out, 1046.50, 320, 0.32, true);
+        }
+        "derrota" => {
+            // Sad trombone descending (D4 -> Db4 -> C4 -> B3)
+            push_note(&mut out, 293.66, 220, 0.28, true);
+            push_note(&mut out, 277.18, 220, 0.28, true);
+            push_note(&mut out, 261.63, 220, 0.28, true);
+            push_note(&mut out, 246.94, 420, 0.30, true);
+        }
+        "moeda" => {
+            // Retro coin pickup (B5 -> E6)
+            push_note(&mut out, 987.77, 85, 0.26, false);
+            push_note(&mut out, 1318.51, 260, 0.28, false);
+        }
+        "alarme" => {
+            // Double alert chirp
+            for _ in 0..3 {
+                push_note(&mut out, 880.0, 95, 0.28, false);
+                push_note(&mut out, 1174.66, 95, 0.28, false);
+            }
+        }
+        _ => {
+            // Friendly ping / applause shimmer
+            push_note(&mut out, 587.33, 90, 0.25, true);
+            push_note(&mut out, 880.0, 200, 0.28, true);
+        }
+    }
+    out
+}
+
 /// Extracts the first `http://` or `https://` URL found inside a chat message.
 pub fn extract_first_url(text: &str) -> Option<String> {
     for token in text.split_whitespace() {
@@ -170,5 +337,22 @@ mod tests {
         let decoded = decode_image_bytes(&buf, 320).expect("valid png");
         assert_eq!((decoded.width, decoded.height), (4, 2));
         assert_eq!(decoded.rgba.len(), 4 * 2 * 4);
+
+        let (upload_bytes, mime) = prepare_image_for_upload(&buf).expect("upload ready");
+        assert_eq!(mime, "image/png");
+        assert_eq!(upload_bytes, buf);
+    }
+
+    #[test]
+    fn decodes_data_url_and_synthesizes_soundpad_clips() {
+        // 1x1 transparent PNG in base64
+        let uri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+        let img = decode_data_url_image(uri, 64).expect("valid data uri");
+        assert_eq!((img.width, img.height), (1, 1));
+
+        for id in ["buzina", "vitoria", "derrota", "moeda", "alarme", "ping"] {
+            let clip = synth_soundpad_clip(id);
+            assert!(clip.len() > 8000, "clip {id} should have audio samples");
+        }
     }
 }

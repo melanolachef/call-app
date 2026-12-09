@@ -4,6 +4,8 @@ export struct PeerItem {
     id: int,
     name: string,
     initial: string,
+    has-photo: bool,
+    photo: image,
     status: string,
     in-voice: bool,
     muted: bool,
@@ -82,10 +84,19 @@ export struct GroupItem {
     id: int,
     name: string,
     initial: string,
+    has-icon: bool,
+    icon-image: image,
     invite: string,
     is-owner: bool,
     members: int,
     active-count: int,
+}
+
+export struct GifPickerItem {
+    title: string,
+    gif-url: string,
+    has-preview: bool,
+    preview: image,
 }
 
 export struct GroupChannelItem {

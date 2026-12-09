@@ -7,9 +7,9 @@ pub mod room;
 pub mod storage;
 
 pub use http_client::{
-    AccountFriend, AccountFriendsResp, AccountUser, ApiClient, DirectMessage, GroupChannelInfo,
-    GroupDetail, GroupMemberInfo, GroupMessage, GroupNow, GroupNowPerson, GroupRoomInfo,
-    GroupSummary,
+    AccountFriend, AccountFriendsResp, AccountUser, ApiClient, DirectMessage, GifMedia, GifResult,
+    GroupChannelInfo, GroupDetail, GroupMemberInfo, GroupMessage, GroupNow, GroupNowPerson,
+    GroupRoomInfo, GroupSummary,
 };
 pub use protocol::{
     ChatEntry, FriendWhere, IceServer, PeerProfile, PeerState, ShareInfo, TurnAwayReason,

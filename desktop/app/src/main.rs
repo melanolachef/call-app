@@ -230,6 +230,38 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let eng = engine.clone();
+        ui.on_play_soundpad(move |id| eng.send(AppCommand::PlaySoundpad(id.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_set_screen_volume(move |pct| eng.send(AppCommand::SetScreenVolume(pct)));
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_set_fullscreen(move |fs| {
+            if let Some(w) = weak.upgrade() {
+                w.window().set_fullscreen(fs);
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_toggle_invisible(move || eng.send(AppCommand::ToggleInvisible));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_send_group_gif(move |url| eng.send(AppCommand::SendGroupGif(url.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_paste_group_image(move || eng.send(AppCommand::PasteGroupImage));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_search_gifs(move |q| eng.send(AppCommand::SearchGifs(q.to_string())));
+    }
+    {
+        let eng = engine.clone();
         ui.on_copy_text(move |text, label| {
             eng.send(AppCommand::CopyText {
                 text: text.to_string(),
