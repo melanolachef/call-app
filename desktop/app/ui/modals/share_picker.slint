@@ -11,7 +11,7 @@ component SourcePreviewCard inherits Rectangle {
     callback start-now(string);
 
     horizontal-stretch: 1;
-    height: 190px;
+    height: 168px;
     border-radius: 10px;
     background: selected ? Tokens.accent.with-alpha(0.14) : (ta.has-hover ? Tokens.raised : Tokens.frame);
     border-width: selected ? 2px : 1px;
@@ -19,12 +19,12 @@ component SourcePreviewCard inherits Rectangle {
     clip: true;
 
     VerticalLayout {
-        padding: 10px;
-        spacing: 8px;
+        padding: 8px;
+        spacing: 6px;
 
         // 16:9 thumbnail box
         Rectangle {
-            height: 118px;
+            height: 104px;
             border-radius: 6px;
             background: #09090B;
             border-width: 1px;
@@ -129,7 +129,7 @@ export component SharePickerModal inherits Rectangle {
 
     Rectangle {
         width: 740px;
-        height: 610px;
+        height: 644px;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         background: Tokens.card;
