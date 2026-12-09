@@ -1,13 +1,18 @@
 import { ScrollView } from "std-widgets.slint";
 import { Tokens } from "../tokens.slint";
-import { ChatItem, GroupChannelItem, GroupRoomItem } from "../types.slint";
-import { CpxAvatar, CpxButton, CpxIcon, CpxInput, MiniCallBar, SelfProfileBar } from "../components.slint";
+import { ChatItem, GifPickerItem, GroupChannelItem, GroupMemberItem, GroupRoomItem, GroupRoomPersonItem } from "../types.slint";
+import { CpxAvatar, CpxButton, CpxChoice, CpxIcon, CpxInput, MiniCallBar, SelfProfileBar } from "../components.slint";
 
-// Group View (Canais de texto + Salas de voz + Chat do canal)
+// Group View — faithful to static/index.html `.home-panel.group-mode`
+// (Canais de texto + Salas de voz com ocupantes + Chat rico com imagens/links + Painel de Membros retrátil)
 export component GroupView inherits HorizontalLayout {
     in-out property <string> group-chat-draft;
     in-out property <string> new-channel-name;
     in-out property <string> new-voice-room-name;
+    in-out property <bool> members-open: true;
+    in-out property <bool> picker-open: false;
+    in-out property <int> picker-tab: 0; // 0=Emojis, 1=GIFs
+    in-out property <string> gif-query: "";
 
     in property <string> active-group-name;
     in property <string> active-group-invite;
@@ -26,7 +31,13 @@ export component GroupView inherits HorizontalLayout {
     in property <bool> invisible;
     in property <[GroupChannelItem]> group-channels;
     in property <[GroupRoomItem]> group-rooms;
+    in property <[GroupRoomPersonItem]> group-room-people;
+    in property <[GroupMemberItem]> group-members;
+    in property <int> group-online-count;
+    in property <int> group-offline-count;
     in property <[ChatItem]> group-messages;
+    in property <[GifPickerItem]> gif-results;
+    in property <bool> gif-loading;
 
     callback copy-text(string, string);
     callback select-group-channel(int);
@@ -34,9 +45,15 @@ export component GroupView inherits HorizontalLayout {
     callback add-group-room(string);
     callback join-room(string);
     callback send-group-chat(string);
+    callback send-group-gif(string);
+    callback paste-group-image;
+    callback search-gifs(string);
     callback open-active-room;
     callback leave-room;
     callback open-settings;
+    callback toggle-invisible;
+    callback open-url(string);
+    callback open-image-preview(image);
 
     horizontal-stretch: 1;
     spacing: 0px;
@@ -90,7 +107,7 @@ export component GroupView inherits HorizontalLayout {
 
                 VerticalLayout {
                     padding: 10px;
-                    spacing: 6px;
+                    spacing: 4px;
                     alignment: start;
 
                     Text { text: "CANAIS DE TEXTO"; color: Tokens.faint; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
@@ -121,6 +138,7 @@ export component GroupView inherits HorizontalLayout {
 
                     if active-group-owner: HorizontalLayout {
                         spacing: 6px;
+                        padding-top: 4px;
                         CpxInput {
                             placeholder: "+ canal de texto";
                             text <=> root.new-channel-name;
@@ -142,55 +160,82 @@ export component GroupView inherits HorizontalLayout {
                         }
                     }
 
-                    Rectangle { height: 10px; }
+                    Rectangle { height: 12px; }
                     Text { text: "SALAS DE VOZ"; color: Tokens.faint; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
 
-                    for gr in group-rooms: Rectangle {
-                        height: 36px;
-                        border-radius: 6px;
-                        background: (in-room && room-id == gr.id)
-                            ? Tokens.online-bg
-                            : (grt.has-hover ? Tokens.raised : transparent);
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            spacing: 8px;
-                            alignment: space-between;
+                    for gr in group-rooms: VerticalLayout {
+                        spacing: 2px;
+
+                        Rectangle {
+                            height: 36px;
+                            border-radius: 6px;
+                            background: (in-room && room-id == gr.id)
+                                ? Tokens.online-bg
+                                : (grt.has-hover ? Tokens.raised : transparent);
                             HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
                                 spacing: 8px;
-                                horizontal-stretch: 1;
-                                CpxIcon {
-                                    y: 10px;
-                                    icon-size: 15px;
-                                    icon-color: gr.count > 0 ? Tokens.online : Tokens.faint;
-                                    commands: "M11 5L6 9H2v6h4l5 4V5z M15.54 8.46a5 5 0 0 1 0 7.07 M19.07 4.93a10 10 0 0 1 0 14.14";
-                                }
-                                Text {
-                                    text: gr.name;
-                                    color: (in-room && room-id == gr.id) || gr.count > 0 ? Tokens.text : Tokens.muted;
-                                    font-size: 14px;
-                                    font-weight: gr.count > 0 ? 600 : 500;
-                                    vertical-alignment: center;
-                                    overflow: elide;
+                                alignment: space-between;
+                                HorizontalLayout {
+                                    spacing: 8px;
                                     horizontal-stretch: 1;
+                                    CpxIcon {
+                                        y: 10px;
+                                        icon-size: 15px;
+                                        icon-color: gr.count > 0 ? Tokens.online : Tokens.faint;
+                                        commands: "M11 5L6 9H2v6h4l5 4V5z M15.54 8.46a5 5 0 0 1 0 7.07 M19.07 4.93a10 10 0 0 1 0 14.14";
+                                    }
+                                    Text {
+                                        text: gr.name;
+                                        color: (in-room && room-id == gr.id) || gr.count > 0 ? Tokens.text : Tokens.muted;
+                                        font-size: 14px;
+                                        font-weight: gr.count > 0 ? 600 : 500;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                                if gr.count > 0: Text {
+                                    text: gr.count;
+                                    color: Tokens.online;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
                                 }
                             }
-                            if gr.count > 0: Text {
-                                text: gr.count;
-                                color: Tokens.online;
-                                font-size: 12px;
-                                font-weight: 700;
-                                vertical-alignment: center;
+                            grt := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.join-room(gr.id); }
                             }
                         }
-                        grt := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.join-room(gr.id); }
+
+                        // People currently connected inside this voice room (matches `.gs-people`)
+                        for person in group-room-people: VerticalLayout {
+                            if person.room-id == gr.id: HorizontalLayout {
+                                padding-left: 28px;
+                                padding-right: 8px;
+                                height: 28px;
+                                spacing: 8px;
+                                CpxAvatar {
+                                    initial: person.initial;
+                                    size: 20px;
+                                    y: 4px;
+                                }
+                                Text {
+                                    text: person.nick;
+                                    color: Tokens.soft;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
                         }
                     }
 
                     if active-group-owner: HorizontalLayout {
                         spacing: 6px;
+                        padding-top: 4px;
                         CpxInput {
                             placeholder: "+ sala de voz";
                             text <=> root.new-voice-room-name;
@@ -232,12 +277,13 @@ export component GroupView inherits HorizontalLayout {
                 nick: root.nick;
                 nick-initial: root.nick-initial;
                 subtitle: signed-in && account-username != ""
-                    ? "@" + account-username
+                    ? (invisible ? "@" + account-username + " · Invisível" : "@" + account-username)
                     : (invisible ? "Invisível" : "Online");
                 subtitle-color: invisible ? Tokens.muted : Tokens.online;
                 online-dot: !invisible;
                 show-sign-in: false;
                 open-settings => { root.open-settings(); }
+                toggle-status => { root.toggle-invisible(); }
             }
         }
     }
@@ -259,22 +305,49 @@ export component GroupView inherits HorizontalLayout {
                 background: Tokens.bg;
                 HorizontalLayout {
                     padding-left: 20px;
-                    padding-right: 20px;
+                    padding-right: 16px;
                     spacing: 10px;
                     alignment: space-between;
+
                     HorizontalLayout {
                         spacing: 8px;
+                        horizontal-stretch: 1;
                         Text { text: "#"; color: Tokens.faint; font-size: 20px; vertical-alignment: center; }
-                        Text { text: active-channel-name; color: Tokens.text; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: active-channel-name; color: Tokens.text; font-size: 16px; font-weight: 700; vertical-alignment: center; overflow: elide; }
                         Rectangle { width: 1px; height: 18px; y: 19px; background: Tokens.border; }
-                        Text { text: "As mensagens ficam guardadas por 30 dias."; color: Tokens.muted; font-size: 12px; vertical-alignment: center; }
+                        Text { text: "As mensagens ficam guardadas por 30 dias."; color: Tokens.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
                     }
-                    CpxButton {
-                        label: "Atualizar";
-                        variant: "ghost";
-                        small: true;
-                        y: 13px;
-                        clicked => { root.select-group-channel(root.active-channel-id); }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        CpxButton {
+                            label: "Atualizar";
+                            variant: "ghost";
+                            small: true;
+                            y: 13px;
+                            clicked => { root.select-group-channel(root.active-channel-id); }
+                        }
+                        // Members panel toggle (matches `.panel-members-btn`)
+                        Rectangle {
+                            width: 34px;
+                            height: 30px;
+                            y: 13px;
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: members-open ? Tokens.border : Tokens.line;
+                            background: members-open ? Tokens.raised : (mb-ta.has-hover ? Tokens.raised : transparent);
+                            CpxIcon {
+                                x: 8px;
+                                y: 6px;
+                                icon-size: 17px;
+                                icon-color: members-open ? Tokens.text : Tokens.muted;
+                                commands: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 7a4 4 0 1 0 0 8 4 4 0 1 0 0-8z M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75";
+                            }
+                            mb-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.members-open = !root.members-open; }
+                            }
+                        }
                     }
                 }
             }
@@ -297,7 +370,7 @@ export component GroupView inherits HorizontalLayout {
 
                 VerticalLayout {
                     padding: 20px;
-                    spacing: 10px;
+                    spacing: 4px;
                     alignment: start;
 
                     if group-messages.length == 0: Text {
@@ -306,27 +379,302 @@ export component GroupView inherits HorizontalLayout {
                         font-size: 13px;
                     }
 
-                    for m in group-messages: Rectangle {
-                        background: gm-t.has-hover ? #FFFFFF06 : transparent;
-                        border-radius: 6px;
-                        HorizontalLayout {
-                            padding: 6px;
+                    for m in group-messages: VerticalLayout {
+                        spacing: 4px;
+
+                        // Day divider (e.g. "─── Hoje ───")
+                        if m.day-sep != "": HorizontalLayout {
+                            padding-top: 10px;
+                            padding-bottom: 6px;
                             spacing: 12px;
-                            alignment: start;
-                            CpxAvatar { initial: m.is-self ? nick-initial : "G"; size: 34px; }
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                spacing: 2px;
-                                Text {
-                                    text: m.is-self ? m.author + " (você)" : m.author;
-                                    color: m.is-self ? Tokens.accent : Tokens.text;
-                                    font-size: 13px;
-                                    font-weight: 700;
+                            Rectangle { horizontal-stretch: 1; height: 1px; y: 7px; background: Tokens.line; }
+                            Text {
+                                text: m.day-sep;
+                                color: Tokens.faint;
+                                font-size: 11px;
+                                font-weight: 600;
+                            }
+                            Rectangle { horizontal-stretch: 1; height: 1px; y: 7px; background: Tokens.line; }
+                        }
+
+                        // Message row (grouped or full header with real initial + timestamp)
+                        Rectangle {
+                            background: gm-t.has-hover ? #FFFFFF06 : transparent;
+                            border-radius: 6px;
+
+                            HorizontalLayout {
+                                padding-top: m.grouped ? 2px : 8px;
+                                padding-bottom: 4px;
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 12px;
+                                alignment: start;
+
+                                // Avatar column (34px wide; empty spacer when grouped)
+                                if !m.grouped: CpxAvatar {
+                                    initial: m.initial;
+                                    size: 34px;
                                 }
-                                Text { text: m.text; color: Tokens.soft; font-size: 14px; wrap: word-wrap; }
+                                if m.grouped: Rectangle {
+                                    width: 34px;
+                                    Text {
+                                        text: gm-t.has-hover ? m.time : "";
+                                        color: Tokens.faint;
+                                        font-size: 10px;
+                                        font-family: "JetBrains Mono";
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                // Body column
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+
+                                    if !m.grouped: HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+                                        Text {
+                                            text: m.is-self ? m.author + " (você)" : m.author;
+                                            color: m.is-self ? Tokens.accent : Tokens.text;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                        }
+                                        if m.time != "": Text {
+                                            text: m.time;
+                                            color: Tokens.faint;
+                                            font-size: 11px;
+                                            font-family: "JetBrains Mono";
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    if m.text != "": Text {
+                                        text: m.text;
+                                        color: Tokens.soft;
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+
+                                    // Clickable link pill when message contains a URL
+                                    if m.link-url != "": HorizontalLayout {
+                                        alignment: start;
+                                        Rectangle {
+                                            height: 26px;
+                                            border-radius: 6px;
+                                            background: lnk-ta.has-hover ? Tokens.accent.with-alpha(0.22) : Tokens.accent.with-alpha(0.12);
+                                            border-width: 1px;
+                                            border-color: Tokens.accent.with-alpha(0.4);
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 10px;
+                                                spacing: 6px;
+                                                CpxIcon {
+                                                    y: 6px;
+                                                    icon-size: 13px;
+                                                    icon-color: Tokens.accent;
+                                                    commands: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6 M15 3h6v6 M10 14L21 3";
+                                                }
+                                                Text {
+                                                    text: "Abrir link no navegador";
+                                                    color: Tokens.accent;
+                                                    font-size: 12px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            lnk-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.open-url(m.link-url); }
+                                            }
+                                        }
+                                    }
+
+                                    // Rendered image / GIF attachment (click opens full-screen lightbox)
+                                    if m.has-image: HorizontalLayout {
+                                        alignment: start;
+                                        padding-top: 2px;
+                                        Rectangle {
+                                            width: m.image-w > 0 ? clamp(m.image-w * 1px, 120px, 340px) : 260px;
+                                            height: m.image-h > 0 ? clamp(m.image-h * 1px, 90px, 260px) : 180px;
+                                            border-radius: 8px;
+                                            background: Tokens.card;
+                                            border-width: 1px;
+                                            border-color: img-ta.has-hover ? Tokens.muted : Tokens.border;
+                                            clip: true;
+
+                                            Image {
+                                                width: 100%;
+                                                height: 100%;
+                                                source: m.image-data;
+                                                image-fit: contain;
+                                            }
+
+                                            img-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.open-image-preview(m.image-data); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            gm-t := TouchArea {}
+                        }
+                    }
+                }
+            }
+
+            // Emoji + GIF picker tray above the group chat composer
+            if picker-open: Rectangle {
+                height: 256px;
+                background: Tokens.frame;
+                border-width: 1px;
+                border-color: Tokens.line;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: space-between;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            CpxChoice {
+                                label: "Emojis";
+                                active: picker-tab == 0;
+                                clicked => { root.picker-tab = 0; }
+                            }
+                            CpxChoice {
+                                label: "GIFs";
+                                active: picker-tab == 1;
+                                clicked => {
+                                    root.picker-tab = 1;
+                                    if (root.gif-results.length == 0) {
+                                        root.search-gifs(root.gif-query);
+                                    }
+                                }
                             }
                         }
-                        gm-t := TouchArea {}
+                        CpxButton {
+                            label: "✕";
+                            variant: "ghost";
+                            small: true;
+                            clicked => { root.picker-open = false; }
+                        }
+                    }
+
+                    // TAB 0: Popular Emojis grid
+                    if picker-tab == 0: VerticalLayout {
+                        spacing: 6px;
+                        for row in [
+                            ["😂", "🔥", "❤️", "👍", "👏", "🎉", "😭", "💀", "🤯", "🫡", "🤝", "😎"],
+                            ["😡", "🤔", "👀", "💯", "🚀", "🎮", "👑", "🏆", "⚡", "🫠", "🤣", "🙏"],
+                        ]: HorizontalLayout {
+                            spacing: 4px;
+                            for em in row: Rectangle {
+                                horizontal-stretch: 1;
+                                height: 38px;
+                                border-radius: 6px;
+                                background: em-ta.has-hover ? Tokens.raised-2 : Tokens.card;
+                                Text {
+                                    text: em;
+                                    font-size: 20px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                em-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.group-chat-draft = root.group-chat-draft + em;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // TAB 1: Live GIF Search (/api/gifs)
+                    if picker-tab == 1: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            CpxInput {
+                                placeholder: "Buscar GIFs (ex.: risada, gg, gato)...";
+                                text <=> root.gif-query;
+                                horizontal-stretch: 1;
+                                accepted => { root.search-gifs(root.gif-query); }
+                            }
+                            CpxButton {
+                                label: "Buscar";
+                                variant: "default";
+                                small: true;
+                                y: 3px;
+                                clicked => { root.search-gifs(root.gif-query); }
+                            }
+                        }
+
+                        if gif-loading: Text {
+                            text: "Carregando GIFs…";
+                            color: Tokens.muted;
+                            font-size: 12px;
+                        }
+
+                        if !gif-loading && gif-results.length == 0: Text {
+                            text: "Nenhum GIF encontrado (ou busca de GIFs desativada no servidor).";
+                            color: Tokens.faint;
+                            font-size: 12px;
+                        }
+
+                        ScrollView {
+                            vertical-stretch: 1;
+                            content-width: self.visible-width;
+
+                            VerticalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for r-start in [0, 4, 8, 12]: VerticalLayout {
+                                    if r-start < gif-results.length: HorizontalLayout {
+                                        spacing: 6px;
+                                        for col in [0, 1, 2, 3]: VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            if (r-start + col) < gif-results.length: Rectangle {
+                                                height: 82px;
+                                                border-radius: 6px;
+                                                background: Tokens.card;
+                                                border-width: 1px;
+                                                border-color: gif-ta.has-hover ? Tokens.accent : Tokens.border;
+                                                clip: true;
+
+                                                if gif-results[r-start + col].has-preview: Image {
+                                                    width: 100%;
+                                                    height: 100%;
+                                                    source: gif-results[r-start + col].preview;
+                                                    image-fit: cover;
+                                                }
+                                                if !gif-results[r-start + col].has-preview: Text {
+                                                    text: gif-results[r-start + col].title != "" ? gif-results[r-start + col].title : "GIF";
+                                                    color: Tokens.muted;
+                                                    font-size: 11px;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                    wrap: word-wrap;
+                                                }
+                                                gif-ta := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => {
+                                                        root.send-group-gif(gif-results[r-start + col].gif-url);
+                                                        root.picker-open = false;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -336,6 +684,20 @@ export component GroupView inherits HorizontalLayout {
             HorizontalLayout {
                 padding: 14px;
                 spacing: 8px;
+                CpxButton {
+                    label: "🖼 Print";
+                    variant: "ghost";
+                    small: true;
+                    y: 3px;
+                    clicked => { root.paste-group-image(); }
+                }
+                CpxButton {
+                    label: "😀 GIF";
+                    variant: picker-open ? "default" : "ghost";
+                    small: true;
+                    y: 3px;
+                    clicked => { root.picker-open = !root.picker-open; }
+                }
                 CpxInput {
                     placeholder: "Conversar em #" + active-channel-name;
                     text <=> root.group-chat-draft;
@@ -351,6 +713,141 @@ export component GroupView inherits HorizontalLayout {
                     clicked => {
                         root.send-group-chat(root.group-chat-draft);
                         root.group-chat-draft = "";
+                    }
+                }
+            }
+        }
+    }
+
+    // Right Members Panel (264px, collapsible, matches `.home-panel.group-mode .panel-now`)
+    if members-open: Rectangle { width: 1px; background: Tokens.line; }
+    if members-open: Rectangle {
+        width: 264px;
+        background: Tokens.frame;
+
+        ScrollView {
+            width: 100%;
+            height: 100%;
+            content-width: self.visible-width;
+
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                alignment: start;
+
+                if group-online-count > 0: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "ONLINE — " + group-online-count;
+                        color: Tokens.faint;
+                        font-size: 11px;
+                        font-weight: 600;
+                        letter-spacing: 0.4px;
+                    }
+
+                    for mem in group-members: VerticalLayout {
+                        if mem.online: Rectangle {
+                            height: 44px;
+                            border-radius: 6px;
+                            background: mem-on.has-hover ? Tokens.raised : transparent;
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                spacing: 10px;
+                                CpxAvatar {
+                                    initial: mem.initial;
+                                    size: 32px;
+                                    show-dot: true;
+                                    online-dot: true;
+                                    y: 6px;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    spacing: 1px;
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        Text {
+                                            text: mem.nick;
+                                            color: Tokens.text;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                        if mem.is-owner: Text {
+                                            text: "👑";
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    Text {
+                                        text: mem.room-name != "" ? "Em " + mem.room-name : "Online";
+                                        color: Tokens.online;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                            mem-on := TouchArea {}
+                        }
+                    }
+                }
+
+                if group-offline-count > 0: VerticalLayout {
+                    spacing: 6px;
+                    padding-top: group-online-count > 0 ? 8px : 0px;
+                    Text {
+                        text: "OFFLINE — " + group-offline-count;
+                        color: Tokens.faint;
+                        font-size: 11px;
+                        font-weight: 600;
+                        letter-spacing: 0.4px;
+                    }
+
+                    for mem in group-members: VerticalLayout {
+                        if !mem.online: Rectangle {
+                            height: 40px;
+                            border-radius: 6px;
+                            background: mem-off.has-hover ? Tokens.raised : transparent;
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                spacing: 10px;
+                                CpxAvatar {
+                                    initial: mem.initial;
+                                    size: 30px;
+                                    show-dot: true;
+                                    online-dot: false;
+                                    y: 5px;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        Text {
+                                            text: mem.nick;
+                                            color: Tokens.muted;
+                                            font-size: 13px;
+                                            font-weight: 500;
+                                            overflow: elide;
+                                        }
+                                        if mem.is-owner: Text {
+                                            text: "👑";
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    if mem.username != "": Text {
+                                        text: "@" + mem.username;
+                                        color: Tokens.faint;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                            mem-off := TouchArea {}
+                        }
                     }
                 }
             }

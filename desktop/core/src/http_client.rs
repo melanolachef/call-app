@@ -114,9 +114,13 @@ pub struct GroupSummary {
 pub struct GroupMessage {
     pub id: i64,
     #[serde(default)]
+    pub membro: i64,
+    #[serde(default)]
     pub nick: String,
     #[serde(default)]
     pub texto: String,
+    #[serde(default)]
+    pub imagem: bool,
     #[serde(default)]
     pub gif: String,
     #[serde(default)]
@@ -125,11 +129,71 @@ pub struct GroupMessage {
     pub voce: bool,
 }
 
+/// One member returned by `GET /api/grupos/{id}`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GroupMemberInfo {
+    pub id: i64,
+    #[serde(default)]
+    pub nick: String,
+    #[serde(default)]
+    pub usuario: Option<String>,
+    #[serde(default)]
+    pub dono: bool,
+    #[serde(default)]
+    pub voce: bool,
+}
+
+/// Detailed group payload returned by `GET /api/grupos/{id}`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GroupDetail {
+    pub id: i64,
+    #[serde(default)]
+    pub nome: String,
+    #[serde(default)]
+    pub icone: String,
+    #[serde(default)]
+    pub dono: bool,
+    #[serde(default)]
+    pub convite: String,
+    #[serde(default)]
+    pub salas: Vec<GroupRoomInfo>,
+    #[serde(default)]
+    pub canais: Vec<GroupChannelInfo>,
+    #[serde(default)]
+    pub membros: Vec<GroupMemberInfo>,
+}
+
+/// One GIF media rendition returned by `GET /api/gifs`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GifMedia {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub w: u32,
+    #[serde(default)]
+    pub h: u32,
+}
+
+/// One GIF search result returned by `GET /api/gifs`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GifResult {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub preview: GifMedia,
+    #[serde(default)]
+    pub gif: GifMedia,
+}
+
 /// One participant currently inside a group's voice room (`GET /api/grupos/{id}/agora`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GroupNowPerson {
     #[serde(default)]
     pub nick: String,
+    #[serde(default)]
+    pub membro: Option<i64>,
 }
 
 /// Live occupancy snapshot of a group (`GET /api/grupos/{id}/agora`).
@@ -137,6 +201,8 @@ pub struct GroupNowPerson {
 pub struct GroupNow {
     #[serde(default)]
     pub salas: BTreeMap<String, Vec<GroupNowPerson>>,
+    #[serde(default)]
+    pub online: Vec<i64>,
 }
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -347,6 +413,82 @@ impl ApiClient {
         self.get_json(&format!("/api/grupos/{group_id}/agora"))
     }
 
+    /// Typed `GET /api/grupos/{id}` including the full member list.
+    pub fn fetch_group_detail(&self, group_id: i64) -> Result<GroupDetail, String> {
+        self.get_json(&format!("/api/grupos/{group_id}"))
+    }
+
+    /// Downloads raw image bytes for a group chat picture (`GET /api/grupos/{id}/imagens/{msg_id}`).
+    pub fn fetch_group_image_bytes(&self, group_id: i64, msg_id: i64) -> Result<Vec<u8>, String> {
+        let path = format!("/api/grupos/{group_id}/imagens/{msg_id}");
+        let (status, body) = self.request("GET", &path, None)?;
+        if !(200..300).contains(&status) {
+            return Err(format!("HTTP {status}"));
+        }
+        Ok(body)
+    }
+
+    /// Downloads raw image/GIF bytes from an absolute `http://` or `https://` URL
+    /// (with up to 3 redirects and a 3 MB safety cap).
+    pub fn fetch_url_bytes(&self, full_url: &str) -> Result<Vec<u8>, String> {
+        let mut current = full_url.trim().to_owned();
+        for _ in 0..4 {
+            let url = Url::parse(&current).map_err(|e| format!("URL inválida: {e}"))?;
+            if url.scheme() != "https" && url.scheme() != "http" {
+                return Err("esquema não suportado".to_owned());
+            }
+            let host = url
+                .host_str()
+                .ok_or_else(|| "URL sem host".to_owned())?
+                .to_owned();
+            let port = url
+                .port_or_known_default()
+                .ok_or_else(|| "porta desconhecida".to_owned())?;
+            let host_header = match url.port() {
+                Some(p) => format!("{host}:{p}"),
+                None => host.clone(),
+            };
+            let target = match url.query() {
+                Some(q) => format!("{}?{}", url.path(), q),
+                None => url.path().to_owned(),
+            };
+            let req = format!(
+                "GET {target} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: CPX-Call-Native/1.0\r\nAccept: image/*,*/*;q=0.8\r\nConnection: close\r\n\r\n"
+            );
+            let tcp = TcpStream::connect((host.as_str(), port))
+                .map_err(|e| format!("conexão falhou: {e}"))?;
+            let _ = tcp.set_read_timeout(Some(IO_TIMEOUT));
+            let _ = tcp.set_write_timeout(Some(IO_TIMEOUT));
+
+            let (status, location, body) = if url.scheme() == "https" {
+                let server_name =
+                    ServerName::try_from(host).map_err(|e| format!("TLS host inválido: {e}"))?;
+                let conn = ClientConnection::new(self.tls.clone(), server_name)
+                    .map_err(|e| format!("TLS: {e}"))?;
+                let mut stream = StreamOwned::new(conn, tcp);
+                write_and_read_with_location(&mut stream, req.as_bytes(), None, 3 * 1024 * 1024)?
+            } else {
+                let mut stream = tcp;
+                write_and_read_with_location(&mut stream, req.as_bytes(), None, 3 * 1024 * 1024)?
+            };
+
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                if let Some(loc) = location {
+                    if let Ok(next) = url.join(&loc) {
+                        current = next.to_string();
+                        continue;
+                    }
+                }
+                return Err(format!("redirecionamento HTTP {status} sem destino"));
+            }
+            if !(200..300).contains(&status) {
+                return Err(format!("HTTP {status}"));
+            }
+            return Ok(body);
+        }
+        Err("muitos redirecionamentos".to_owned())
+    }
+
     /// `GET /api/grupos/{id}/mensagens` — recent text messages of a group channel.
     pub fn group_messages(&self, group_id: &str, channel: Option<&str>) -> Result<Value, String> {
         let path = match channel {
@@ -405,6 +547,57 @@ impl ApiClient {
         self.post_json(&format!("/api/grupos/{group_id}/mensagens"), &body)
     }
 
+    /// `POST /api/grupos/{id}/mensagens {"gif": ...}` — sends a GIF to a group channel.
+    pub fn post_group_gif(
+        &self,
+        group_id: i64,
+        channel_id: Option<i64>,
+        gif_url: &str,
+    ) -> Result<GroupMessage, String> {
+        let mut body = json!({ "gif": gif_url });
+        if let Some(ch) = channel_id.filter(|&id| id > 0) {
+            body["canal"] = json!(ch);
+        }
+        self.post_json(&format!("/api/grupos/{group_id}/mensagens"), &body)
+    }
+
+    /// `POST /api/grupos/{id}/imagens[?canal=<id>]` — uploads a PNG/JPEG/WebP picture (<= 512 KB).
+    pub fn upload_group_image(
+        &self,
+        group_id: i64,
+        channel_id: Option<i64>,
+        bytes: &[u8],
+        content_type: &str,
+    ) -> Result<GroupMessage, String> {
+        let path = match channel_id {
+            Some(ch) if ch > 0 => format!("/api/grupos/{group_id}/imagens?canal={ch}"),
+            _ => format!("/api/grupos/{group_id}/imagens"),
+        };
+        let (status, resp) =
+            self.request_with_content_type("POST", &path, Some(bytes), content_type)?;
+        if !(200..300).contains(&status) {
+            return Err(extract_error_msg(status, &resp));
+        }
+        serde_json::from_slice(&resp).map_err(|e| format!("JSON inválido: {e}"))
+    }
+
+    /// `GET /api/gifs[?q=...]` — trending or searched GIFs proxied by the CPX Call server.
+    pub fn search_gifs(&self, query: &str) -> Result<Vec<GifResult>, String> {
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            results: Vec<GifResult>,
+        }
+        let q = query.trim();
+        let path = if q.is_empty() {
+            "/api/gifs".to_owned()
+        } else {
+            format!("/api/gifs?q={}", percent_encode(q))
+        };
+        let resp: Resp = self.get_json(&path)?;
+        Ok(resp.results)
+    }
+
     pub fn get_json<T: DeserializeOwned>(&self, path_and_query: &str) -> Result<T, String> {
         let (status, body) = self.request("GET", path_and_query, None)?;
         if !(200..300).contains(&status) {
@@ -453,6 +646,16 @@ impl ApiClient {
         path_and_query: &str,
         body: Option<&[u8]>,
     ) -> Result<(u16, Vec<u8>), String> {
+        self.request_with_content_type(method, path_and_query, body, "application/json")
+    }
+
+    fn request_with_content_type(
+        &self,
+        method: &str,
+        path_and_query: &str,
+        body: Option<&[u8]>,
+        content_type: &str,
+    ) -> Result<(u16, Vec<u8>), String> {
         let full = format!("{}{}", self.base_url, path_and_query);
         let url = Url::parse(&full).map_err(|e| format!("URL inválida: {e}"))?;
         let host = url
@@ -483,7 +686,7 @@ impl ApiClient {
         }
         if let Some(b) = body {
             req.push_str(&format!(
-                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                "Content-Type: {content_type}\r\nContent-Length: {}\r\n",
                 b.len()
             ));
         }
@@ -508,6 +711,20 @@ impl ApiClient {
     }
 }
 
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push('+');
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn extract_error_msg(status: u16, body: &[u8]) -> String {
     if let Ok(v) = serde_json::from_slice::<Value>(body) {
         if let Some(msg) = v.get("error").and_then(Value::as_str) {
@@ -522,6 +739,16 @@ fn write_and_read<S: Read + Write>(
     head: &[u8],
     body: Option<&[u8]>,
 ) -> Result<(u16, Vec<u8>), String> {
+    let (status, _loc, bytes) = write_and_read_with_location(stream, head, body, 8 * 1024 * 1024)?;
+    Ok((status, bytes))
+}
+
+fn write_and_read_with_location<S: Read + Write>(
+    stream: &mut S,
+    head: &[u8],
+    body: Option<&[u8]>,
+    max_bytes: usize,
+) -> Result<(u16, Option<String>, Vec<u8>), String> {
     stream
         .write_all(head)
         .map_err(|e| format!("erro ao enviar requisição: {e}"))?;
@@ -545,6 +772,7 @@ fn write_and_read<S: Read + Write>(
 
     let mut chunked = false;
     let mut content_length: Option<usize> = None;
+    let mut location: Option<String> = None;
     loop {
         let mut line = String::new();
         reader
@@ -561,6 +789,8 @@ fn write_and_read<S: Read + Write>(
                 chunked = true;
             } else if k.eq_ignore_ascii_case("content-length") {
                 content_length = v.trim().parse().ok();
+            } else if k.eq_ignore_ascii_case("location") {
+                location = Some(v.trim().to_owned());
             }
         }
     }
@@ -568,6 +798,9 @@ fn write_and_read<S: Read + Write>(
     let out = if chunked {
         read_chunked(&mut reader)?
     } else if let Some(len) = content_length {
+        if len > max_bytes {
+            return Err("resposta grande demais".to_owned());
+        }
         let mut buf = vec![0u8; len];
         reader
             .read_exact(&mut buf)
@@ -576,11 +809,12 @@ fn write_and_read<S: Read + Write>(
     } else {
         let mut buf = Vec::new();
         reader
+            .take(max_bytes as u64)
             .read_to_end(&mut buf)
             .map_err(|e| format!("erro lendo corpo: {e}"))?;
         buf
     };
-    Ok((status, out))
+    Ok((status, location, out))
 }
 
 fn read_chunked<R: BufRead>(reader: &mut R) -> Result<Vec<u8>, String> {
