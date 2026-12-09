@@ -1,0 +1,359 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tokens } from "../tokens.slint";
+import { ChatItem, GroupChannelItem, GroupRoomItem } from "../types.slint";
+import { CpxAvatar, CpxButton, CpxIcon, CpxInput, MiniCallBar, SelfProfileBar } from "../components.slint";
+
+// Group View (Canais de texto + Salas de voz + Chat do canal)
+export component GroupView inherits HorizontalLayout {
+    in-out property <string> group-chat-draft;
+    in-out property <string> new-channel-name;
+    in-out property <string> new-voice-room-name;
+
+    in property <string> active-group-name;
+    in property <string> active-group-invite;
+    in property <bool> active-group-owner;
+    in property <int> active-channel-id;
+    in property <string> active-channel-name;
+    in property <string> server-url;
+    in property <string> toast-text;
+    in property <bool> in-room;
+    in property <string> room-id;
+    in property <bool> voice-joined;
+    in property <string> nick;
+    in property <string> nick-initial;
+    in property <bool> signed-in;
+    in property <string> account-username;
+    in property <bool> invisible;
+    in property <[GroupChannelItem]> group-channels;
+    in property <[GroupRoomItem]> group-rooms;
+    in property <[ChatItem]> group-messages;
+
+    callback copy-text(string, string);
+    callback select-group-channel(int);
+    callback add-group-channel(string);
+    callback add-group-room(string);
+    callback join-room(string);
+    callback send-group-chat(string);
+    callback open-active-room;
+    callback leave-room;
+    callback open-settings;
+
+    horizontal-stretch: 1;
+    spacing: 0px;
+
+    // Group Sidebar (248px)
+    Rectangle {
+        width: 248px;
+        background: Tokens.frame;
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+
+            Rectangle {
+                height: 56px;
+                background: Tokens.frame;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 10px;
+                    alignment: space-between;
+                    Text {
+                        text: active-group-name;
+                        color: Tokens.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if active-group-invite != "": CpxButton {
+                        label: "Convite";
+                        variant: "ghost";
+                        small: true;
+                        y: 13px;
+                        clicked => {
+                            root.copy-text(
+                                root.server-url + "/?convite=" + root.active-group-invite,
+                                "Link de convite do grupo copiado!",
+                            );
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.line; }
+
+            ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    alignment: start;
+
+                    Text { text: "CANAIS DE TEXTO"; color: Tokens.faint; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
+
+                    for ch in group-channels: Rectangle {
+                        height: 34px;
+                        border-radius: 6px;
+                        background: ch.id == active-channel-id ? Tokens.raised : (cht.has-hover ? Tokens.raised : transparent);
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Text { text: "#"; color: Tokens.faint; font-size: 16px; vertical-alignment: center; }
+                            Text {
+                                text: ch.name;
+                                color: ch.id == active-channel-id ? Tokens.text : Tokens.muted;
+                                font-size: 14px;
+                                font-weight: ch.id == active-channel-id ? 600 : 500;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        cht := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select-group-channel(ch.id); }
+                        }
+                    }
+
+                    if active-group-owner: HorizontalLayout {
+                        spacing: 6px;
+                        CpxInput {
+                            placeholder: "+ canal de texto";
+                            text <=> root.new-channel-name;
+                            horizontal-stretch: 1;
+                            accepted => {
+                                root.add-group-channel(root.new-channel-name);
+                                root.new-channel-name = "";
+                            }
+                        }
+                        CpxButton {
+                            label: "+";
+                            variant: "default";
+                            small: true;
+                            y: 3px;
+                            clicked => {
+                                root.add-group-channel(root.new-channel-name);
+                                root.new-channel-name = "";
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 10px; }
+                    Text { text: "SALAS DE VOZ"; color: Tokens.faint; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
+
+                    for gr in group-rooms: Rectangle {
+                        height: 36px;
+                        border-radius: 6px;
+                        background: (in-room && room-id == gr.id)
+                            ? Tokens.online-bg
+                            : (grt.has-hover ? Tokens.raised : transparent);
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            alignment: space-between;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                horizontal-stretch: 1;
+                                CpxIcon {
+                                    y: 10px;
+                                    icon-size: 15px;
+                                    icon-color: gr.count > 0 ? Tokens.online : Tokens.faint;
+                                    commands: "M11 5L6 9H2v6h4l5 4V5z M15.54 8.46a5 5 0 0 1 0 7.07 M19.07 4.93a10 10 0 0 1 0 14.14";
+                                }
+                                Text {
+                                    text: gr.name;
+                                    color: (in-room && room-id == gr.id) || gr.count > 0 ? Tokens.text : Tokens.muted;
+                                    font-size: 14px;
+                                    font-weight: gr.count > 0 ? 600 : 500;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                            if gr.count > 0: Text {
+                                text: gr.count;
+                                color: Tokens.online;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                        grt := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.join-room(gr.id); }
+                        }
+                    }
+
+                    if active-group-owner: HorizontalLayout {
+                        spacing: 6px;
+                        CpxInput {
+                            placeholder: "+ sala de voz";
+                            text <=> root.new-voice-room-name;
+                            horizontal-stretch: 1;
+                            accepted => {
+                                root.add-group-room(root.new-voice-room-name);
+                                root.new-voice-room-name = "";
+                            }
+                        }
+                        CpxButton {
+                            label: "+";
+                            variant: "default";
+                            small: true;
+                            y: 3px;
+                            clicked => {
+                                root.add-group-room(root.new-voice-room-name);
+                                root.new-voice-room-name = "";
+                            }
+                        }
+                    }
+                }
+            }
+
+            if in-room: VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-bottom: 8px;
+                MiniCallBar {
+                    room-id: root.room-id;
+                    voice-joined: root.voice-joined;
+                    open-room => { root.open-active-room(); }
+                    leave-room => { root.leave-room(); }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.line; }
+
+            SelfProfileBar {
+                nick: root.nick;
+                nick-initial: root.nick-initial;
+                subtitle: signed-in && account-username != ""
+                    ? "@" + account-username
+                    : (invisible ? "Invisível" : "Online");
+                subtitle-color: invisible ? Tokens.muted : Tokens.online;
+                online-dot: !invisible;
+                show-sign-in: false;
+                open-settings => { root.open-settings(); }
+            }
+        }
+    }
+
+    Rectangle { width: 1px; background: Tokens.line; }
+
+    // Group text channel main pane
+    Rectangle {
+        horizontal-stretch: 1;
+        background: Tokens.bg;
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+
+            Rectangle {
+                height: 56px;
+                background: Tokens.bg;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 10px;
+                    alignment: space-between;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "#"; color: Tokens.faint; font-size: 20px; vertical-alignment: center; }
+                        Text { text: active-channel-name; color: Tokens.text; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+                        Rectangle { width: 1px; height: 18px; y: 19px; background: Tokens.border; }
+                        Text { text: "As mensagens ficam guardadas por 30 dias."; color: Tokens.muted; font-size: 12px; vertical-alignment: center; }
+                    }
+                    CpxButton {
+                        label: "Atualizar";
+                        variant: "ghost";
+                        small: true;
+                        y: 13px;
+                        clicked => { root.select-group-channel(root.active-channel-id); }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.line; }
+
+            if toast-text != "": Rectangle {
+                height: 36px;
+                background: Tokens.card;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    Text { text: toast-text; color: Tokens.text; font-size: 12px; vertical-alignment: center; }
+                }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+                    alignment: start;
+
+                    if group-messages.length == 0: Text {
+                        text: "Começo do canal #" + active-channel-name + ". Mande a primeira mensagem!";
+                        color: Tokens.faint;
+                        font-size: 13px;
+                    }
+
+                    for m in group-messages: Rectangle {
+                        background: gm-t.has-hover ? #FFFFFF06 : transparent;
+                        border-radius: 6px;
+                        HorizontalLayout {
+                            padding: 6px;
+                            spacing: 12px;
+                            alignment: start;
+                            CpxAvatar { initial: m.is-self ? nick-initial : "G"; size: 34px; }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: m.is-self ? m.author + " (você)" : m.author;
+                                    color: m.is-self ? Tokens.accent : Tokens.text;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                }
+                                Text { text: m.text; color: Tokens.soft; font-size: 14px; wrap: word-wrap; }
+                            }
+                        }
+                        gm-t := TouchArea {}
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.line; }
+
+            HorizontalLayout {
+                padding: 14px;
+                spacing: 8px;
+                CpxInput {
+                    placeholder: "Conversar em #" + active-channel-name;
+                    text <=> root.group-chat-draft;
+                    horizontal-stretch: 1;
+                    accepted => {
+                        root.send-group-chat(root.group-chat-draft);
+                        root.group-chat-draft = "";
+                    }
+                }
+                CpxButton {
+                    label: "Enviar";
+                    variant: "accent";
+                    clicked => {
+                        root.send-group-chat(root.group-chat-draft);
+                        root.group-chat-draft = "";
+                    }
+                }
+            }
+        }
+    }
+}

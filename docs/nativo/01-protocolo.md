@@ -1,6 +1,7 @@
 # 01 · Protocolo do CPX Call (contrato para o cliente nativo)
 
 _Levantado do código em 2026-11-23 (branch `development`, depois do #139)._
+_Status em 2026-12-07: protocolo base implementado em `desktop/core/` (`cpx-core`). Desde este levantamento, o servidor também ganhou contas/grupos/DMs (`src/contas/`), login nativo via `GET /auth/google?app_port=...`, sinalização `{native:{...}}` para compartilhamento nativo e `x-google-min-bitrate=600`. Veja o estado atual em [README.md](README.md)._
 _Fonte da verdade: `src/*.rs` e `static/room/*.js`. Quando este documento e o
 código discordarem, vale o código; corrija este arquivo._
 

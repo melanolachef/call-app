@@ -3,6 +3,7 @@
 _Pesquisa de 2026-11-23. Versões e datas conferidas no crates.io, no GitHub e
 nos blogs dos projetos nesse dia. O que não deu para confirmar está marcado com
 **(não verificado)**._
+_Status em 2026-12-07: decisão fechada em **`str0m`** e implementada em `desktop/rtc/` (`ShareSession`, `MeshRtc`, `NativeReceiver`, TURN UDP RFC 5766). O multiplicador fixo `× 0,85` discutido abaixo causava espiral de queda e foi removido em `desktop/rtc/src/bitrate.rs` (com warmup de 4 s e piso contra outliers em `viewer.rs`). Veja [README.md](README.md)._
 
 ## Resumo
 

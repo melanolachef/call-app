@@ -1,0 +1,129 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tokens } from "../tokens.slint";
+import { ChatItem } from "../types.slint";
+import { CpxAvatar, CpxButton, CpxInput } from "../components.slint";
+
+// Direct Message Modal (matches `.dm-dialog`)
+export component DmModal inherits Rectangle {
+    in-out property <string> dm-draft;
+
+    in property <string> dm-friend-name;
+    in property <string> dm-friend-handle;
+    in property <string> dm-friend-initial;
+    in property <[ChatItem]> dm-messages;
+
+    callback close-dm;
+    callback send-dm(string);
+
+    width: 100%;
+    height: 100%;
+    background: #000000B8;
+    TouchArea { clicked => { root.close-dm(); } }
+
+    Rectangle {
+        width: 520px;
+        height: 580px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Tokens.card;
+        border-width: 1px;
+        border-color: Tokens.border;
+        border-radius: 10px;
+        clip: true;
+        TouchArea {}
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+
+            HorizontalLayout {
+                padding: 14px;
+                spacing: 10px;
+                alignment: space-between;
+                HorizontalLayout {
+                    spacing: 10px;
+                    CpxAvatar { initial: dm-friend-initial; size: 32px; }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: dm-friend-name; color: Tokens.text; font-size: 14px; font-weight: 700; }
+                        Text { text: dm-friend-handle; color: Tokens.muted; font-size: 12px; }
+                    }
+                }
+                CpxButton { label: "✕"; variant: "ghost"; small: true; y: 2px; clicked => { root.close-dm(); } }
+            }
+
+            Rectangle { height: 1px; background: Tokens.line; }
+
+            ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+                    alignment: start;
+
+                    if dm-messages.length == 0: Text {
+                        text: "Nenhuma mensagem ainda. As mensagens diretas ficam salvas por 30 dias.";
+                        color: Tokens.faint;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+
+                    for m in dm-messages: VerticalLayout {
+                        if !m.is-self: HorizontalLayout {
+                            alignment: start;
+                            Rectangle {
+                                background: Tokens.raised;
+                                border-radius: 8px;
+                                VerticalLayout {
+                                    padding: 8px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text { text: m.text; color: Tokens.text; font-size: 13px; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                        if m.is-self: HorizontalLayout {
+                            alignment: end;
+                            Rectangle {
+                                background: Tokens.accent;
+                                border-radius: 8px;
+                                VerticalLayout {
+                                    padding: 8px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text { text: m.text; color: Tokens.on-accent; font-size: 13px; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Tokens.line; }
+
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 8px;
+                CpxInput {
+                    placeholder: "Mensagem para " + dm-friend-name;
+                    text <=> root.dm-draft;
+                    horizontal-stretch: 1;
+                    accepted => {
+                        root.send-dm(root.dm-draft);
+                        root.dm-draft = "";
+                    }
+                }
+                CpxButton {
+                    label: "Enviar";
+                    variant: "accent";
+                    clicked => {
+                        root.send-dm(root.dm-draft);
+                        root.dm-draft = "";
+                    }
+                }
+            }
+        }
+    }
+}

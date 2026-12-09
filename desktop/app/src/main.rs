@@ -72,7 +72,22 @@ fn apply_appearance_to_ui(ui: &MainWindow, theme: &str, accent: &str) {
     ui.set_on_accent_color(on_acc);
 }
 
+fn install_panic_log_hook() {
+    let log_path = default_config_path().with_file_name("crash.log");
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(parent) = log_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let thread = std::thread::current();
+        let name = thread.name().unwrap_or("unnamed");
+        let _ = std::fs::write(&log_path, format!("panic on thread '{name}': {info}\n"));
+        default_hook(info);
+    }));
+}
+
 fn main() -> Result<(), slint::PlatformError> {
+    install_panic_log_hook();
     let cli_deep_link = desktop_shell::extract_cli_deep_link();
     let Some(_single_instance) =
         desktop_shell::SingleInstanceGuard::acquire_or_forward(cli_deep_link.as_deref())
@@ -483,6 +498,12 @@ fn main() -> Result<(), slint::PlatformError> {
     } else if let Some(room_arg) = std::env::args().nth(1) {
         engine.send(AppCommand::JoinRoom(room_arg));
     }
+
+    ui.show()?;
+    desktop_shell::apply_dark_titlebar();
+    slint::Timer::single_shot(std::time::Duration::from_millis(120), || {
+        desktop_shell::apply_dark_titlebar();
+    });
 
     let result = ui.run();
     engine.send(AppCommand::Shutdown);

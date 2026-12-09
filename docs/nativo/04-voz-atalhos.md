@@ -3,6 +3,7 @@
 _Pesquisa de 2026-11-23. Parte do estudo do cliente nativo (fase 2: voz em
 Rust; fase 3: Linux). Versões e datas conferidas no docs.rs / GitHub nesse
 dia; o que não deu para confirmar está marcado com **(não verificado)**._
+_Status em 2026-12-07: implementado em `desktop/voice/` (`cpx-voice`) com **`rusty-opus`** (Opus 100% em Rust puro em todas as plataformas), **`nnnoiseless`** (RNNoise), WASAPI direto no Windows + PulseAudio/PipeWire no Linux, seletor de dispositivos, jitter buffer adaptativo com PLC, mixer, VAD e soundpad; atalhos globais em `desktop/app/src/hotkeys.rs` (Win32 hooks + XInput2/evdev). Veja [README.md](README.md)._
 
 ## Resumo
 

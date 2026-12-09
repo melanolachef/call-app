@@ -1,0 +1,53 @@
+// Exact CPX Call design tokens (synchronized with static/common.css + static/theme.js)
+export global Tokens {
+    in-out property <string> theme-name: "escuro"; // "escuro" | "grafite" | "meia-noite"
+    in-out property <color> accent: #0A84FF;
+    in-out property <color> on-accent: #FFFFFF;
+
+    out property <color> bg:
+        theme-name == "grafite" ? #141416 :
+        theme-name == "meia-noite" ? #0A0F1F :
+        #0B0B0C;
+    out property <color> frame:
+        theme-name == "grafite" ? #18181B :
+        theme-name == "meia-noite" ? #0D1428 :
+        #111113;
+    out property <color> card:
+        theme-name == "grafite" ? #232326 :
+        theme-name == "meia-noite" ? #111933 :
+        #161618;
+    out property <color> raised:
+        theme-name == "grafite" ? #323236 :
+        theme-name == "meia-noite" ? #1A2444 :
+        #1F1F22;
+    out property <color> raised-2:
+        theme-name == "grafite" ? #424247 :
+        theme-name == "meia-noite" ? #243056 :
+        #2A2A2D;
+    out property <color> border:
+        theme-name == "grafite" ? #323236 :
+        theme-name == "meia-noite" ? #1E2A4A :
+        #2A2A2D;
+    out property <color> line:
+        theme-name == "grafite" ? #232326 :
+        theme-name == "meia-noite" ? #16203C :
+        #1F1F22;
+
+    out property <color> text: #EDEDEF;
+    out property <color> soft: #D6D6DA;
+    out property <color> muted: #9A9AA0;
+    out property <color> faint: #6B6B70;
+    out property <color> primary: #EDEDEF;
+    out property <color> on-primary: #0B0B0C;
+    out property <color> online: #30D158;
+    out property <color> online-bg: #30D15822;
+    out property <color> live: #FFD60A;
+    out property <color> live-bg: #FFD60A24;
+    out property <color> danger: #FF6961;
+    out property <color> danger-solid: #FF453A;
+    out property <color> danger-bg: #FF696124;
+
+    out property <length> radius-sm: 6px;
+    out property <length> radius-md: 10px;
+    out property <length> radius-lg: 14px;
+}
