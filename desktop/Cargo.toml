@@ -3,7 +3,7 @@ members = [".", "rtc", "core", "voice", "app"]
 
 [package]
 name = "cpx-call-desktop"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 license = "MIT"
 description = "CPX Call para Windows: a sala do navegador numa janela própria, com atalhos que funcionam com o jogo em primeiro plano"

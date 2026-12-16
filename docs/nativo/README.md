@@ -25,8 +25,8 @@ foram implementadas e mergeadas na `main` (PR #298 / #301)._
 | Som do jogo | **WASAPI Process Loopback** no Windows (exclui a árvore do próprio app ou isola a janela); monitor PulseAudio/PipeWire no Linux |
 | Voz e áudio | **`cpx-voice`** (`desktop/voice/`): **WASAPI nativo** no Windows + **PulseAudio/PipeWire** no Linux + seletor de dispositivos, **`rusty-opus`** (Opus 100% Rust puro em todas as plataformas), **`nnnoiseless`** (RNNoise), jitter buffer adaptativo com PLC, mixer por pessoa, VAD e soundpad |
 | Atalhos globais | Windows: hooks globais Win32 (teclado + mouse). Linux: XInput2 no X11 e fallback evdev |
-| Interface e shell | **Slint 1.19** (`desktop/app/ui/app.slint`, licença Royalty-Free 2.0 com crédito visível no app), bandeja do sistema, instância única, deep link `cpxcall://`, notificações WinRT / `notify-send` e login Google em 1 clique (`GET /auth/google?app_port=...`) |
-| Build de teste (Windows) | Workflow [.github/workflows/app-nativo-windows.yml](../../.github/workflows/app-nativo-windows.yml) publicando `cpx-call-nativo-windows-x64.zip` (`cpx-app.exe`, ~9,6 MB) |
+| Interface e shell | **Slint 1.19** (`desktop/app/ui/` modular: `tokens`, `types`, `components`, `views/`, `modals/`, fontes Inter + JetBrains Mono embutidas, renderer Skia no Windows + titlebar escura, licença Royalty-Free 2.0), bandeja do sistema, instância única, deep link `cpxcall://`, notificações WinRT / `notify-send` e login Google em 1 clique (`GET /auth/google?app_port=...`) |
+| Builds de teste (Windows + Linux) | [.github/workflows/app-nativo-windows.yml](../../.github/workflows/app-nativo-windows.yml) (`cpx-call-nativo-windows-x64.zip`) e [.github/workflows/app-nativo-linux.yml](../../.github/workflows/app-nativo-linux.yml) (`cpx-call-nativo-linux-x64.tar.gz`) |
 
 > **Decisão `str0m` × `libwebrtc` (fechada):** ficamos com **`str0m` + `rusty-opus` + `nnnoiseless` + Slint** — 100% Rust, sem depender do binário C++ de 100+ MB do `libwebrtc` nem de toolchain C para `libopus`.
 
@@ -45,7 +45,6 @@ foram implementadas e mergeadas na `main` (PR #298 / #301)._
 - [ ] **Decodificador VP8 no `cpx-app`:** para assistir transmissões vindas de navegadores que escolhem VP8 em vez de H.264.
 - [ ] **Câmera nativa:** Media Foundation no Windows; Portal Camera + PipeWire no Linux.
 - [ ] **Hardware encode/decode no Linux:** VA-API (`vah264enc`) / Vulkan Video (`gpu-video`).
-- [ ] **Polimento menor:** atualizar o parágrafo "Sobre" em `desktop/app/ui/app.slint` para citar também os backends do Windows (WASAPI, WGC/D3D11VA, Win32).
 
 ### Depois (`1.0+`)
 - [ ] **Clipes (#103):** anel em RAM com os últimos ~30 s já codificados e montagem de MP4 sem recodificar ([03-captura-encoder.md](03-captura-encoder.md), seção 8).

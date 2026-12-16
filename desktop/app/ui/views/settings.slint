@@ -22,6 +22,8 @@ export component SettingsView inherits Rectangle {
     in-out property <string> manual-token-draft;
     in-out property <string> selected-input-device;
     in-out property <string> selected-output-device;
+    in-out property <bool> autostart-enabled;
+    in-out property <bool> minimize-to-tray;
 
     in property <string> nick-initial;
     in property <bool> signed-in;
@@ -46,6 +48,9 @@ export component SettingsView inherits Rectangle {
     callback refresh-audio-devices;
     callback select-input-device(string);
     callback select-output-device(string);
+    callback set-autostart(bool);
+    callback set-minimize-to-tray(bool);
+    callback open-url(string);
 
     width: 100%;
     height: 100%;
@@ -709,15 +714,61 @@ export component SettingsView inherits Rectangle {
                             CpxInput { width: 300px; mono: true; text <=> root.server-url; }
                         }
                         Rectangle { height: 1px; background: Tokens.line; }
-                        VerticalLayout {
+                        HorizontalLayout {
                             padding-top: 16px;
-                            spacing: 6px;
-                            Text { text: "CPX Call · Cliente 100% nativo em Rust"; color: Tokens.text; font-size: 14px; font-weight: 600; }
-                            Text {
-                                text: "Zero navegador embutido. WebRTC via str0m, voz Opus/RNNoise (WASAPI no Windows e PipeWire/PulseAudio no Linux), captura GPU WGC/D3D11VA no Windows e X11/Wayland no Linux, atalhos globais nativos e interface em Slint (Royalty-Free 2.0).";
-                                color: Tokens.muted;
-                                font-size: 13px;
-                                wrap: word-wrap;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Abrir com o sistema"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Inicia o CPX Call automaticamente ao ligar o computador (Windows e Linux)."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            CpxSwitch {
+                                checked <=> root.autostart-enabled;
+                                y: 8px;
+                                toggled(on) => { root.set-autostart(on); }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Continuar na bandeja em call"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Ao fechar a janela durante uma chamada no Windows, o app fica perto do relógio."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            CpxSwitch {
+                                checked <=> root.minimize-to-tray;
+                                y: 8px;
+                                toggled(on) => { root.set-minimize-to-tray(on); }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "CPX Call · Cliente 100% nativo em Rust"; color: Tokens.text; font-size: 14px; font-weight: 600; }
+                                Text {
+                                    text: "Zero navegador embutido. WebRTC via str0m, voz Opus/RNNoise (WASAPI no Windows e PipeWire/PulseAudio no Linux), captura GPU WGC/D3D11VA no Windows e X11/Wayland no Linux, atalhos globais nativos e interface em Slint (Royalty-Free 2.0).";
+                                    color: Tokens.muted;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            CpxButton {
+                                label: "Ver versões";
+                                variant: "ghost";
+                                small: true;
+                                y: 4px;
+                                clicked => { root.open-url("https://github.com/melanolachef/call-app/releases"); }
                             }
                         }
                     }

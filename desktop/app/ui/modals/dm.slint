@@ -14,6 +14,7 @@ export component DmModal inherits Rectangle {
 
     callback close-dm;
     callback send-dm(string);
+    callback open-url(string);
 
     width: 100%;
     height: 100%;
@@ -71,6 +72,17 @@ export component DmModal inherits Rectangle {
                     }
 
                     for m in dm-messages: VerticalLayout {
+                        spacing: 4px;
+
+                        if m.day-sep != "": HorizontalLayout {
+                            padding-top: 6px;
+                            padding-bottom: 4px;
+                            spacing: 10px;
+                            Rectangle { horizontal-stretch: 1; height: 1px; y: 7px; background: Tokens.line; }
+                            Text { text: m.day-sep; color: Tokens.faint; font-size: 10px; font-weight: 600; }
+                            Rectangle { horizontal-stretch: 1; height: 1px; y: 7px; background: Tokens.line; }
+                        }
+
                         if !m.is-self: HorizontalLayout {
                             alignment: start;
                             Rectangle {
@@ -80,10 +92,23 @@ export component DmModal inherits Rectangle {
                                     padding: 8px;
                                     padding-left: 12px;
                                     padding-right: 12px;
+                                    spacing: 3px;
                                     Text { text: m.text; color: Tokens.text; font-size: 13px; wrap: word-wrap; }
+                                    if m.link-url != "": Text {
+                                        text: "Abrir link ↗";
+                                        color: Tokens.accent;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open-url(m.link-url); }
+                                        }
+                                    }
+                                    if m.time != "": Text { text: m.time; color: Tokens.faint; font-size: 10px; font-family: "JetBrains Mono"; }
                                 }
                             }
                         }
+
                         if m.is-self: HorizontalLayout {
                             alignment: end;
                             Rectangle {
@@ -93,7 +118,25 @@ export component DmModal inherits Rectangle {
                                     padding: 8px;
                                     padding-left: 12px;
                                     padding-right: 12px;
+                                    spacing: 3px;
                                     Text { text: m.text; color: Tokens.on-accent; font-size: 13px; wrap: word-wrap; }
+                                    if m.link-url != "": Text {
+                                        text: "Abrir link ↗";
+                                        color: Tokens.on-accent;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open-url(m.link-url); }
+                                        }
+                                    }
+                                    if m.time != "": Text {
+                                        text: m.time;
+                                        color: Tokens.on-accent.with-alpha(0.75);
+                                        font-size: 10px;
+                                        font-family: "JetBrains Mono";
+                                        horizontal-alignment: right;
+                                    }
                                 }
                             }
                         }

@@ -12,6 +12,7 @@ mod clipboard;
 mod desktop_shell;
 mod engine;
 mod hotkeys;
+mod media;
 mod notify;
 mod video;
 #[cfg(target_os = "linux")]
@@ -133,6 +134,8 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_deafen_shortcut(SharedString::from(&cfg.voice.deafen_shortcut));
     ui.set_selected_input_device(SharedString::from(&cfg.voice.input_device));
     ui.set_selected_output_device(SharedString::from(&cfg.voice.output_device));
+    ui.set_autostart_enabled(cfg.autostart);
+    ui.set_minimize_to_tray(cfg.minimize_to_tray);
     apply_appearance_to_ui(&ui, &cfg.theme, &cfg.accent);
 
     let engine = start_engine(ui.as_weak(), cfg);
@@ -229,11 +232,55 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let eng = engine.clone();
+        ui.on_play_soundpad(move |id| eng.send(AppCommand::PlaySoundpad(id.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_set_screen_volume(move |pct| eng.send(AppCommand::SetScreenVolume(pct)));
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_set_fullscreen(move |fs| {
+            if let Some(w) = weak.upgrade() {
+                w.window().set_fullscreen(fs);
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_toggle_invisible(move || eng.send(AppCommand::ToggleInvisible));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_send_group_gif(move |url| eng.send(AppCommand::SendGroupGif(url.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_paste_group_image(move || eng.send(AppCommand::PasteGroupImage));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_search_gifs(move |q| eng.send(AppCommand::SearchGifs(q.to_string())));
+    }
+    {
+        let eng = engine.clone();
         ui.on_copy_text(move |text, label| {
             eng.send(AppCommand::CopyText {
                 text: text.to_string(),
                 label: label.to_string(),
             });
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_open_url(move |url| {
+            let u = url.to_string();
+            if let Err(err) = auth::open_in_browser(&u) {
+                eng.send(AppCommand::CopyText {
+                    text: u,
+                    label: format!("Não deu para abrir o navegador ({err}); link copiado!"),
+                });
+            }
         });
     }
     {
@@ -437,6 +484,14 @@ fn main() -> Result<(), slint::PlatformError> {
             eng.send(AppCommand::SelectOutputDevice(id.to_string()));
         });
     }
+    {
+        let eng = engine.clone();
+        ui.on_set_autostart(move |on| eng.send(AppCommand::SetAutostart(on)));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_set_minimize_to_tray(move |on| eng.send(AppCommand::SetMinimizeToTray(on)));
+    }
 
     // System tray & secondary-instance deep-link handoff (Windows)
     let tray = {
@@ -479,7 +534,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = ui.as_weak();
         ui.window().on_close_requested(move || {
             if let Some(w) = weak.upgrade() {
-                if w.get_in_room() {
+                if w.get_in_room() && w.get_minimize_to_tray() {
                     let _ = w.hide();
                     notify::send_notification(
                         "CPX Call",

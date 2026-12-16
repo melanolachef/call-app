@@ -42,11 +42,16 @@ pub fn start_google_login(
     Ok(port)
 }
 
-fn open_in_browser(url: &str) -> Result<(), String> {
+/// Opens an `http://` or `https://` URL in the user's default system browser.
+pub fn open_in_browser(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("URL inválida para abrir no navegador".to_owned());
+    }
     #[cfg(target_os = "linux")]
     {
         Command::new("xdg-open")
-            .arg(url)
+            .arg(trimmed)
             .spawn()
             .map(|_| ())
             .map_err(|e| format!("não deu para abrir o navegador (xdg-open): {e}"))
@@ -54,14 +59,14 @@ fn open_in_browser(url: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         Command::new("cmd")
-            .args(["/C", "start", "", url])
+            .args(["/C", "start", "", trimmed])
             .spawn()
             .map(|_| ())
             .map_err(|e| format!("não deu para abrir o navegador: {e}"))
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        let _ = url;
+        let _ = trimmed;
         Err("abertura automática de navegador não suportada neste sistema".to_owned())
     }
 }
