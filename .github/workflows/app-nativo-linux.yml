@@ -1,0 +1,87 @@
+# Compila o cliente 100% nativo em Rust (cpx-app, Slint — sem WebView/navegador)
+# para Linux x64 e publica como artifact baixável no GitHub Actions, seguindo o
+# mesmo padrão do workflow de Windows (app-nativo-windows.yml).
+name: App Nativo Rust (Linux)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["nativo-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-nativo-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-linux:
+    name: Compilar cpx-app (Linux x64)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Instalar dependências de build (fontconfig)
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+      - name: Compilar cpx-app (--release --locked)
+        run: cargo build -p cpx-app --release --locked
+      - name: Empacotar cpx-call-nativo-linux-x64.tar.gz
+        shell: bash
+        run: |
+          rm -rf dist-nativo-linux cpx-call-nativo-linux-x64.tar.gz
+          mkdir -p dist-nativo-linux
+          cp target/release/cpx-app dist-nativo-linux/cpx-app
+          chmod +x dist-nativo-linux/cpx-app
+          cp icons/icon.png dist-nativo-linux/icon.png
+          cat <<'EOF' > dist-nativo-linux/instalar-atalho.sh
+          #!/usr/bin/env bash
+          set -euo pipefail
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
+          cp "$DIR/icon.png" "$HOME/.local/share/icons/hicolor/256x256/apps/cpx-call.png"
+          cat <<DESKTOP > "$HOME/.local/share/applications/cpx-call.desktop"
+          [Desktop Entry]
+          Type=Application
+          Name=CPX Call
+          Comment=Voz, chat e compartilhamento de tela 100% nativo em Rust
+          Exec="$DIR/cpx-app" %u
+          Icon=cpx-call
+          Terminal=false
+          Categories=Network;AudioVideo;Chat;
+          MimeType=x-scheme-handler/cpxcall;
+          DESKTOP
+          if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "$HOME/.local/share/applications" || true
+          fi
+          echo "Atalho do CPX Call instalado no menu de aplicativos!"
+          EOF
+          chmod +x dist-nativo-linux/instalar-atalho.sh
+          cat <<'EOF' > dist-nativo-linux/LEIA-ME.txt
+          CPX Call — Cliente 100% Nativo em Rust (Linux x64)
+
+          Como usar:
+          - Extraia esta pasta e execute ./cpx-app diretamente (zero navegador embutido).
+          - Para criar o ícone no menu de aplicativos (Pop!_OS / Ubuntu / GNOME / KDE), execute ./instalar-atalho.sh.
+          - Para apontar para outro servidor, defina a variável de ambiente CPX_URL.
+
+          Créditos / Licenças:
+          - Interface construída com Slint (https://slint.dev) — Royalty-Free License 2.0.
+          - Transporte WebRTC: str0m (MIT/Apache-2.0).
+          - Codec de áudio: rusty-opus (MIT/Apache-2.0) e supressão de ruído nnnoiseless.
+          EOF
+          tar -czf cpx-call-nativo-linux-x64.tar.gz -C dist-nativo-linux .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpx-call-nativo-linux-x64
+          path: desktop/cpx-call-nativo-linux-x64.tar.gz
+          retention-days: 30
