@@ -39,6 +39,7 @@ export component HomeView inherits HorizontalLayout {
     callback leave-room;
     callback open-settings;
     callback open-login-settings;
+    callback toggle-invisible;
     callback refresh-lobby;
     callback start-google-login;
     callback accept-account-friend(int);
@@ -233,13 +234,14 @@ export component HomeView inherits HorizontalLayout {
                 nick: root.nick;
                 nick-initial: root.nick-initial;
                 subtitle: signed-in && account-username != ""
-                    ? "@" + account-username
+                    ? (invisible ? "@" + account-username + " · Invisível" : "@" + account-username)
                     : (invisible ? "Invisível" : "Online");
                 subtitle-color: invisible ? Tokens.muted : Tokens.online;
                 online-dot: !invisible;
                 show-sign-in: !signed-in;
                 open-settings => { root.open-settings(); }
                 open-login => { root.open-login-settings(); }
+                toggle-status => { root.toggle-invisible(); }
             }
         }
     }
