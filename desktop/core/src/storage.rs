@@ -88,6 +88,7 @@ impl Default for QualityPrefs {
 pub struct AppConfig {
     pub server_url: String,
     pub nick: String,
+    pub photo_data_url: String,
     pub banner_color: String,
     pub theme: String,
     pub accent: String,
@@ -113,6 +114,7 @@ impl Default for AppConfig {
         Self {
             server_url: DEFAULT_SERVER_URL.to_owned(),
             nick: String::new(),
+            photo_data_url: String::new(),
             banner_color: String::new(),
             theme: "escuro".to_owned(),
             accent: "#0A84FF".to_owned(),

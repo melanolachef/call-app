@@ -99,6 +99,10 @@ export component MainWindow inherits Window {
     // Profile & settings
     in-out property <string> nick: "Jogador";
     in-out property <string> nick-initial: "J";
+    in-out property <bool> self-has-photo: false;
+    in-out property <image> self-photo;
+    in-out property <string> banner-hex: "";
+    in-out property <color> banner-color: #0A84FF;
     in-out property <string> server-url: "https://cpx-call.fly.dev";
     in-out property <string> friend-code: "----";
     in-out property <bool> invisible: false;
@@ -256,13 +260,26 @@ export component MainWindow inherits Window {
     callback send-group-chat(string);
     callback send-group-gif(string);
     callback paste-group-image();
+    callback upload-group-image-file();
     callback search-gifs(string);
     callback create-group(string);
     callback join-invite(string);
     callback add-group-channel(string);
     callback add-group-room(string);
+    callback rename-group(string);
+    callback pick-group-icon();
+    callback clear-group-icon();
+    callback reinvite-group();
+    callback leave-group();
+    callback delete-group();
+    callback remove-group-channel(int);
+    callback remove-group-room(string);
+    callback kick-group-member(int);
     // Appearance + settings
     callback set-appearance(string, string);
+    callback pick-profile-photo();
+    callback clear-profile-photo();
+    callback set-banner-color(string);
     callback save-settings(string, string, bool, string, int, int, int, bool, bool, string, string, string);
     callback refresh-audio-devices();
     callback select-input-device(string);
@@ -355,6 +372,8 @@ export component MainWindow inherits Window {
                 new-friend-label <=> root.new-friend-label;
                 nick: root.nick;
                 nick-initial: root.nick-initial;
+                self-has-photo: root.self-has-photo;
+                self-photo: root.self-photo;
                 invisible: root.invisible;
                 signed-in: root.signed-in;
                 google-login-pending: root.google-login-pending;
@@ -410,6 +429,8 @@ export component MainWindow inherits Window {
                 voice-joined: root.voice-joined;
                 nick: root.nick;
                 nick-initial: root.nick-initial;
+                self-has-photo: root.self-has-photo;
+                self-photo: root.self-photo;
                 signed-in: root.signed-in;
                 account-username: root.account-username;
                 invisible: root.invisible;
@@ -427,10 +448,20 @@ export component MainWindow inherits Window {
                 select-group-channel(id) => { root.select-group-channel(id); }
                 add-group-channel(name) => { root.add-group-channel(name); }
                 add-group-room(name) => { root.add-group-room(name); }
+                rename-group(name) => { root.rename-group(name); }
+                pick-group-icon => { root.pick-group-icon(); }
+                clear-group-icon => { root.clear-group-icon(); }
+                reinvite-group => { root.reinvite-group(); }
+                leave-group => { root.leave-group(); }
+                delete-group => { root.delete-group(); }
+                remove-group-channel(id) => { root.remove-group-channel(id); }
+                remove-group-room(id) => { root.remove-group-room(id); }
+                kick-group-member(id) => { root.kick-group-member(id); }
                 join-room(id) => { root.join-room(id); }
                 send-group-chat(msg) => { root.send-group-chat(msg); }
                 send-group-gif(url) => { root.send-group-gif(url); }
                 paste-group-image => { root.paste-group-image(); }
+                upload-group-image-file => { root.upload-group-image-file(); }
                 search-gifs(q) => { root.search-gifs(q); }
                 open-active-room => { root.viewing-room = true; }
                 leave-room => { root.leave-room(); }
@@ -478,6 +509,8 @@ export component MainWindow inherits Window {
                 video-frame: root.video-frame;
                 nick: root.nick;
                 nick-initial: root.nick-initial;
+                self-has-photo: root.self-has-photo;
+                self-photo: root.self-photo;
                 peers: root.peers;
                 live-screens: root.live-screens;
                 chat-messages: root.chat-messages;
@@ -555,6 +588,10 @@ export component MainWindow inherits Window {
         overlay-enabled <=> root.overlay-enabled;
         overlay-corner <=> root.overlay-corner;
         nick-initial: root.nick-initial;
+        self-has-photo: root.self-has-photo;
+        self-photo: root.self-photo;
+        banner-hex: root.banner-hex;
+        banner-color: root.banner-color;
         signed-in: root.signed-in;
         google-login-pending: root.google-login-pending;
         account-username: root.account-username;
@@ -583,6 +620,9 @@ export component MainWindow inherits Window {
         apply-session-token(t) => { root.apply-session-token(t); }
         copy-text(txt, lbl) => { root.copy-text(txt, lbl); }
         set-appearance(t, a) => { root.set-appearance(t, a); }
+        pick-profile-photo => { root.pick-profile-photo(); }
+        clear-profile-photo => { root.clear-profile-photo(); }
+        set-banner-color(hex) => { root.set-banner-color(hex); }
         refresh-audio-devices => { root.refresh-audio-devices(); }
         select-input-device(id) => { root.select-input-device(id); }
         select-output-device(id) => { root.select-output-device(id); }

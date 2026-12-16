@@ -113,6 +113,8 @@ export component RoomView inherits VerticalLayout {
     in property <image> video-frame;
     in property <string> nick;
     in property <string> nick-initial;
+    in property <bool> self-has-photo;
+    in property <image> self-photo;
     in property <[PeerItem]> peers;
     in property <[LiveScreenItem]> live-screens;
     in property <[ChatItem]> chat-messages;
@@ -715,6 +717,8 @@ export component RoomView inherits VerticalLayout {
                 SelfProfileBar {
                     nick: root.nick;
                     nick-initial: root.nick-initial;
+                    has-photo: root.self-has-photo;
+                    photo: root.self-photo;
                     subtitle: voice-joined
                         ? (voice-deafened ? "Surdo" : (voice-muted ? "Mutado" : "Na voz"))
                         : "Fora da voz";

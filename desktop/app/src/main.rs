@@ -330,6 +330,10 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let eng = engine.clone();
+        ui.on_upload_group_image_file(move || eng.send(AppCommand::UploadGroupImageFile));
+    }
+    {
+        let eng = engine.clone();
         ui.on_search_gifs(move |q| eng.send(AppCommand::SearchGifs(q.to_string())));
     }
     {
@@ -458,6 +462,60 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let eng = engine.clone();
         ui.on_add_group_room(move |name| eng.send(AppCommand::AddGroupRoom(name.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_rename_group(move |name| eng.send(AppCommand::RenameGroup(name.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_pick_group_icon(move || eng.send(AppCommand::PickGroupIcon));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_clear_group_icon(move || eng.send(AppCommand::ClearGroupIcon));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_reinvite_group(move || eng.send(AppCommand::ReinviteGroup));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_leave_group(move || eng.send(AppCommand::LeaveGroup));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_delete_group(move || eng.send(AppCommand::DeleteGroup));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_remove_group_channel(move |id| {
+            eng.send(AppCommand::RemoveGroupChannel(i64::from(id)));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_remove_group_room(move |id| {
+            eng.send(AppCommand::RemoveGroupRoom(id.to_string()));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_kick_group_member(move |id| {
+            eng.send(AppCommand::KickGroupMember(i64::from(id)));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_pick_profile_photo(move || eng.send(AppCommand::PickProfilePhoto));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_clear_profile_photo(move || eng.send(AppCommand::ClearProfilePhoto));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_set_banner_color(move |hex| eng.send(AppCommand::SetBannerColor(hex.to_string())));
     }
 
     // Live appearance preview & persist

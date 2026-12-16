@@ -37,6 +37,70 @@ pub fn decode_image_bytes(bytes: &[u8], max_dim: u32) -> Option<DecodedImage> {
     })
 }
 
+/// Encodes any PNG/JPEG/WebP/GIF image into a compact square-cropped JPEG
+/// `data:image/jpeg;base64,...` URI suitable for profile avatars and group icons
+/// (guaranteed under 32 KB so it fits both room profiles and `/api/grupos/{id}/icone`).
+pub fn encode_avatar_data_url(bytes: &[u8], size: u32) -> Result<String, String> {
+    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+        return Err("imagem inválida ou grande demais (máx. 8 MB)".to_owned());
+    }
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| format!("não foi possível ler a imagem: {e}"))?;
+    let (w, h) = (img.width(), img.height());
+    let side = w.min(h).max(1);
+    let cropped = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
+    let resized = cropped
+        .resize_exact(size, size, FilterType::Triangle)
+        .to_rgb8();
+
+    for quality in [82u8, 68, 54, 40] {
+        let mut out = Vec::new();
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
+        if enc
+            .encode(resized.as_raw(), size, size, image::ExtendedColorType::Rgb8)
+            .is_ok()
+            && out.len() <= 32 * 1024
+        {
+            return Ok(format!("data:image/jpeg;base64,{}", base64_encode(&out)));
+        }
+    }
+    Err("imagem grande demais mesmo após compressão".to_owned())
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut i = 0;
+    while i < input.len() {
+        let b0 = input[i] as u32;
+        let b1 = if i + 1 < input.len() {
+            input[i + 1] as u32
+        } else {
+            0
+        };
+        let b2 = if i + 2 < input.len() {
+            input[i + 2] as u32
+        } else {
+            0
+        };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 63) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 63) as usize] as char);
+        if i + 1 < input.len() {
+            out.push(TABLE[((triple >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < input.len() {
+            out.push(TABLE[(triple & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
 /// Decodes a `data:image/...;base64,...` URI (used for group icons and peer avatars).
 pub fn decode_data_url_image(data_url: &str, max_dim: u32) -> Option<DecodedImage> {
     let rest = data_url.trim().strip_prefix("data:image/")?;

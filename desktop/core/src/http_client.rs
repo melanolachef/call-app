@@ -403,6 +403,60 @@ impl ApiClient {
         Ok(())
     }
 
+    /// `PUT /api/grupos/{id}` — renames a group (owner only).
+    pub fn rename_group(&self, group_id: i64, name: &str) -> Result<GroupSummary, String> {
+        self.put_json(&format!("/api/grupos/{group_id}"), &json!({ "nome": name }))
+    }
+
+    /// `PUT /api/grupos/{id}/icone` — updates or clears a group's icon data URL (owner only).
+    pub fn set_group_icon(
+        &self,
+        group_id: i64,
+        icon_data_url: &str,
+    ) -> Result<GroupSummary, String> {
+        self.put_json(
+            &format!("/api/grupos/{group_id}/icone"),
+            &json!({ "icone": icon_data_url }),
+        )
+    }
+
+    /// `POST /api/grupos/{id}/convite` — rotates a group's invite code (owner only).
+    pub fn reinvite_group(&self, group_id: i64) -> Result<GroupSummary, String> {
+        self.post_json(&format!("/api/grupos/{group_id}/convite"), &json!({}))
+    }
+
+    /// `POST /api/grupos/{id}/sair` — leaves a group (non-owner).
+    pub fn leave_group(&self, group_id: i64) -> Result<(), String> {
+        let _: Value = self.post_json(&format!("/api/grupos/{group_id}/sair"), &json!({}))?;
+        Ok(())
+    }
+
+    /// `DELETE /api/grupos/{id}` — deletes a group (owner only).
+    pub fn delete_group(&self, group_id: i64) -> Result<(), String> {
+        let _: Value = self.delete_json(&format!("/api/grupos/{group_id}"))?;
+        Ok(())
+    }
+
+    /// `DELETE /api/grupos/{id}/canais/{cid}` — removes a text channel (owner only).
+    pub fn remove_group_channel(
+        &self,
+        group_id: i64,
+        channel_id: i64,
+    ) -> Result<GroupSummary, String> {
+        self.delete_json(&format!("/api/grupos/{group_id}/canais/{channel_id}"))
+    }
+
+    /// `DELETE /api/grupos/{id}/salas/{rid}` — removes a voice room (owner only).
+    pub fn remove_group_room(&self, group_id: i64, room_id: &str) -> Result<GroupSummary, String> {
+        self.delete_json(&format!("/api/grupos/{group_id}/salas/{room_id}"))
+    }
+
+    /// `DELETE /api/grupos/{id}/membros/{mid}` — kicks a member from a group (owner only).
+    pub fn kick_group_member(&self, group_id: i64, member_id: i64) -> Result<(), String> {
+        let _: Value = self.delete_json(&format!("/api/grupos/{group_id}/membros/{member_id}"))?;
+        Ok(())
+    }
+
     /// `GET /api/grupos/{id}/agora` — live voice occupancy and online members.
     pub fn group_now(&self, group_id: &str) -> Result<Value, String> {
         self.get_json(&format!("/api/grupos/{group_id}/agora"))

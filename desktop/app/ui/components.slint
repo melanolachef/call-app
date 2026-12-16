@@ -346,6 +346,8 @@ export component MiniCallBar inherits Rectangle {
 export component SelfProfileBar inherits Rectangle {
     in property <string> nick;
     in property <string> nick-initial;
+    in property <bool> has-photo: false;
+    in property <image> photo;
     in property <string> subtitle;
     in property <color> subtitle-color: Tokens.online;
     in property <bool> online-dot: true;
@@ -381,6 +383,8 @@ export component SelfProfileBar inherits Rectangle {
 
                 CpxAvatar {
                     initial: nick-initial;
+                    has-photo: root.has-photo;
+                    photo: root.photo;
                     size: 34px;
                     show-dot: true;
                     online-dot: root.online-dot;

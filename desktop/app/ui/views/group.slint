@@ -10,6 +10,8 @@ export component GroupView inherits HorizontalLayout {
     in-out property <string> new-channel-name;
     in-out property <string> new-voice-room-name;
     in-out property <bool> members-open: true;
+    in-out property <bool> group-manage-open: false;
+    in-out property <string> rename-group-draft: "";
     in-out property <bool> picker-open: false;
     in-out property <int> picker-tab: 0; // 0=Emojis, 1=GIFs
     in-out property <string> gif-query: "";
@@ -26,6 +28,8 @@ export component GroupView inherits HorizontalLayout {
     in property <bool> voice-joined;
     in property <string> nick;
     in property <string> nick-initial;
+    in property <bool> self-has-photo;
+    in property <image> self-photo;
     in property <bool> signed-in;
     in property <string> account-username;
     in property <bool> invisible;
@@ -43,10 +47,20 @@ export component GroupView inherits HorizontalLayout {
     callback select-group-channel(int);
     callback add-group-channel(string);
     callback add-group-room(string);
+    callback rename-group(string);
+    callback pick-group-icon;
+    callback clear-group-icon;
+    callback reinvite-group;
+    callback leave-group;
+    callback delete-group;
+    callback remove-group-channel(int);
+    callback remove-group-room(string);
+    callback kick-group-member(int);
     callback join-room(string);
     callback send-group-chat(string);
     callback send-group-gif(string);
     callback paste-group-image;
+    callback upload-group-image-file;
     callback search-gifs(string);
     callback open-active-room;
     callback leave-room;
@@ -84,16 +98,90 @@ export component GroupView inherits HorizontalLayout {
                         overflow: elide;
                         horizontal-stretch: 1;
                     }
-                    if active-group-invite != "": CpxButton {
-                        label: "Convite";
-                        variant: "ghost";
-                        small: true;
-                        y: 13px;
-                        clicked => {
-                            root.copy-text(
-                                root.server-url + "/?convite=" + root.active-group-invite,
-                                "Link de convite do grupo copiado!",
-                            );
+                    HorizontalLayout {
+                        spacing: 4px;
+                        if active-group-invite != "": CpxButton {
+                            label: "Convite";
+                            variant: "ghost";
+                            small: true;
+                            y: 13px;
+                            clicked => {
+                                root.copy-text(
+                                    root.server-url + "/?convite=" + root.active-group-invite,
+                                    "Link de convite do grupo copiado!",
+                                );
+                            }
+                        }
+                        CpxButton {
+                            label: "⚙";
+                            variant: group-manage-open ? "default" : "ghost";
+                            small: true;
+                            y: 13px;
+                            clicked => {
+                                root.rename-group-draft = root.active-group-name;
+                                root.group-manage-open = !root.group-manage-open;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if group-manage-open: Rectangle {
+                background: Tokens.card;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+
+                    if active-group-owner: VerticalLayout {
+                        spacing: 6px;
+                        Text { text: "GERENCIAR GRUPO"; color: Tokens.faint; font-size: 10px; font-weight: 700; }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            CpxInput {
+                                placeholder: "Nome do grupo";
+                                text <=> root.rename-group-draft;
+                                horizontal-stretch: 1;
+                                accepted => { root.rename-group(root.rename-group-draft); }
+                            }
+                            CpxButton {
+                                label: "OK";
+                                variant: "default";
+                                small: true;
+                                y: 3px;
+                                clicked => { root.rename-group(root.rename-group-draft); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            CpxButton { label: "Ícone"; variant: "default"; small: true; horizontal-stretch: 1; clicked => { root.pick-group-icon(); } }
+                            CpxButton { label: "Limpar"; variant: "ghost"; small: true; clicked => { root.clear-group-icon(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            CpxButton { label: "Novo convite"; variant: "ghost"; small: true; horizontal-stretch: 1; clicked => { root.reinvite-group(); } }
+                            CpxButton {
+                                label: "Apagar";
+                                variant: "danger";
+                                small: true;
+                                clicked => {
+                                    root.group-manage-open = false;
+                                    root.delete-group();
+                                }
+                            }
+                        }
+                    }
+
+                    if !active-group-owner: VerticalLayout {
+                        spacing: 6px;
+                        Text { text: "OPÇÕES DO GRUPO"; color: Tokens.faint; font-size: 10px; font-weight: 700; }
+                        CpxButton {
+                            label: "Sair do grupo";
+                            variant: "danger";
+                            small: true;
+                            clicked => {
+                                root.group-manage-open = false;
+                                root.leave-group();
+                            }
                         }
                     }
                 }
@@ -118,21 +206,42 @@ export component GroupView inherits HorizontalLayout {
                         background: ch.id == active-channel-id ? Tokens.raised : (cht.has-hover ? Tokens.raised : transparent);
                         HorizontalLayout {
                             padding-left: 8px;
-                            padding-right: 8px;
-                            spacing: 8px;
-                            Text { text: "#"; color: Tokens.faint; font-size: 16px; vertical-alignment: center; }
-                            Text {
-                                text: ch.name;
-                                color: ch.id == active-channel-id ? Tokens.text : Tokens.muted;
-                                font-size: 14px;
-                                font-weight: ch.id == active-channel-id ? 600 : 500;
-                                vertical-alignment: center;
-                                overflow: elide;
+                            padding-right: 6px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                horizontal-stretch: 1;
+                                Text { text: "#"; color: Tokens.faint; font-size: 16px; vertical-alignment: center; }
+                                Text {
+                                    text: ch.name;
+                                    color: ch.id == active-channel-id ? Tokens.text : Tokens.muted;
+                                    font-size: 14px;
+                                    font-weight: ch.id == active-channel-id ? 600 : 500;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.select-group-channel(ch.id); }
+                                }
+                            }
+                            if active-group-owner && group-channels.length > 1: Rectangle {
+                                width: 22px;
+                                height: 22px;
+                                y: 6px;
+                                border-radius: 4px;
+                                background: rm-ch.has-hover ? Tokens.danger-bg : transparent;
+                                Text { text: "✕"; color: rm-ch.has-hover ? Tokens.danger : Tokens.faint; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+                                rm-ch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.remove-group-channel(ch.id); }
+                                }
                             }
                         }
                         cht := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.select-group-channel(ch.id); }
+                            width: 0px;
+                            height: 0px;
                         }
                     }
 
@@ -202,6 +311,18 @@ export component GroupView inherits HorizontalLayout {
                                     font-size: 12px;
                                     font-weight: 700;
                                     vertical-alignment: center;
+                                }
+                                if active-group-owner && group-rooms.length > 1: Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    y: 7px;
+                                    border-radius: 4px;
+                                    background: rm-gr.has-hover ? Tokens.danger-bg : transparent;
+                                    Text { text: "✕"; color: rm-gr.has-hover ? Tokens.danger : Tokens.faint; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+                                    rm-gr := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.remove-group-room(gr.id); }
+                                    }
                                 }
                             }
                             grt := TouchArea {
@@ -276,6 +397,8 @@ export component GroupView inherits HorizontalLayout {
             SelfProfileBar {
                 nick: root.nick;
                 nick-initial: root.nick-initial;
+                has-photo: root.self-has-photo;
+                photo: root.self-photo;
                 subtitle: signed-in && account-username != ""
                     ? (invisible ? "@" + account-username + " · Invisível" : "@" + account-username)
                     : (invisible ? "Invisível" : "Online");
@@ -692,6 +815,13 @@ export component GroupView inherits HorizontalLayout {
                     clicked => { root.paste-group-image(); }
                 }
                 CpxButton {
+                    label: "📎";
+                    variant: "ghost";
+                    small: true;
+                    y: 3px;
+                    clicked => { root.upload-group-image-file(); }
+                }
+                CpxButton {
                     label: "😀 GIF";
                     variant: picker-open ? "default" : "ghost";
                     small: true;
@@ -787,8 +917,20 @@ export component GroupView inherits HorizontalLayout {
                                         overflow: elide;
                                     }
                                 }
+                                if active-group-owner && !mem.is-owner: Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    y: 11px;
+                                    border-radius: 4px;
+                                    background: km-on.has-hover ? Tokens.danger-bg : transparent;
+                                    Text { text: "✕"; color: km-on.has-hover ? Tokens.danger : Tokens.faint; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+                                    km-on := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.kick-group-member(mem.id); }
+                                    }
+                                }
                             }
-                            mem-on := TouchArea {}
+                            mem-on := TouchArea { width: 0px; height: 0px; }
                         }
                     }
                 }
@@ -845,8 +987,20 @@ export component GroupView inherits HorizontalLayout {
                                         overflow: elide;
                                     }
                                 }
+                                if active-group-owner && !mem.is-owner: Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    y: 9px;
+                                    border-radius: 4px;
+                                    background: km-off.has-hover ? Tokens.danger-bg : transparent;
+                                    Text { text: "✕"; color: km-off.has-hover ? Tokens.danger : Tokens.faint; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+                                    km-off := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.kick-group-member(mem.id); }
+                                    }
+                                }
                             }
-                            mem-off := TouchArea {}
+                            mem-off := TouchArea { width: 0px; height: 0px; }
                         }
                     }
                 }

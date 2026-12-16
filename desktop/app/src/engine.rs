@@ -33,15 +33,15 @@ use crate::capture::{
 use crate::clipboard::{copy_to_clipboard, read_clipboard_image_png};
 use crate::hotkeys::{CaptureTarget, HotkeyConfig, HotkeyEvent, HotkeyService};
 use crate::media::{
-    decode_data_url_image, decode_image_bytes, extract_first_url, format_day_label,
-    format_time_hhmm, local_day_number, normalize_unix_secs, prepare_image_for_upload,
-    synth_soundpad_clip, DecodedImage,
+    decode_data_url_image, decode_image_bytes, encode_avatar_data_url, extract_first_url,
+    format_day_label, format_time_hhmm, local_day_number, normalize_unix_secs,
+    prepare_image_for_upload, synth_soundpad_clip, DecodedImage,
 };
 use crate::notify::send_notification;
 use crate::overlay::{OverlayCorner, OverlayPerson, OverlayService, OverlayState};
 use crate::soundpad::{
-    import_wav_file, load_saved_sound_samples, pick_wav_file_dialog, remove_saved_sound_file,
-    SOUND_MAX_COUNT,
+    import_wav_file, load_saved_sound_samples, pick_image_file_dialog, pick_wav_file_dialog,
+    remove_saved_sound_file, SOUND_MAX_COUNT,
 };
 use crate::video::{render_status_frame, PortableH264Encoder, RgbFrame, VideoDecoder};
 use crate::{
@@ -121,6 +121,7 @@ pub enum AppCommand {
     ToggleInvisible,
     SendGroupGif(String),
     PasteGroupImage,
+    UploadGroupImageFile,
     SearchGifs(String),
     CopyText {
         text: String,
@@ -147,6 +148,18 @@ pub enum AppCommand {
     JoinInvite(String),
     AddGroupChannel(String),
     AddGroupRoom(String),
+    RenameGroup(String),
+    PickGroupIcon,
+    ClearGroupIcon,
+    ReinviteGroup,
+    LeaveGroup,
+    DeleteGroup,
+    RemoveGroupChannel(i64),
+    RemoveGroupRoom(String),
+    KickGroupMember(i64),
+    PickProfilePhoto,
+    ClearProfilePhoto,
+    SetBannerColor(String),
     SetAppearance {
         theme: String,
         accent: String,
@@ -541,6 +554,7 @@ fn run_engine(
     refresh_lobby_and_groups(&ui, &mut state);
     refresh_audio_devices_ui(&ui, &state.config);
     push_custom_sounds_ui(&ui, &state.config, &hotkeys);
+    push_self_profile_ui(&ui, &state.config);
 
     loop {
         while let Ok(cmd) = rx.try_recv() {
@@ -1151,6 +1165,255 @@ fn handle_command(
                         &format!("Erro ao criar sala: {e}"),
                     ),
                 }
+            }
+        }
+        AppCommand::RenameGroup(name) => {
+            let clean = name.trim();
+            if let (Some(gid), false) = (state.active_group_id, clean.is_empty()) {
+                let api = api_client(&state.config);
+                match api.rename_group(gid, clean) {
+                    Ok(updated) => {
+                        if let Some(slot) = state.groups.iter_mut().find(|g| g.id == gid) {
+                            *slot = updated;
+                        }
+                        refresh_lobby_and_groups(ui, state);
+                        refresh_active_group_ui(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Grupo renomeado!");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao renomear grupo: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::PickGroupIcon => {
+            if let Some(gid) = state.active_group_id {
+                if let Some(path) = pick_image_file_dialog("Escolher ícone do grupo") {
+                    match std::fs::read(&path)
+                        .map_err(|e| format!("erro lendo arquivo: {e}"))
+                        .and_then(|bytes| encode_avatar_data_url(&bytes, 128))
+                    {
+                        Ok(data_url) => {
+                            let api = api_client(&state.config);
+                            match api.set_group_icon(gid, &data_url) {
+                                Ok(updated) => {
+                                    if let Some(slot) =
+                                        state.groups.iter_mut().find(|g| g.id == gid)
+                                    {
+                                        *slot = updated;
+                                    }
+                                    refresh_lobby_and_groups(ui, state);
+                                    refresh_active_group_ui(ui, state);
+                                    show_toast(
+                                        ui,
+                                        &mut state.toast_expires,
+                                        "Ícone do grupo atualizado!",
+                                    );
+                                }
+                                Err(e) => show_toast(
+                                    ui,
+                                    &mut state.toast_expires,
+                                    &format!("Erro ao salvar ícone: {e}"),
+                                ),
+                            }
+                        }
+                        Err(e) => show_toast(ui, &mut state.toast_expires, &e),
+                    }
+                }
+            }
+        }
+        AppCommand::ClearGroupIcon => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.set_group_icon(gid, "") {
+                    Ok(updated) => {
+                        if let Some(slot) = state.groups.iter_mut().find(|g| g.id == gid) {
+                            *slot = updated;
+                        }
+                        refresh_lobby_and_groups(ui, state);
+                        refresh_active_group_ui(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Ícone removido.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao remover ícone: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::ReinviteGroup => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.reinvite_group(gid) {
+                    Ok(updated) => {
+                        let link = format!(
+                            "{}/?convite={}",
+                            state.config.server_url.trim_end_matches('/'),
+                            updated.convite
+                        );
+                        let _ = copy_to_clipboard(&link);
+                        if let Some(slot) = state.groups.iter_mut().find(|g| g.id == gid) {
+                            *slot = updated;
+                        }
+                        refresh_active_group_ui(ui, state);
+                        show_toast(
+                            ui,
+                            &mut state.toast_expires,
+                            "Novo link de convite gerado e copiado!",
+                        );
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao renovar convite: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::LeaveGroup => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.leave_group(gid) {
+                    Ok(()) => {
+                        state.active_group_id = None;
+                        state.active_channel_id = None;
+                        let ui_c = ui.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = ui_c.upgrade() {
+                                w.set_active_group_id(-1);
+                            }
+                        });
+                        refresh_lobby_and_groups(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Você saiu do grupo.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Não deu para sair do grupo: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::DeleteGroup => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.delete_group(gid) {
+                    Ok(()) => {
+                        state.active_group_id = None;
+                        state.active_channel_id = None;
+                        let ui_c = ui.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = ui_c.upgrade() {
+                                w.set_active_group_id(-1);
+                            }
+                        });
+                        refresh_lobby_and_groups(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Grupo apagado.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Não deu para apagar o grupo: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::RemoveGroupChannel(cid) => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.remove_group_channel(gid, cid) {
+                    Ok(updated) => {
+                        if state.active_channel_id == Some(cid) {
+                            state.active_channel_id = updated.canais.first().map(|c| c.id);
+                        }
+                        if let Some(slot) = state.groups.iter_mut().find(|g| g.id == gid) {
+                            *slot = updated;
+                        }
+                        refresh_active_group_ui(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Canal removido.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao remover canal: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::RemoveGroupRoom(rid) => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.remove_group_room(gid, &rid) {
+                    Ok(updated) => {
+                        if let Some(slot) = state.groups.iter_mut().find(|g| g.id == gid) {
+                            *slot = updated;
+                        }
+                        refresh_active_group_ui(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Sala de voz removida.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao remover sala: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::KickGroupMember(mid) => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.kick_group_member(gid, mid) {
+                    Ok(()) => {
+                        refresh_active_group_ui(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Membro removido do grupo.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao remover membro: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::PickProfilePhoto => {
+            if let Some(path) = pick_image_file_dialog("Escolher foto de perfil") {
+                match std::fs::read(&path)
+                    .map_err(|e| format!("erro lendo imagem: {e}"))
+                    .and_then(|bytes| encode_avatar_data_url(&bytes, 160))
+                {
+                    Ok(data_url) => {
+                        state.config.photo_data_url = data_url;
+                        let _ = state.config.save(&default_config_path());
+                        push_self_profile_ui(ui, &state.config);
+                        if let Some(r) = state.room.as_ref() {
+                            r.client.update_profile(profile_from(&state.config));
+                            push_room_ui(ui, &state.config, &state.overlay, r);
+                        }
+                        show_toast(ui, &mut state.toast_expires, "Foto de perfil atualizada!");
+                    }
+                    Err(e) => show_toast(ui, &mut state.toast_expires, &e),
+                }
+            }
+        }
+        AppCommand::ClearProfilePhoto => {
+            state.config.photo_data_url.clear();
+            let _ = state.config.save(&default_config_path());
+            push_self_profile_ui(ui, &state.config);
+            if let Some(r) = state.room.as_ref() {
+                r.client.update_profile(profile_from(&state.config));
+                push_room_ui(ui, &state.config, &state.overlay, r);
+            }
+            show_toast(ui, &mut state.toast_expires, "Foto de perfil removida.");
+        }
+        AppCommand::SetBannerColor(hex) => {
+            state.config.banner_color = hex;
+            let _ = state.config.save(&default_config_path());
+            push_self_profile_ui(ui, &state.config);
+            if let Some(r) = state.room.as_ref() {
+                r.client.update_profile(profile_from(&state.config));
             }
         }
         AppCommand::JoinRoom(raw) => {
@@ -1786,6 +2049,46 @@ fn handle_command(
                         &mut state.toast_expires,
                         &format!("Erro ao enviar imagem: {e}"),
                     ),
+                }
+            }
+        }
+        AppCommand::UploadGroupImageFile => {
+            if let Some(gid) = state.active_group_id {
+                if let Some(path) = pick_image_file_dialog("Enviar imagem no chat do grupo") {
+                    match std::fs::read(&path) {
+                        Ok(raw) => {
+                            if let Some((payload, mime)) = prepare_image_for_upload(&raw) {
+                                let api = api_client(&state.config);
+                                match api.upload_group_image(
+                                    gid,
+                                    state.active_channel_id,
+                                    &payload,
+                                    mime,
+                                ) {
+                                    Ok(_) => {
+                                        refresh_active_group_ui(ui, state);
+                                        show_toast(ui, &mut state.toast_expires, "Imagem enviada!");
+                                    }
+                                    Err(e) => show_toast(
+                                        ui,
+                                        &mut state.toast_expires,
+                                        &format!("Erro ao enviar imagem: {e}"),
+                                    ),
+                                }
+                            } else {
+                                show_toast(
+                                    ui,
+                                    &mut state.toast_expires,
+                                    "Formato de imagem não suportado ou arquivo grande demais.",
+                                );
+                            }
+                        }
+                        Err(e) => show_toast(
+                            ui,
+                            &mut state.toast_expires,
+                            &format!("Erro ao ler arquivo: {e}"),
+                        ),
+                    }
                 }
             }
         }
@@ -3329,11 +3632,16 @@ fn sync_overlay(overlay: &OverlayService, config: &AppConfig, room: Option<&Acti
     };
     let mut people = Vec::new();
     if room.voice_joined {
+        let self_photo = if !config.photo_data_url.is_empty() {
+            decode_data_url_image(&config.photo_data_url, 180).map(Arc::new)
+        } else {
+            None
+        };
         people.push(OverlayPerson {
             name: display_nick(config),
             speaking: room.local_speaking,
             muted: room.voice_muted || room.voice_deafened,
-            photo: None,
+            photo: self_photo,
         });
     }
     for p in room.peers.values() {
@@ -3393,12 +3701,17 @@ fn push_room_ui_with_cache(
     let self_initial = first_char(&self_name);
     let sharing_self = room.local_share.is_some();
 
+    let self_photo = if !config.photo_data_url.is_empty() {
+        decode_data_url_image(&config.photo_data_url, 96)
+    } else {
+        None
+    };
     let mut raw_peers = Vec::with_capacity(room.peers.len() + 1);
     raw_peers.push(RawPeerItem {
         id: room.my_id.unwrap_or(0) as i32,
         name: self_name,
         initial: self_initial,
-        photo: None,
+        photo: self_photo,
         status: if sharing_self {
             "compartilhando"
         } else if room.voice_joined {
@@ -4434,10 +4747,54 @@ fn show_toast(ui: &Weak<MainWindow>, toast_expires: &mut Option<Instant>, messag
     });
 }
 
+fn push_self_profile_ui(ui: &Weak<MainWindow>, config: &AppConfig) {
+    let decoded = if !config.photo_data_url.is_empty() {
+        decode_data_url_image(&config.photo_data_url, 160)
+    } else {
+        None
+    };
+    let banner_hex = config.banner_color.clone();
+    let banner_rgb = parse_hex_rgb(&banner_hex);
+    let ui_c = ui.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(w) = ui_c.upgrade() {
+            match decoded {
+                Some(img) => {
+                    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                        &img.rgba, img.width, img.height,
+                    );
+                    w.set_self_has_photo(true);
+                    w.set_self_photo(Image::from_rgba8(buf));
+                }
+                None => {
+                    w.set_self_has_photo(false);
+                    w.set_self_photo(Image::default());
+                }
+            }
+            w.set_banner_hex(SharedString::from(banner_hex));
+            if let Some((r, g, b)) = banner_rgb {
+                w.set_banner_color(slint::Color::from_rgb_u8(r, g, b));
+            }
+        }
+    });
+}
+
+fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() != 6 {
+        return None;
+    }
+    Some((
+        u8::from_str_radix(&clean[0..2], 16).ok()?,
+        u8::from_str_radix(&clean[2..4], 16).ok()?,
+        u8::from_str_radix(&clean[4..6], 16).ok()?,
+    ))
+}
+
 fn profile_from(config: &AppConfig) -> PeerProfile {
     PeerProfile {
         nick: display_nick(config),
-        photo: String::new(),
+        photo: config.photo_data_url.clone(),
         hw_h264: true,
         banner: config.banner_color.clone(),
     }

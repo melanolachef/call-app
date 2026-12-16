@@ -29,6 +29,10 @@ export component SettingsView inherits Rectangle {
     in-out property <string> overlay-corner;
 
     in property <string> nick-initial;
+    in property <bool> self-has-photo;
+    in property <image> self-photo;
+    in property <string> banner-hex;
+    in property <color> banner-color;
     in property <bool> signed-in;
     in property <bool> google-login-pending;
     in property <string> account-username;
@@ -52,6 +56,9 @@ export component SettingsView inherits Rectangle {
     callback apply-session-token(string);
     callback copy-text(string, string);
     callback set-appearance(string, string);
+    callback pick-profile-photo;
+    callback clear-profile-photo;
+    callback set-banner-color(string);
     callback refresh-audio-devices;
     callback select-input-device(string);
     callback select-output-device(string);
@@ -267,7 +274,9 @@ export component SettingsView inherits Rectangle {
                                 y: 0;
                                 width: 100%;
                                 height: 76px;
-                                background: @linear-gradient(135deg, Tokens.accent 0%, Tokens.raised 100%);
+                                background: banner-hex != ""
+                                    ? @linear-gradient(135deg, banner-color 0%, Tokens.raised 100%)
+                                    : @linear-gradient(135deg, Tokens.accent 0%, Tokens.raised 100%);
                             }
 
                             Rectangle {
@@ -279,7 +288,14 @@ export component SettingsView inherits Rectangle {
                                 border-width: 4px;
                                 border-color: Tokens.card;
                                 background: @linear-gradient(180deg, #A5A8AE 0%, #7B7F87 100%);
-                                Text {
+                                clip: true;
+                                if self-has-photo: Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: root.self-photo;
+                                    image-fit: cover;
+                                }
+                                if !self-has-photo: Text {
                                     text: nick-initial;
                                     color: #FFFFFF;
                                     font-size: 26px;
@@ -389,6 +405,68 @@ export component SettingsView inherits Rectangle {
                                         root.apply-session-token(root.manual-token-draft);
                                         root.manual-token-draft = "";
                                     }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Foto de perfil"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Aparece no seu cartão na sala, na barra de perfil e no overlay no jogo."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CpxButton { label: "Escolher foto"; variant: "default"; small: true; y: 3px; clicked => { root.pick-profile-photo(); } }
+                                if self-has-photo: CpxButton { label: "Remover"; variant: "ghost"; small: true; y: 3px; clicked => { root.clear-profile-photo(); } }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Cor do banner do perfil"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Faixa colorida no topo do seu cartão de perfil."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                AccentSwatch { swatch-color: #0A84FF; selected: banner-hex == "#0A84FF"; clicked => { root.set-banner-color("#0A84FF"); } }
+                                AccentSwatch { swatch-color: #7C5CFF; selected: banner-hex == "#7C5CFF"; clicked => { root.set-banner-color("#7C5CFF"); } }
+                                AccentSwatch { swatch-color: #30D158; selected: banner-hex == "#30D158"; clicked => { root.set-banner-color("#30D158"); } }
+                                AccentSwatch { swatch-color: #FF9F0A; selected: banner-hex == "#FF9F0A"; clicked => { root.set-banner-color("#FF9F0A"); } }
+                                AccentSwatch { swatch-color: #FF375F; selected: banner-hex == "#FF375F"; clicked => { root.set-banner-color("#FF375F"); } }
+                                AccentSwatch { swatch-color: #32ADE6; selected: banner-hex == "#32ADE6"; clicked => { root.set-banner-color("#32ADE6"); } }
+                            }
+                        }
+
+                        if signed-in && account-username != "": VerticalLayout {
+                            Rectangle { height: 1px; background: Tokens.line; }
+                            HorizontalLayout {
+                                padding-top: 16px;
+                                padding-bottom: 16px;
+                                spacing: 24px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    Text { text: "Seu link de amizade"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                    Text { text: server-url + "/?u=" + account-username; color: Tokens.muted; font-size: 12px; font-family: "JetBrains Mono"; }
+                                }
+                                CpxButton {
+                                    label: "Copiar link";
+                                    variant: "default";
+                                    small: true;
+                                    y: 3px;
+                                    clicked => { root.copy-text(root.server-url + "/?u=" + root.account-username, "Link de amizade copiado!"); }
                                 }
                             }
                         }
