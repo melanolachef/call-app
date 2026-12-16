@@ -18,5 +18,5 @@ pub use protocol::{
 pub use room::{RoomClient, RoomEvent, RoomJoinParams};
 pub use storage::{
     default_config_path, format_friend_code, friend_code, generate_room_id, normalize_friend_code,
-    AppConfig, QualityPrefs, SavedFriend, SavedRoom, VoicePrefs, DEFAULT_SERVER_URL,
+    AppConfig, QualityPrefs, SavedFriend, SavedRoom, SavedSound, VoicePrefs, DEFAULT_SERVER_URL,
 };

@@ -2,7 +2,7 @@
 //! per-peer jitter buffers, Opus decoding with PLC, mixing and playback.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use crate::codec::{OpusStereoDecoder, OpusVoiceDecoder, OpusVoiceEncoder};
 use crate::io::{open_input_device, open_output_device};
 use crate::jitter::{JitterBuffer, PlayoutAction, FRAME_RTP_TICKS, FRAME_SAMPLES};
-use crate::mixer::{AudioMixer, SoundpadMixer, Vad};
+use crate::mixer::{frame_rms, AudioMixer, SoundpadMixer, Vad};
 use crate::noise::{NoiseMode, VoiceProcessor};
 
 /// Events emitted by [`VoiceEngine`] to the WebRTC mesh and UI.
@@ -50,6 +50,7 @@ enum PlaybackCmd {
     SetScreenVolume(f32),
     SetDeafened(bool),
     PlaySound(Vec<f32>, f32),
+    StopSound,
     Stop,
 }
 
@@ -59,6 +60,7 @@ enum CaptureCmd {
     SetPttPressed(bool),
     SetNoiseMode(NoiseMode),
     PlaySound(Vec<f32>, f32),
+    StopSound,
     Stop,
 }
 
@@ -74,6 +76,7 @@ pub struct VoiceEngine {
     cap_tx: Sender<CaptureCmd>,
     play_tx: Sender<PlaybackCmd>,
     running: Arc<AtomicBool>,
+    input_level_pct: Arc<AtomicU8>,
     cap_thread: Option<JoinHandle<()>>,
     play_thread: Option<JoinHandle<()>>,
 }
@@ -96,6 +99,7 @@ impl VoiceEngine {
     ) -> Result<Self, String> {
         let on_event = Arc::new(on_event);
         let running = Arc::new(AtomicBool::new(true));
+        let input_level_pct = Arc::new(AtomicU8::new(0));
         let (cap_tx, cap_rx) = mpsc::channel();
         let (play_tx, play_rx) = mpsc::channel();
         let in_dev = input_device.map(str::to_owned);
@@ -104,9 +108,10 @@ impl VoiceEngine {
         let cap_thread = {
             let cb = on_event.clone();
             let flag = running.clone();
+            let lvl = input_level_pct.clone();
             std::thread::Builder::new()
                 .name("cpx-voice-in".to_owned())
-                .spawn(move || run_capture(noise_mode, in_dev, cap_rx, flag, cb))
+                .spawn(move || run_capture(noise_mode, in_dev, cap_rx, flag, lvl, cb))
                 .map_err(|e| format!("thread de captura de voz: {e}"))?
         };
         let play_thread = {
@@ -122,6 +127,7 @@ impl VoiceEngine {
             cap_tx,
             play_tx,
             running,
+            input_level_pct,
             cap_thread: Some(cap_thread),
             play_thread: Some(play_thread),
         })
@@ -199,6 +205,17 @@ impl VoiceEngine {
         let _ = self.play_tx.send(PlaybackCmd::PlaySound(samples, gain));
     }
 
+    /// Stops any soundpad clip currently playing in voice and local monitor.
+    pub fn stop_soundpad(&self) {
+        let _ = self.cap_tx.send(CaptureCmd::StopSound);
+        let _ = self.play_tx.send(PlaybackCmd::StopSound);
+    }
+
+    /// Live microphone RMS level (0..=100) for the Settings VU meter.
+    pub fn input_level_pct(&self) -> u8 {
+        self.input_level_pct.load(Ordering::Relaxed)
+    }
+
     pub fn stop(mut self) {
         self.finish();
     }
@@ -227,6 +244,7 @@ fn run_capture(
     input_device: Option<String>,
     rx: Receiver<CaptureCmd>,
     running: Arc<AtomicBool>,
+    input_level_pct: Arc<AtomicU8>,
     on_event: Arc<dyn Fn(VoiceEvent) + Send + Sync>,
 ) {
     let Ok(mut input) = open_input_device(input_device.as_deref()) else {
@@ -255,6 +273,7 @@ fn run_capture(
                 CaptureCmd::SetPttPressed(p) => ptt_pressed = p,
                 CaptureCmd::SetNoiseMode(mode) => processor.set_mode(mode),
                 CaptureCmd::PlaySound(s, g) => soundpad.play(s, g),
+                CaptureCmd::StopSound => soundpad.stop_all(),
                 CaptureCmd::Stop => return,
             }
         }
@@ -271,6 +290,17 @@ fn run_capture(
         } else {
             pcm.fill(0.0);
         }
+
+        // Report perceptual mic level (0..=100) before injecting soundpad.
+        let rms = if open { frame_rms(&pcm) } else { 0.0 };
+        let pct = ((rms * 6.5).sqrt().clamp(0.0, 1.0) * 100.0).round() as u8;
+        let prev = input_level_pct.load(Ordering::Relaxed);
+        let smoothed = if pct >= prev {
+            pct
+        } else {
+            prev.saturating_sub(6).max(pct)
+        };
+        input_level_pct.store(smoothed, Ordering::Relaxed);
 
         // Inject soundpad post-noise-suppression so music/SFX aren't filtered out.
         let sp_active = soundpad.is_playing();
@@ -374,6 +404,7 @@ fn run_playback(
                 PlaybackCmd::SetScreenVolume(v) => mixer.set_screen_volume(v),
                 PlaybackCmd::SetDeafened(d) => mixer.set_deafened(d),
                 PlaybackCmd::PlaySound(s, g) => soundpad.play(s, g),
+                PlaybackCmd::StopSound => soundpad.stop_all(),
                 PlaybackCmd::Stop => return,
             }
         }

@@ -15,6 +15,8 @@ export component HomeView inherits HorizontalLayout {
 
     in property <string> nick;
     in property <string> nick-initial;
+    in property <bool> self-has-photo;
+    in property <image> self-photo;
     in property <bool> invisible;
     in property <bool> signed-in;
     in property <bool> google-login-pending;
@@ -233,6 +235,8 @@ export component HomeView inherits HorizontalLayout {
             SelfProfileBar {
                 nick: root.nick;
                 nick-initial: root.nick-initial;
+                has-photo: root.self-has-photo;
+                photo: root.self-photo;
                 subtitle: signed-in && account-username != ""
                     ? (invisible ? "@" + account-username + " · Invisível" : "@" + account-username)
                     : (invisible ? "Invisível" : "Online");

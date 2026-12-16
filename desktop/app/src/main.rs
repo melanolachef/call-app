@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod auth;
+mod camera;
 mod capture;
 mod clipboard;
 mod desktop_shell;
@@ -14,6 +15,8 @@ mod engine;
 mod hotkeys;
 mod media;
 mod notify;
+mod overlay;
+mod soundpad;
 mod video;
 #[cfg(target_os = "linux")]
 mod wayland_portal;
@@ -136,6 +139,11 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_selected_output_device(SharedString::from(&cfg.voice.output_device));
     ui.set_autostart_enabled(cfg.autostart);
     ui.set_minimize_to_tray(cfg.minimize_to_tray);
+    ui.set_notifications_enabled(cfg.notifications_enabled);
+    ui.set_overlay_enabled(cfg.overlay_enabled);
+    ui.set_overlay_corner(SharedString::from(
+        overlay::OverlayCorner::parse(&cfg.overlay_corner).as_str(),
+    ));
     apply_appearance_to_ui(&ui, &cfg.theme, &cfg.accent);
 
     let engine = start_engine(ui.as_weak(), cfg);
@@ -178,6 +186,10 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let eng = engine.clone();
+        ui.on_toggle_camera(move || eng.send(AppCommand::ToggleCamera));
+    }
+    {
+        let eng = engine.clone();
         ui.on_open_share_picker(move || eng.send(AppCommand::OpenSharePicker));
     }
     {
@@ -194,6 +206,19 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let eng = engine.clone();
         ui.on_stop_share(move || eng.send(AppCommand::StopShare));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_toggle_share_audio_mute(move || eng.send(AppCommand::ToggleShareAudioMute));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_change_share_quality(move |h, fps| {
+            eng.send(AppCommand::ChangeShareQuality {
+                height: h.clamp(480, 1440) as u32,
+                fps: fps.clamp(15, 60) as u32,
+            });
+        });
     }
     {
         let eng = engine.clone();
@@ -228,11 +253,61 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let eng = engine.clone();
+        ui.on_toggle_room_lock(move || eng.send(AppCommand::ToggleRoomLock));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_kick_peer(move |peer_id| {
+            if peer_id >= 0 {
+                eng.send(AppCommand::KickPeer(peer_id as u64));
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_submit_report_email(move |peer_id, reason, note| {
+            if peer_id >= 0 {
+                eng.send(AppCommand::SubmitReportEmail {
+                    peer_id: peer_id as u64,
+                    reason: reason.to_string(),
+                    note: note.to_string(),
+                });
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_copy_report_text(move |peer_id, reason, note| {
+            if peer_id >= 0 {
+                eng.send(AppCommand::CopyReportText {
+                    peer_id: peer_id as u64,
+                    reason: reason.to_string(),
+                    note: note.to_string(),
+                });
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
         ui.on_send_reaction(move |emoji| eng.send(AppCommand::SendReaction(emoji.to_string())));
     }
     {
         let eng = engine.clone();
         ui.on_play_soundpad(move |id| eng.send(AppCommand::PlaySoundpad(id.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_stop_soundpad(move || eng.send(AppCommand::StopSoundpad));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_add_custom_sound(move || eng.send(AppCommand::AddCustomSound));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_delete_custom_sound(move |id| {
+            eng.send(AppCommand::DeleteCustomSound(id.to_string()));
+        });
     }
     {
         let eng = engine.clone();
@@ -257,6 +332,10 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let eng = engine.clone();
         ui.on_paste_group_image(move || eng.send(AppCommand::PasteGroupImage));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_upload_group_image_file(move || eng.send(AppCommand::UploadGroupImageFile));
     }
     {
         let eng = engine.clone();
@@ -389,6 +468,60 @@ fn main() -> Result<(), slint::PlatformError> {
         let eng = engine.clone();
         ui.on_add_group_room(move |name| eng.send(AppCommand::AddGroupRoom(name.to_string())));
     }
+    {
+        let eng = engine.clone();
+        ui.on_rename_group(move |name| eng.send(AppCommand::RenameGroup(name.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_pick_group_icon(move || eng.send(AppCommand::PickGroupIcon));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_clear_group_icon(move || eng.send(AppCommand::ClearGroupIcon));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_reinvite_group(move || eng.send(AppCommand::ReinviteGroup));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_leave_group(move || eng.send(AppCommand::LeaveGroup));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_delete_group(move || eng.send(AppCommand::DeleteGroup));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_remove_group_channel(move |id| {
+            eng.send(AppCommand::RemoveGroupChannel(i64::from(id)));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_remove_group_room(move |id| {
+            eng.send(AppCommand::RemoveGroupRoom(id.to_string()));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_kick_group_member(move |id| {
+            eng.send(AppCommand::KickGroupMember(i64::from(id)));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_pick_profile_photo(move || eng.send(AppCommand::PickProfilePhoto));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_clear_profile_photo(move || eng.send(AppCommand::ClearProfilePhoto));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_set_banner_color(move |hex| eng.send(AppCommand::SetBannerColor(hex.to_string())));
+    }
 
     // Live appearance preview & persist
     {
@@ -492,6 +625,34 @@ fn main() -> Result<(), slint::PlatformError> {
         let eng = engine.clone();
         ui.on_set_minimize_to_tray(move |on| eng.send(AppCommand::SetMinimizeToTray(on)));
     }
+    {
+        let eng = engine.clone();
+        ui.on_set_notifications_enabled(move |on| {
+            eng.send(AppCommand::SetNotificationsEnabled(on));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_set_overlay_enabled(move |on| eng.send(AppCommand::SetOverlayEnabled(on)));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_set_overlay_corner(move |c| eng.send(AppCommand::SetOverlayCorner(c.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_begin_hotkey_capture(move |target| {
+            eng.send(AppCommand::BeginHotkeyCapture(target.to_string()));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_cancel_hotkey_capture(move || eng.send(AppCommand::CancelHotkeyCapture));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_reset_default_shortcuts(move || eng.send(AppCommand::ResetDefaultShortcuts));
+    }
 
     // System tray & secondary-instance deep-link handoff (Windows)
     let tray = {
@@ -527,19 +688,21 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     tray.set_tooltip("CPX Call");
 
-    // On Windows, closing the window while inside a call minimizes to the
-    // system tray instead of dropping the voice session (Discord-style).
+    // On Windows, closing the window keeps the app running in the system tray
+    // when `minimize_to_tray` is enabled (matching the Tauri Windows app).
     #[cfg(windows)]
     {
         let weak = ui.as_weak();
         ui.window().on_close_requested(move || {
             if let Some(w) = weak.upgrade() {
-                if w.get_in_room() && w.get_minimize_to_tray() {
+                if w.get_minimize_to_tray() {
                     let _ = w.hide();
-                    notify::send_notification(
-                        "CPX Call",
-                        "O app continua na bandeja do sistema enquanto você está em call.",
-                    );
+                    if w.get_in_room() && w.get_notifications_enabled() {
+                        notify::send_notification(
+                            "CPX Call",
+                            "O app continua na bandeja do sistema enquanto você está em call.",
+                        );
+                    }
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
             }
@@ -548,17 +711,31 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // Optional CLI deep link (`cpxcall://...`) or direct room ID (`cpx-app <room-id>`)
+    let start_hidden = desktop_shell::launched_hidden() && cli_deep_link.is_none();
     if let Some(target) = cli_deep_link {
         engine.send(AppCommand::JoinInvite(target));
-    } else if let Some(room_arg) = std::env::args().nth(1) {
+    } else if let Some(room_arg) = std::env::args()
+        .skip(1)
+        .find(|arg| arg != desktop_shell::HIDDEN_FLAG && !arg.starts_with('-'))
+    {
         engine.send(AppCommand::JoinRoom(room_arg));
     }
 
-    ui.show()?;
-    desktop_shell::apply_dark_titlebar();
-    slint::Timer::single_shot(std::time::Duration::from_millis(120), || {
-        desktop_shell::apply_dark_titlebar();
-    });
+    #[cfg(windows)]
+    {
+        if !start_hidden {
+            ui.show()?;
+            desktop_shell::apply_dark_titlebar();
+            slint::Timer::single_shot(std::time::Duration::from_millis(120), || {
+                desktop_shell::apply_dark_titlebar();
+            });
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = start_hidden;
+        ui.show()?;
+    }
 
     let result = ui.run();
     engine.send(AppCommand::Shutdown);

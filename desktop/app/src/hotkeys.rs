@@ -56,6 +56,16 @@ pub enum KeyCode {
     Digit7,
     Digit8,
     Digit9,
+    Numpad0,
+    Numpad1,
+    Numpad2,
+    Numpad3,
+    Numpad4,
+    Numpad5,
+    Numpad6,
+    Numpad7,
+    Numpad8,
+    Numpad9,
     F1,
     F2,
     F3,
@@ -83,6 +93,7 @@ pub enum KeyCode {
     Space,
     Tab,
     CapsLock,
+    Escape,
     Backquote,
     ControlLeft,
     ControlRight,
@@ -177,6 +188,16 @@ impl KeyCode {
             "digit7" => Some(Self::Digit7),
             "digit8" => Some(Self::Digit8),
             "digit9" => Some(Self::Digit9),
+            "numpad0" => Some(Self::Numpad0),
+            "numpad1" => Some(Self::Numpad1),
+            "numpad2" => Some(Self::Numpad2),
+            "numpad3" => Some(Self::Numpad3),
+            "numpad4" => Some(Self::Numpad4),
+            "numpad5" => Some(Self::Numpad5),
+            "numpad6" => Some(Self::Numpad6),
+            "numpad7" => Some(Self::Numpad7),
+            "numpad8" => Some(Self::Numpad8),
+            "numpad9" => Some(Self::Numpad9),
             "f1" => Some(Self::F1),
             "f2" => Some(Self::F2),
             "f3" => Some(Self::F3),
@@ -204,6 +225,7 @@ impl KeyCode {
             "space" => Some(Self::Space),
             "tab" => Some(Self::Tab),
             "capslock" => Some(Self::CapsLock),
+            "escape" | "esc" => Some(Self::Escape),
             "backquote" | "grave" => Some(Self::Backquote),
             "controlleft" | "lctrl" => Some(Self::ControlLeft),
             "controlright" | "rctrl" => Some(Self::ControlRight),
@@ -218,10 +240,114 @@ impl KeyCode {
         }
     }
 
+    /// Returns true if this key is Ctrl, Shift, or Alt.
+    pub fn is_modifier(self) -> bool {
+        matches!(
+            self,
+            Self::ControlLeft
+                | Self::ControlRight
+                | Self::ShiftLeft
+                | Self::ShiftRight
+                | Self::AltLeft
+                | Self::AltRight
+        )
+    }
+
+    /// Canonical code string stored in `AppConfig` (matching JS `KeyboardEvent.code`).
+    pub fn as_code_str(self) -> &'static str {
+        match self {
+            Self::KeyA => "KeyA",
+            Self::KeyB => "KeyB",
+            Self::KeyC => "KeyC",
+            Self::KeyD => "KeyD",
+            Self::KeyE => "KeyE",
+            Self::KeyF => "KeyF",
+            Self::KeyG => "KeyG",
+            Self::KeyH => "KeyH",
+            Self::KeyI => "KeyI",
+            Self::KeyJ => "KeyJ",
+            Self::KeyK => "KeyK",
+            Self::KeyL => "KeyL",
+            Self::KeyM => "KeyM",
+            Self::KeyN => "KeyN",
+            Self::KeyO => "KeyO",
+            Self::KeyP => "KeyP",
+            Self::KeyQ => "KeyQ",
+            Self::KeyR => "KeyR",
+            Self::KeyS => "KeyS",
+            Self::KeyT => "KeyT",
+            Self::KeyU => "KeyU",
+            Self::KeyV => "KeyV",
+            Self::KeyW => "KeyW",
+            Self::KeyX => "KeyX",
+            Self::KeyY => "KeyY",
+            Self::KeyZ => "KeyZ",
+            Self::Digit0 => "Digit0",
+            Self::Digit1 => "Digit1",
+            Self::Digit2 => "Digit2",
+            Self::Digit3 => "Digit3",
+            Self::Digit4 => "Digit4",
+            Self::Digit5 => "Digit5",
+            Self::Digit6 => "Digit6",
+            Self::Digit7 => "Digit7",
+            Self::Digit8 => "Digit8",
+            Self::Digit9 => "Digit9",
+            Self::Numpad0 => "Numpad0",
+            Self::Numpad1 => "Numpad1",
+            Self::Numpad2 => "Numpad2",
+            Self::Numpad3 => "Numpad3",
+            Self::Numpad4 => "Numpad4",
+            Self::Numpad5 => "Numpad5",
+            Self::Numpad6 => "Numpad6",
+            Self::Numpad7 => "Numpad7",
+            Self::Numpad8 => "Numpad8",
+            Self::Numpad9 => "Numpad9",
+            Self::F1 => "F1",
+            Self::F2 => "F2",
+            Self::F3 => "F3",
+            Self::F4 => "F4",
+            Self::F5 => "F5",
+            Self::F6 => "F6",
+            Self::F7 => "F7",
+            Self::F8 => "F8",
+            Self::F9 => "F9",
+            Self::F10 => "F10",
+            Self::F11 => "F11",
+            Self::F12 => "F12",
+            Self::F13 => "F13",
+            Self::F14 => "F14",
+            Self::F15 => "F15",
+            Self::F16 => "F16",
+            Self::F17 => "F17",
+            Self::F18 => "F18",
+            Self::F19 => "F19",
+            Self::F20 => "F20",
+            Self::F21 => "F21",
+            Self::F22 => "F22",
+            Self::F23 => "F23",
+            Self::F24 => "F24",
+            Self::Space => "Space",
+            Self::Tab => "Tab",
+            Self::CapsLock => "CapsLock",
+            Self::Escape => "Escape",
+            Self::Backquote => "Backquote",
+            Self::ControlLeft => "ControlLeft",
+            Self::ControlRight => "ControlRight",
+            Self::ShiftLeft => "ShiftLeft",
+            Self::ShiftRight => "ShiftRight",
+            Self::AltLeft => "AltLeft",
+            Self::AltRight => "AltRight",
+            Self::MouseMiddle => "MouseMiddle",
+            Self::Mouse4 => "Mouse4",
+            Self::Mouse5 => "Mouse5",
+        }
+    }
+
     /// Maps Linux kernel `evdev` key/button codes (`/usr/include/linux/input-event-codes.h`).
     #[allow(dead_code)]
     pub fn from_evdev(code: u16) -> Option<Self> {
         match code {
+            1 => Some(Self::Escape),
             2 => Some(Self::Digit1),
             3 => Some(Self::Digit2),
             4 => Some(Self::Digit3),
@@ -276,6 +402,16 @@ impl KeyCode {
             66 => Some(Self::F8),
             67 => Some(Self::F9),
             68 => Some(Self::F10),
+            71 => Some(Self::Numpad7),
+            72 => Some(Self::Numpad8),
+            73 => Some(Self::Numpad9),
+            75 => Some(Self::Numpad4),
+            76 => Some(Self::Numpad5),
+            77 => Some(Self::Numpad6),
+            79 => Some(Self::Numpad1),
+            80 => Some(Self::Numpad2),
+            81 => Some(Self::Numpad3),
+            82 => Some(Self::Numpad0),
             87 => Some(Self::F11),
             88 => Some(Self::F12),
             97 => Some(Self::ControlRight),
@@ -349,6 +485,16 @@ impl KeyCode {
             0x37 => Some(Self::Digit7),
             0x38 => Some(Self::Digit8),
             0x39 => Some(Self::Digit9),
+            0x60 => Some(Self::Numpad0),
+            0x61 => Some(Self::Numpad1),
+            0x62 => Some(Self::Numpad2),
+            0x63 => Some(Self::Numpad3),
+            0x64 => Some(Self::Numpad4),
+            0x65 => Some(Self::Numpad5),
+            0x66 => Some(Self::Numpad6),
+            0x67 => Some(Self::Numpad7),
+            0x68 => Some(Self::Numpad8),
+            0x69 => Some(Self::Numpad9),
             0x70 => Some(Self::F1),
             0x71 => Some(Self::F2),
             0x72 => Some(Self::F3),
@@ -376,6 +522,7 @@ impl KeyCode {
             0x20 => Some(Self::Space),
             0x09 => Some(Self::Tab),
             0x14 => Some(Self::CapsLock),
+            0x1B => Some(Self::Escape),
             0xC0 => Some(Self::Backquote),
             0xA2 => Some(Self::ControlLeft),
             0xA3 => Some(Self::ControlRight),
@@ -420,6 +567,31 @@ impl Shortcut {
             key: key?,
         })
     }
+
+    pub fn to_spec(self) -> String {
+        let mut parts = Vec::with_capacity(4);
+        if self.ctrl {
+            parts.push("Ctrl");
+        }
+        if self.shift {
+            parts.push("Shift");
+        }
+        if self.alt {
+            parts.push("Alt");
+        }
+        parts.push(self.key.as_code_str());
+        parts.join("+")
+    }
+}
+
+/// Which setting field is currently waiting for a recorded key/combo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureTarget {
+    PttKey,
+    MuteShortcut,
+    DeafenShortcut,
+    #[allow(dead_code)]
+    SoundShortcut(usize),
 }
 
 /// Active global shortcut bindings.
@@ -428,6 +600,8 @@ pub struct HotkeyConfig {
     pub ptt_key: Option<KeyCode>,
     pub mute_shortcut: Option<Shortcut>,
     pub deafen_shortcut: Option<Shortcut>,
+    pub sound_shortcuts: Vec<Option<Shortcut>>,
+    pub capturing: Option<CaptureTarget>,
 }
 
 impl HotkeyConfig {
@@ -436,16 +610,21 @@ impl HotkeyConfig {
             ptt_key: KeyCode::parse(ptt_key),
             mute_shortcut: Shortcut::parse(mute_shortcut),
             deafen_shortcut: Shortcut::parse(deafen_shortcut),
+            sound_shortcuts: Vec::new(),
+            capturing: None,
         }
     }
 }
 
 /// Events fired by the background global hotkey listener.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HotkeyEvent {
     PttChanged(bool),
     ToggleMute,
     ToggleDeafen,
+    PlaySound(usize),
+    Captured { target: CaptureTarget, spec: String },
+    CaptureCancelled,
 }
 
 #[derive(Default)]
@@ -489,6 +668,39 @@ impl Modifiers {
             _ => {}
         }
 
+        // Interactive shortcut recorder mode (Settings / Soundpad editor).
+        if let Some(target) = cfg.capturing {
+            if pressed {
+                if key == KeyCode::Escape {
+                    emit(HotkeyEvent::CaptureCancelled);
+                    return;
+                }
+                match target {
+                    CaptureTarget::PttKey => {
+                        emit(HotkeyEvent::Captured {
+                            target,
+                            spec: key.as_code_str().to_owned(),
+                        });
+                    }
+                    CaptureTarget::MuteShortcut
+                    | CaptureTarget::DeafenShortcut
+                    | CaptureTarget::SoundShortcut(_) => {
+                        if !key.is_modifier() {
+                            let spec = Shortcut {
+                                ctrl: self.ctrl(),
+                                shift: self.shift(),
+                                alt: self.alt(),
+                                key,
+                            }
+                            .to_spec();
+                            emit(HotkeyEvent::Captured { target, spec });
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
         if cfg.ptt_key == Some(key) && pressed != self.ptt_down {
             self.ptt_down = pressed;
             emit(HotkeyEvent::PttChanged(pressed));
@@ -511,6 +723,17 @@ impl Modifiers {
                     && sc.alt == self.alt()
                 {
                     emit(HotkeyEvent::ToggleDeafen);
+                }
+            }
+            for (idx, sc_opt) in cfg.sound_shortcuts.iter().enumerate() {
+                if let Some(sc) = sc_opt {
+                    if sc.key == key
+                        && sc.ctrl == self.ctrl()
+                        && sc.shift == self.shift()
+                        && sc.alt == self.alt()
+                    {
+                        emit(HotkeyEvent::PlaySound(idx));
+                    }
                 }
             }
         }
@@ -642,7 +865,21 @@ impl HotkeyService {
 
     pub fn update(&self, next: HotkeyConfig) {
         if let Ok(mut guard) = self.cfg.lock() {
+            let capturing = guard.capturing;
             *guard = next;
+            guard.capturing = capturing;
+        }
+    }
+
+    pub fn begin_capture(&self, target: CaptureTarget) {
+        if let Ok(mut guard) = self.cfg.lock() {
+            guard.capturing = Some(target);
+        }
+    }
+
+    pub fn cancel_capture(&self) {
+        if let Ok(mut guard) = self.cfg.lock() {
+            guard.capturing = None;
         }
     }
 
@@ -1261,6 +1498,40 @@ mod tests {
                 HotkeyEvent::PttChanged(false),
                 HotkeyEvent::ToggleMute,
                 HotkeyEvent::ToggleDeafen,
+            ]
+        );
+    }
+
+    #[test]
+    fn captures_interactive_shortcuts_and_fires_soundpad_hotkeys() {
+        let mut cfg = HotkeyConfig::from_strings("KeyV", "Ctrl+Shift+KeyM", "Ctrl+Shift+KeyD");
+        cfg.sound_shortcuts = vec![Shortcut::parse("Alt+F1"), Shortcut::parse("Ctrl+Numpad1")];
+        let mut mods = Modifiers::default();
+        let events = RefCell::new(Vec::new());
+        let emit = |ev: HotkeyEvent| events.borrow_mut().push(ev);
+
+        // Fire soundpad shortcut Alt+F1
+        mods.process_key(KeyCode::AltLeft, true, &cfg, &emit);
+        mods.process_key(KeyCode::F1, true, &cfg, &emit);
+        mods.process_key(KeyCode::AltLeft, false, &cfg, &emit);
+
+        // Capture a new mute combo Ctrl+Shift+KeyK
+        cfg.capturing = Some(CaptureTarget::MuteShortcut);
+        mods.process_key(KeyCode::ControlLeft, true, &cfg, &emit);
+        mods.process_key(KeyCode::ShiftLeft, true, &cfg, &emit);
+        mods.process_key(KeyCode::KeyK, true, &cfg, &emit);
+        // Cancel with Escape
+        mods.process_key(KeyCode::Escape, true, &cfg, &emit);
+
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                HotkeyEvent::PlaySound(0),
+                HotkeyEvent::Captured {
+                    target: CaptureTarget::MuteShortcut,
+                    spec: "Ctrl+Shift+KeyK".to_owned(),
+                },
+                HotkeyEvent::CaptureCancelled,
             ]
         );
     }

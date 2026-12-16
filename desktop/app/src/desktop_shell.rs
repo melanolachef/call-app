@@ -90,10 +90,62 @@ pub fn parse_cpx_deep_link(raw: &str) -> Option<String> {
     None
 }
 
+/// Command-line flag used when Windows starts the app at login so it stays
+/// hidden next to the clock until clicked (matches `desktop/src/autostart.rs`).
+pub const HIDDEN_FLAG: &str = "--bandeja";
+
+/// Returns true when launched with `--bandeja` (e.g. from Windows autostart).
+pub fn launched_hidden() -> bool {
+    std::env::args().skip(1).any(|arg| arg == HIDDEN_FLAG)
+}
+
+/// Compares a GitHub release tag (e.g. `app-v0.8.0` or `v0.8.0`) against the
+/// running version (`env!("CARGO_PKG_VERSION")`), returning `Some("0.8.0")`
+/// when the remote version is strictly newer.
+pub fn newer_release_version(tag: &str, current: &str) -> Option<String> {
+    let clean = |s: &str| {
+        s.trim()
+            .trim_start_matches("app-v")
+            .trim_start_matches("nativo-v")
+            .trim_start_matches('v')
+            .to_owned()
+    };
+    let parse_triple = |s: &str| -> Option<(u32, u32, u32)> {
+        let mut parts = s.split(['.', '-', '+']);
+        let maj = parts.next()?.parse().ok()?;
+        let min = parts.next().unwrap_or("0").parse().ok()?;
+        let pat = parts.next().unwrap_or("0").parse().ok()?;
+        Some((maj, min, pat))
+    };
+    let remote = clean(tag);
+    let local = clean(current);
+    let r = parse_triple(&remote)?;
+    let l = parse_triple(&local)?;
+    (r > l).then_some(remote)
+}
+
+/// Checks GitHub Releases in the background for a newer app version.
+pub fn check_for_updates(current_version: &str) -> Option<(String, String)> {
+    let api = cpx_core::ApiClient::new("https://api.github.com", "");
+    let v: serde_json::Value = api
+        .get_json("/repos/melanolachef/call-app/releases/latest")
+        .ok()?;
+    let tag = v.get("tag_name").and_then(|t| t.as_str())?;
+    let version = newer_release_version(tag, current_version)?;
+    let url = v
+        .get("html_url")
+        .and_then(|u| u.as_str())
+        .filter(|u| u.starts_with("https://github.com/"))
+        .unwrap_or("https://github.com/melanolachef/call-app/releases/latest")
+        .to_owned();
+    Some((version, url))
+}
+
 /// Scans command-line arguments for a `cpxcall://` or CPX Call room/invite link.
 pub fn extract_cli_deep_link() -> Option<String> {
     std::env::args()
         .skip(1)
+        .filter(|arg| arg != HIDDEN_FLAG)
         .find_map(|arg| parse_cpx_deep_link(&arg))
 }
 
@@ -106,6 +158,7 @@ pub fn register_deep_link_protocol() {
 
 /// Enables the dark native Win32 titlebar (`DWMWA_USE_IMMERSIVE_DARK_MODE`) on
 /// Windows 10/11 so the window frame matches CPX Call's dark UI. No-op elsewhere.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn apply_dark_titlebar() {
     #[cfg(windows)]
     win::apply_dark_titlebar();
@@ -293,6 +346,7 @@ mod win {
         ) -> i32;
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn apply_dark_titlebar() {
         const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
         const DWMWA_USE_IMMERSIVE_DARK_MODE_PRE_20H1: u32 = 19;
@@ -389,7 +443,7 @@ mod win {
         const VALUE_NAME: &str = "CPXCall";
         if enabled {
             let exe = std::env::current_exe().map_err(|e| format!("executável atual: {e}"))?;
-            let command = format!("\"{}\"", exe.to_string_lossy());
+            let command = format!("\"{}\" {}", exe.to_string_lossy(), super::HIDDEN_FLAG);
             if set_reg_sz(RUN_KEY, Some(VALUE_NAME), &command) {
                 Ok(())
             } else {
@@ -590,7 +644,11 @@ mod win {
         }
         hwnd_out.store(hwnd as usize, Ordering::Relaxed);
 
-        let icon = unsafe { LoadIconW(null_mut(), IDI_APPLICATION) };
+        #[allow(clippy::manual_dangling_ptr)]
+        let mut icon = unsafe { LoadIconW(hinst, 1usize as *const u16) };
+        if icon.is_null() {
+            icon = unsafe { LoadIconW(null_mut(), IDI_APPLICATION) };
+        }
         let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
         nid.hWnd = hwnd;
@@ -713,7 +771,21 @@ mod win {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_cpx_deep_link;
+    use super::{newer_release_version, parse_cpx_deep_link};
+
+    #[test]
+    fn compares_release_versions_for_update_banner() {
+        assert_eq!(
+            newer_release_version("app-v0.8.0", "0.7.1"),
+            Some("0.8.0".to_owned())
+        );
+        assert_eq!(
+            newer_release_version("v1.0.0", "0.7.1"),
+            Some("1.0.0".to_owned())
+        );
+        assert_eq!(newer_release_version("app-v0.7.1", "0.7.1"), None);
+        assert_eq!(newer_release_version("app-v0.6.0", "0.7.1"), None);
+    }
 
     #[test]
     fn parses_cpxcall_scheme_and_web_links() {
