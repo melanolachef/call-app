@@ -644,6 +644,7 @@ mod win {
         }
         hwnd_out.store(hwnd as usize, Ordering::Relaxed);
 
+        #[allow(clippy::manual_dangling_ptr)]
         let mut icon = unsafe { LoadIconW(hinst, 1usize as *const u16) };
         if icon.is_null() {
             icon = unsafe { LoadIconW(null_mut(), IDI_APPLICATION) };

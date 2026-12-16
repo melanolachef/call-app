@@ -39,11 +39,15 @@ use crate::media::{
 };
 use crate::notify::send_notification;
 use crate::overlay::{OverlayCorner, OverlayPerson, OverlayService, OverlayState};
+use crate::soundpad::{
+    import_wav_file, load_saved_sound_samples, pick_wav_file_dialog, remove_saved_sound_file,
+    SOUND_MAX_COUNT,
+};
 use crate::video::{render_status_frame, PortableH264Encoder, RgbFrame, VideoDecoder};
 use crate::{
-    AudioDeviceItem, CaptureSourceItem, ChatItem, FriendItem, GifPickerItem, GroupChannelItem,
-    GroupItem, GroupMemberItem, GroupRoomItem, GroupRoomPersonItem, LiveScreenItem, MainWindow,
-    PeerItem, PendingRequestItem, SavedRoomItem,
+    AudioDeviceItem, CaptureSourceItem, ChatItem, CustomSoundItem, FriendItem, GifPickerItem,
+    GroupChannelItem, GroupItem, GroupMemberItem, GroupRoomItem, GroupRoomPersonItem,
+    LiveScreenItem, MainWindow, PeerItem, PendingRequestItem, SavedRoomItem,
 };
 
 const TOAST_TTL: Duration = Duration::from_millis(3500);
@@ -84,6 +88,11 @@ pub enum AppCommand {
         fps: u32,
     },
     StopShare,
+    ToggleShareAudioMute,
+    ChangeShareQuality {
+        height: u32,
+        fps: u32,
+    },
     WatchScreen(u64),
     StopWatching,
     WakePeer(u64),
@@ -91,8 +100,23 @@ pub enum AppCommand {
         peer_id: u64,
         delta_pct: i32,
     },
+    ToggleRoomLock,
+    KickPeer(u64),
+    SubmitReportEmail {
+        peer_id: u64,
+        reason: String,
+        note: String,
+    },
+    CopyReportText {
+        peer_id: u64,
+        reason: String,
+        note: String,
+    },
     SendReaction(String),
     PlaySoundpad(String),
+    StopSoundpad,
+    AddCustomSound,
+    DeleteCustomSound(String),
     SetScreenVolume(i32),
     ToggleInvisible,
     SendGroupGif(String),
@@ -186,6 +210,9 @@ struct LocalShareRunner {
     stop: Arc<AtomicBool>,
     keyframe: Arc<AtomicBool>,
     target_bitrate: Arc<AtomicU32>,
+    has_audio: bool,
+    audio_muted: Arc<AtomicBool>,
+    source: Option<CaptureSource>,
     #[cfg(windows)]
     gpu_sharer: Option<crate::win_gpu_share::Sharer>,
     video_thread: Option<JoinHandle<()>>,
@@ -219,6 +246,7 @@ struct ActiveRoom {
     native_recv: NativeReceiver,
     my_id: Option<u64>,
     owner: Option<u64>,
+    locked: bool,
     max_peers: u32,
     ice: Vec<IceServer>,
     peers: BTreeMap<u64, PeerState>,
@@ -512,6 +540,7 @@ fn run_engine(
 
     refresh_lobby_and_groups(&ui, &mut state);
     refresh_audio_devices_ui(&ui, &state.config);
+    push_custom_sounds_ui(&ui, &state.config, &hotkeys);
 
     loop {
         while let Ok(cmd) = rx.try_recv() {
@@ -543,7 +572,7 @@ fn run_engine(
         // Periodically refresh open DM conversation
         if state.active_dm_friend.is_some() && state.last_dm_poll.elapsed() >= DM_POLL_INTERVAL {
             state.last_dm_poll = Instant::now();
-            refresh_dm_ui(&ui, &state);
+            refresh_dm_ui(&ui, &mut state);
         }
 
         // Periodically refresh friends' online/in-call presence while idle on Home
@@ -568,7 +597,15 @@ fn run_engine(
                 dirty |= pump_share_events(r);
                 dirty |= pump_webrtc(r, &ui);
                 if dirty {
-                    push_room_ui(&ui, &state.config, &state.overlay, r);
+                    push_room_ui_with_cache(
+                        &ui,
+                        &state.config,
+                        &state.overlay,
+                        r,
+                        &mut state.image_cache,
+                        &mut state.image_inflight,
+                        &state.cmd_tx,
+                    );
                 }
             }
             if state.last_mic_meter_push.elapsed() >= Duration::from_millis(60) {
@@ -1177,7 +1214,15 @@ fn handle_command(
                     if r.chat.len() > 200 {
                         r.chat.remove(0);
                     }
-                    push_room_ui(ui, &state.config, &state.overlay, r);
+                    push_room_ui_with_cache(
+                        ui,
+                        &state.config,
+                        &state.overlay,
+                        r,
+                        &mut state.image_cache,
+                        &mut state.image_inflight,
+                        &state.cmd_tx,
+                    );
                 }
             }
         }
@@ -1395,6 +1440,59 @@ fn handle_command(
                 }
             }
         }
+        AppCommand::ToggleShareAudioMute => {
+            if let Some(r) = state.room.as_mut() {
+                if let Some(s) = r.local_share.as_ref() {
+                    if s.has_audio {
+                        let next = !s.audio_muted.load(Ordering::Relaxed);
+                        s.audio_muted.store(next, Ordering::Relaxed);
+                        show_toast(
+                            ui,
+                            &mut state.toast_expires,
+                            if next {
+                                "Som da tela mutado para quem assiste."
+                            } else {
+                                "Som da tela ligado novamente."
+                            },
+                        );
+                        push_room_ui(ui, &state.config, &state.overlay, r);
+                    }
+                }
+            }
+        }
+        AppCommand::ChangeShareQuality { height, fps } => {
+            if let Some(r) = state.room.as_mut() {
+                if let Some(old) = r.local_share.as_ref() {
+                    let prev_source = old.source.clone();
+                    let want_audio = old.has_audio;
+                    state.config.quality.height = height.clamp(480, 1440);
+                    state.config.quality.fps = fps.clamp(15, 60);
+                    let _ = state.config.save(&default_config_path());
+                    let ui_c = ui.clone();
+                    let h = state.config.quality.height as i32;
+                    let f = state.config.quality.fps as i32;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = ui_c.upgrade() {
+                            w.set_share_height(h);
+                            w.set_share_fps(f);
+                        }
+                    });
+                    stop_local_share(r);
+                    if let Err(err) =
+                        start_local_share(r, &state.config, prev_source.as_ref(), want_audio)
+                    {
+                        show_toast(ui, &mut state.toast_expires, &err);
+                    } else {
+                        show_toast(
+                            ui,
+                            &mut state.toast_expires,
+                            &format!("Qualidade alterada para {h}p · {f} fps."),
+                        );
+                    }
+                    push_room_ui(ui, &state.config, &state.overlay, r);
+                }
+            }
+        }
         AppCommand::WatchScreen(peer_id) => {
             if let Some(r) = state.room.as_mut() {
                 if let Some(old) = r.watching_peer.take() {
@@ -1455,6 +1553,106 @@ fn handle_command(
                 push_room_ui(ui, &state.config, &state.overlay, r);
             }
         }
+        AppCommand::ToggleRoomLock => {
+            if let Some(r) = state.room.as_mut() {
+                if r.my_id.is_some() && r.my_id == r.owner {
+                    let next = !r.locked;
+                    r.client.send_admin(json!({ "lock": next }));
+                    r.locked = next;
+                    show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        if next {
+                            "Sala trancada — ninguém novo pode entrar agora."
+                        } else {
+                            "Sala destrancada."
+                        },
+                    );
+                    push_room_ui(ui, &state.config, &state.overlay, r);
+                }
+            }
+        }
+        AppCommand::KickPeer(peer_id) => {
+            if let Some(r) = state.room.as_mut() {
+                if r.my_id.is_some() && r.my_id == r.owner {
+                    let who = r
+                        .peers
+                        .get(&peer_id)
+                        .map(PeerState::display_name)
+                        .unwrap_or_else(|| format!("Participante {peer_id}"));
+                    r.client.send_admin(json!({ "kick": peer_id }));
+                    show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("{who} foi removido da sala."),
+                    );
+                }
+            }
+        }
+        AppCommand::SubmitReportEmail {
+            peer_id,
+            reason,
+            note,
+        } => {
+            if let Some(r) = state.room.as_ref() {
+                let body = build_report_body(
+                    &state.config,
+                    state.account.as_ref(),
+                    r,
+                    peer_id,
+                    &reason,
+                    &note,
+                );
+                let who = r
+                    .peers
+                    .get(&peer_id)
+                    .map(PeerState::display_name)
+                    .unwrap_or_else(|| format!("Participante {peer_id}"));
+                let subject = format!("Denúncia no CPX Call: {who}");
+                let mailto = format!(
+                    "mailto:cpxcallcontato@gmail.com?subject={}&body={}",
+                    url_encode_query(&subject),
+                    url_encode_query(&body)
+                );
+                if crate::auth::open_in_browser(&mailto).is_ok() {
+                    show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        "Abrimos seu e-mail com a denúncia. Se preferir, use Copiar texto.",
+                    );
+                } else {
+                    let _ = copy_to_clipboard(&format!("Para: cpxcallcontato@gmail.com\n\n{body}"));
+                    show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        "Texto da denúncia copiado! Mande para cpxcallcontato@gmail.com.",
+                    );
+                }
+            }
+        }
+        AppCommand::CopyReportText {
+            peer_id,
+            reason,
+            note,
+        } => {
+            if let Some(r) = state.room.as_ref() {
+                let body = build_report_body(
+                    &state.config,
+                    state.account.as_ref(),
+                    r,
+                    peer_id,
+                    &reason,
+                    &note,
+                );
+                let full = format!("Para: cpxcallcontato@gmail.com\n\n{body}");
+                let _ = copy_to_clipboard(&full);
+                show_toast(
+                    ui,
+                    &mut state.toast_expires,
+                    "Texto copiado! Mande para cpxcallcontato@gmail.com.",
+                );
+            }
+        }
         AppCommand::SendReaction(emoji) => {
             if let Some(r) = state.room.as_mut() {
                 r.client.send_reaction(&emoji);
@@ -1466,17 +1664,53 @@ fn handle_command(
             }
         }
         AppCommand::PlaySoundpad(id) => {
-            if let Some(r) = state.room.as_mut() {
+            play_soundpad_by_id(ui, state, &id);
+        }
+        AppCommand::StopSoundpad => {
+            if let Some(r) = state.room.as_ref() {
                 if let Some(v) = r.voice.as_ref() {
-                    let clip = synth_soundpad_clip(&id);
-                    v.play_soundpad(clip, 0.85);
-                } else {
-                    show_toast(
-                        ui,
-                        &mut state.toast_expires,
-                        "Entre na voz para tocar sons no soundpad.",
-                    );
+                    v.stop_soundpad();
+                    show_toast(ui, &mut state.toast_expires, "Som parado.");
                 }
+            }
+        }
+        AppCommand::AddCustomSound => {
+            if state.config.soundpad_sounds.len() >= SOUND_MAX_COUNT {
+                show_toast(
+                    ui,
+                    &mut state.toast_expires,
+                    "Limite de 30 sons no soundpad atingido.",
+                );
+            } else if let Some(path) = pick_wav_file_dialog() {
+                match import_wav_file(&path) {
+                    Ok(saved) => {
+                        let name = saved.name.clone();
+                        state.config.soundpad_sounds.push(saved);
+                        let _ = state.config.save(&default_config_path());
+                        push_custom_sounds_ui(ui, &state.config, hotkeys);
+                        show_toast(
+                            ui,
+                            &mut state.toast_expires,
+                            &format!("Som \"{name}\" adicionado ao soundpad!"),
+                        );
+                    }
+                    Err(err) => {
+                        show_toast(ui, &mut state.toast_expires, &err);
+                    }
+                }
+            }
+        }
+        AppCommand::DeleteCustomSound(id) => {
+            if let Some(pos) = state.config.soundpad_sounds.iter().position(|s| s.id == id) {
+                let removed = state.config.soundpad_sounds.remove(pos);
+                remove_saved_sound_file(&removed);
+                let _ = state.config.save(&default_config_path());
+                push_custom_sounds_ui(ui, &state.config, hotkeys);
+                show_toast(
+                    ui,
+                    &mut state.toast_expires,
+                    &format!("Som \"{}\" removido.", removed.name),
+                );
             }
         }
         AppCommand::SetScreenVolume(pct) => {
@@ -1826,23 +2060,13 @@ fn handle_command(
             );
         }
         AppCommand::PlaySoundpadIndex(idx) => {
-            const BUILTINS: [(&str, &str); 6] = [
-                ("airhorn", "Buzina"),
-                ("bell", "Sino"),
-                ("applause", "Aplauso"),
-                ("fail", "Falhou"),
-                ("laser", "Laser"),
-                ("gg", "GG"),
-            ];
-            if let Some(&(id, label)) = BUILTINS.get(idx) {
-                if let Some(r) = state.room.as_mut() {
-                    if let Some(v) = r.voice.as_ref() {
-                        let samples = synth_soundpad_clip(id);
-                        if !samples.is_empty() {
-                            v.play_soundpad(samples, 0.72);
-                            show_toast(ui, &mut state.toast_expires, &format!("Soundpad: {label}"));
-                        }
-                    }
+            if let Some(custom) = state.config.soundpad_sounds.get(idx).cloned() {
+                play_soundpad_by_id(ui, state, &custom.id);
+            } else {
+                const BUILTINS: [&str; 6] =
+                    ["buzina", "vitoria", "derrota", "moeda", "alarme", "ping"];
+                if let Some(&id) = BUILTINS.get(idx) {
+                    play_soundpad_by_id(ui, state, id);
                 }
             }
         }
@@ -1865,6 +2089,20 @@ fn handle_command(
             state.image_cache.insert(key, image);
             if state.active_group_id.is_some() {
                 refresh_active_group_ui(ui, state);
+            }
+            if state.active_dm_friend.is_some() {
+                refresh_dm_ui(ui, state);
+            }
+            if let Some(r) = state.room.as_ref() {
+                push_room_ui_with_cache(
+                    ui,
+                    &state.config,
+                    &state.overlay,
+                    r,
+                    &mut state.image_cache,
+                    &mut state.image_inflight,
+                    &state.cmd_tx,
+                );
             }
         }
     }
@@ -1970,6 +2208,7 @@ fn open_room(
         native_recv: NativeReceiver::new(None),
         my_id: None,
         owner: None,
+        locked: false,
         max_peers: 12,
         ice: Vec::new(),
         peers: BTreeMap::new(),
@@ -2160,13 +2399,21 @@ fn start_local_share(
             let stop = Arc::new(AtomicBool::new(false));
             let keyframe = Arc::new(AtomicBool::new(false));
             let target_bitrate = Arc::new(AtomicU32::new(actual_br));
+            let audio_muted = Arc::new(AtomicBool::new(false));
             let audio_thread = if let Some((mut monitor, mut opus)) = system_audio {
                 let audio_pusher = gpu_session.audio_pusher();
                 let stop_a = stop.clone();
+                let muted_a = audio_muted.clone();
                 std::thread::Builder::new()
                     .name("cpx-native-share-audio".to_owned())
                     .spawn(move || {
-                        run_share_audio_loop(&mut *monitor, &mut opus, audio_pusher, stop_a);
+                        run_share_audio_loop(
+                            &mut *monitor,
+                            &mut opus,
+                            audio_pusher,
+                            stop_a,
+                            muted_a,
+                        );
                     })
                     .ok()
             } else {
@@ -2181,6 +2428,9 @@ fn start_local_share(
                 stop,
                 keyframe,
                 target_bitrate,
+                has_audio: audio_active,
+                audio_muted,
+                source: source.cloned(),
                 gpu_sharer: Some(gpu_sharer),
                 video_thread: None,
                 audio_thread,
@@ -2366,13 +2616,15 @@ fn start_local_share(
         }
     }
 
+    let audio_muted = Arc::new(AtomicBool::new(false));
     let audio_thread = if let Some((mut monitor, mut opus)) = system_audio {
         let audio_pusher = session.audio_pusher();
         let stop_a = stop.clone();
+        let muted_a = audio_muted.clone();
         std::thread::Builder::new()
             .name("cpx-native-share-audio".to_owned())
             .spawn(move || {
-                run_share_audio_loop(&mut *monitor, &mut opus, audio_pusher, stop_a);
+                run_share_audio_loop(&mut *monitor, &mut opus, audio_pusher, stop_a, muted_a);
             })
             .ok()
     } else {
@@ -2389,6 +2641,9 @@ fn start_local_share(
         stop,
         keyframe,
         target_bitrate,
+        has_audio: audio_active,
+        audio_muted,
+        source: source.cloned(),
         #[cfg(windows)]
         gpu_sharer: None,
         video_thread: Some(video_thread),
@@ -2411,6 +2666,7 @@ fn run_share_audio_loop(
     opus: &mut OpusStereoEncoder,
     pusher: AudioPusher,
     stop: Arc<AtomicBool>,
+    audio_muted: Arc<AtomicBool>,
 ) {
     let mut stereo = [0.0f32; FRAME_SAMPLES * 2];
     let mut rtp_ts = 0u64;
@@ -2418,6 +2674,9 @@ fn run_share_audio_loop(
         if !monitor.read_stereo_frame(&mut stereo) {
             std::thread::sleep(Duration::from_millis(20));
             continue;
+        }
+        if audio_muted.load(Ordering::Relaxed) {
+            stereo.fill(0.0);
         }
         if let Ok(pkt) = opus.encode(&stereo) {
             pusher.push(AudioPacket {
@@ -2476,14 +2735,15 @@ fn pump_room_events(
             RoomEvent::Connected {
                 my_id,
                 owner,
+                locked,
                 max_peers,
                 ice,
                 peers,
                 reconnected,
-                ..
             } => {
                 room.my_id = Some(my_id);
                 room.owner = owner;
+                room.locked = locked;
                 room.max_peers = max_peers;
                 room.peers.clear();
                 room.peer_volumes_pct.clear();
@@ -2624,6 +2884,26 @@ fn pump_room_events(
                 }
             }
             RoomEvent::Signal { from, data } => {
+                if let Some(sound_name) = data.get("sound").and_then(Value::as_str) {
+                    let clean: String = sound_name
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(24)
+                        .collect();
+                    let who = room
+                        .peers
+                        .get(&from)
+                        .map(PeerState::display_name)
+                        .unwrap_or_else(|| format!("Participante {from}"));
+                    let msg = if clean.is_empty() {
+                        format!("🔊 {who} tocou um som")
+                    } else {
+                        format!("🔊 {who}: {clean}")
+                    };
+                    show_toast(ui, toast_expires, &msg);
+                }
                 handle_webrtc_signal(room, from, &data);
             }
             RoomEvent::Chat(entry) => {
@@ -2669,8 +2949,9 @@ fn pump_room_events(
                     .unwrap_or_else(|| format!("Participante {from}"));
                 show_toast(ui, toast_expires, &format!("{who} reagiu: {emoji}"));
             }
-            RoomEvent::RoomMeta { owner, .. } => {
+            RoomEvent::RoomMeta { owner, locked } => {
                 room.owner = owner;
+                room.locked = locked;
             }
         }
     }
@@ -3084,6 +3365,29 @@ fn push_room_ui(
     overlay: &OverlayService,
     room: &ActiveRoom,
 ) {
+    let mut empty_cache = HashMap::new();
+    let mut empty_inflight = HashSet::new();
+    let (dummy_tx, _) = mpsc::channel();
+    push_room_ui_with_cache(
+        ui,
+        config,
+        overlay,
+        room,
+        &mut empty_cache,
+        &mut empty_inflight,
+        &dummy_tx,
+    );
+}
+
+fn push_room_ui_with_cache(
+    ui: &Weak<MainWindow>,
+    config: &AppConfig,
+    overlay: &OverlayService,
+    room: &ActiveRoom,
+    image_cache: &mut HashMap<String, Option<DecodedImage>>,
+    image_inflight: &mut HashSet<String>,
+    cmd_tx: &Sender<AppCommand>,
+) {
     sync_overlay(overlay, config, Some(room));
     let self_name = display_nick(config);
     let self_initial = first_char(&self_name);
@@ -3118,13 +3422,30 @@ fn push_room_ui(
         volume_pct: 100,
     });
 
-    let share_viewers_count = room.peers.values().filter(|p| p.watches_me).count() as i32;
+    let viewer_names: Vec<String> = room
+        .peers
+        .values()
+        .filter(|p| p.watches_me)
+        .map(PeerState::display_name)
+        .collect();
+    let share_viewers_count = viewer_names.len() as i32;
+    let share_viewers_label = if viewer_names.is_empty() {
+        String::new()
+    } else if viewer_names.len() <= 2 {
+        viewer_names.join(", ")
+    } else {
+        format!(
+            "{} +{}",
+            viewer_names[..2].join(", "),
+            viewer_names.len() - 2
+        )
+    };
     let mut live_items = Vec::new();
     if sharing_self {
-        let viewers_label = if share_viewers_count > 0 {
+        let viewers_label = if !viewer_names.is_empty() {
             format!(
-                "{}p · {} fps · {} assistindo",
-                config.quality.height, config.quality.fps, share_viewers_count
+                "{}p · {} fps · {} assistindo ({})",
+                config.quality.height, config.quality.fps, share_viewers_count, share_viewers_label
             )
         } else {
             format!(
@@ -3197,32 +3518,61 @@ fn push_room_ui(
         }
     }
 
+    let mut to_download: Vec<(String, String)> = Vec::new();
     let raw_chat: Vec<RawChatItem> = room
         .chat
         .iter()
-        .map(|m| RawChatItem {
-            author: m.author_name.clone(),
-            initial: first_char(&m.author_name),
-            link_url: if m.system {
+        .map(|m| {
+            let link_url = if m.system {
                 String::new()
             } else {
                 extract_first_url(&m.text).unwrap_or_default()
-            },
-            text: m.text.clone(),
-            time: String::new(),
-            day_sep: String::new(),
-            grouped: false,
-            image: None,
-            system: m.system,
-            is_self: !m.system && m.author_id.is_some() && m.author_id == room.my_id,
+            };
+            let mut img: Option<DecodedImage> = None;
+            let mut text = m.text.clone();
+            if !m.system && is_inline_image_url(&link_url) {
+                let key = format!("url:{link_url}");
+                if let Some(entry) = image_cache.get(&key) {
+                    img = entry.clone();
+                    if img.is_some() && text.trim() == link_url {
+                        text.clear();
+                    }
+                } else if image_inflight.insert(key.clone()) {
+                    to_download.push((key, link_url.clone()));
+                }
+            }
+            RawChatItem {
+                author: m.author_name.clone(),
+                initial: first_char(&m.author_name),
+                link_url: if img.is_some() {
+                    String::new()
+                } else {
+                    link_url
+                },
+                text,
+                time: String::new(),
+                day_sep: String::new(),
+                grouped: false,
+                image: img,
+                system: m.system,
+                is_self: !m.system && m.author_id.is_some() && m.author_id == room.my_id,
+            }
         })
         .collect();
+    spawn_url_image_fetches(config, cmd_tx, to_download);
 
     let room_id = room.room_id.clone();
     let room_title = room.room_title.clone();
     let status = room.status.clone();
     let peer_count = (room.peers.len() + 1) as i32;
     let max_peers = room.max_peers as i32;
+    let is_room_owner = room.my_id.is_some() && room.my_id == room.owner;
+    let room_locked = room.locked;
+    let share_has_audio = room.local_share.as_ref().is_some_and(|s| s.has_audio);
+    let share_audio_muted = room
+        .local_share
+        .as_ref()
+        .is_some_and(|s| s.audio_muted.load(Ordering::Relaxed));
     let voice_joined = room.voice_joined;
     let voice_muted = room.voice_muted;
     let voice_deafened = room.voice_deafened;
@@ -3248,12 +3598,17 @@ fn push_room_ui(
             w.set_status_text(SharedString::from(status));
             w.set_peer_count(peer_count);
             w.set_max_peers(max_peers);
+            w.set_is_room_owner(is_room_owner);
+            w.set_room_locked(room_locked);
             w.set_voice_joined(voice_joined);
             w.set_voice_muted(voice_muted);
             w.set_voice_deafened(voice_deafened);
             w.set_ptt_active(ptt_active);
             w.set_sharing_screen(sharing_self);
+            w.set_share_has_audio(share_has_audio);
+            w.set_share_audio_muted(share_audio_muted);
             w.set_share_viewers_count(share_viewers_count);
+            w.set_share_viewers_label(SharedString::from(share_viewers_label));
             w.set_watching_video(watching_id >= 0);
             w.set_watching_peer_id(watching_id);
             w.set_watching_label(SharedString::from(watching_label));
@@ -3342,7 +3697,7 @@ fn apply_session_token(ui: &Weak<MainWindow>, state: &mut EngineState, raw: &str
     }
 }
 
-fn refresh_dm_ui(ui: &Weak<MainWindow>, state: &EngineState) {
+fn refresh_dm_ui(ui: &Weak<MainWindow>, state: &mut EngineState) {
     let Some(fid) = state.active_dm_friend else {
         return;
     };
@@ -3352,6 +3707,7 @@ fn refresh_dm_ui(ui: &Weak<MainWindow>, state: &EngineState) {
         return;
     };
     let mut raw_items: Vec<RawChatItem> = Vec::with_capacity(msgs.len());
+    let mut to_download: Vec<(String, String)> = Vec::new();
     let mut prev_day: i64 = -1;
     for m in msgs {
         let day = local_day_number(m.em);
@@ -3362,19 +3718,37 @@ fn refresh_dm_ui(ui: &Weak<MainWindow>, state: &EngineState) {
             String::new()
         };
         let link_url = extract_first_url(&m.texto).unwrap_or_default();
+        let mut img: Option<DecodedImage> = None;
+        let mut text = m.texto;
+        if is_inline_image_url(&link_url) {
+            let key = format!("url:{link_url}");
+            if let Some(entry) = state.image_cache.get(&key) {
+                img = entry.clone();
+                if img.is_some() && text.trim() == link_url {
+                    text.clear();
+                }
+            } else if state.image_inflight.insert(key.clone()) {
+                to_download.push((key, link_url.clone()));
+            }
+        }
         raw_items.push(RawChatItem {
             author: String::new(),
             initial: String::new(),
-            text: m.texto,
+            text,
             time: format_time_hhmm(m.em),
             day_sep,
             grouped: false,
-            link_url,
-            image: None,
+            link_url: if img.is_some() {
+                String::new()
+            } else {
+                link_url
+            },
+            image: img,
             system: false,
             is_self: m.de == my_id,
         });
     }
+    spawn_url_image_fetches(&state.config, &state.cmd_tx, to_download);
     let ui_c = ui.clone();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(w) = ui_c.upgrade() {
@@ -3382,6 +3756,183 @@ fn refresh_dm_ui(ui: &Weak<MainWindow>, state: &EngineState) {
             w.set_dm_messages(ModelRc::new(VecModel::from(items)));
         }
     });
+}
+
+fn is_inline_image_url(url: &str) -> bool {
+    if url.is_empty() {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    let path = lower.split('?').next().unwrap_or(&lower);
+    path.ends_with(".gif")
+        || path.ends_with(".png")
+        || path.ends_with(".jpg")
+        || path.ends_with(".jpeg")
+        || path.ends_with(".webp")
+        || lower.contains("tenor.com/")
+        || lower.contains("giphy.com/")
+        || lower.contains("klipy.com/")
+}
+
+fn spawn_url_image_fetches(
+    config: &AppConfig,
+    cmd_tx: &Sender<AppCommand>,
+    to_download: Vec<(String, String)>,
+) {
+    if to_download.is_empty() {
+        return;
+    }
+    let api_dl = api_client(config);
+    let tx = cmd_tx.clone();
+    let _ = std::thread::Builder::new()
+        .name("cpx-chat-img".to_owned())
+        .spawn(move || {
+            for (key, url) in to_download.into_iter().take(8) {
+                let decoded = api_dl
+                    .fetch_url_bytes(&url)
+                    .ok()
+                    .and_then(|b| decode_image_bytes(&b, 380));
+                let _ = tx.send(AppCommand::ImageCached {
+                    key,
+                    image: decoded,
+                });
+            }
+        });
+}
+
+fn push_custom_sounds_ui(ui: &Weak<MainWindow>, config: &AppConfig, hotkeys: &HotkeyService) {
+    let mut hk = HotkeyConfig::from_strings(
+        &config.voice.ptt_key,
+        &config.voice.mute_shortcut,
+        &config.voice.deafen_shortcut,
+    );
+    hk.sound_shortcuts = config
+        .soundpad_sounds
+        .iter()
+        .map(|s| crate::hotkeys::Shortcut::parse(&s.shortcut))
+        .collect();
+    hotkeys.update(hk);
+
+    let items: Vec<(String, String, i32, String)> = config
+        .soundpad_sounds
+        .iter()
+        .map(|s| {
+            (
+                s.id.clone(),
+                s.name.clone(),
+                i32::from(s.volume_pct),
+                s.shortcut.clone(),
+            )
+        })
+        .collect();
+    let ui_c = ui.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(w) = ui_c.upgrade() {
+            let model: Vec<CustomSoundItem> = items
+                .into_iter()
+                .map(|(id, name, volume_pct, shortcut)| CustomSoundItem {
+                    id: SharedString::from(id),
+                    name: SharedString::from(name),
+                    volume_pct,
+                    shortcut: SharedString::from(shortcut),
+                })
+                .collect();
+            w.set_custom_sounds(ModelRc::new(VecModel::from(model)));
+        }
+    });
+}
+
+fn play_soundpad_by_id(ui: &Weak<MainWindow>, state: &mut EngineState, id: &str) {
+    let Some(r) = state.room.as_mut() else {
+        return;
+    };
+    let Some(v) = r.voice.as_ref() else {
+        show_toast(
+            ui,
+            &mut state.toast_expires,
+            "Entre na voz para tocar sons no soundpad.",
+        );
+        return;
+    };
+    if let Some(saved) = state.config.soundpad_sounds.iter().find(|s| s.id == id) {
+        match load_saved_sound_samples(saved) {
+            Ok(samples) => {
+                let gain = (f32::from(saved.volume_pct.clamp(10, 200))) / 100.0;
+                v.play_soundpad(samples, gain);
+                r.client.broadcast_signal(json!({ "sound": saved.name }));
+                show_toast(
+                    ui,
+                    &mut state.toast_expires,
+                    &format!("🔊 Soundpad: {}", saved.name),
+                );
+            }
+            Err(err) => {
+                show_toast(ui, &mut state.toast_expires, &err);
+            }
+        }
+        return;
+    }
+    let clip = synth_soundpad_clip(id);
+    if !clip.is_empty() {
+        let label = match id {
+            "buzina" => "Buzina",
+            "vitoria" => "Vitória",
+            "derrota" => "Derrota",
+            "moeda" => "Moeda",
+            "alarme" => "Alarme",
+            "ping" => "Ping",
+            other => other,
+        };
+        v.play_soundpad(clip, 0.85);
+        r.client.broadcast_signal(json!({ "sound": label }));
+    }
+}
+
+fn build_report_body(
+    config: &AppConfig,
+    account: Option<&AccountUser>,
+    room: &ActiveRoom,
+    peer_id: u64,
+    reason: &str,
+    note: &str,
+) -> String {
+    let target = room.peers.get(&peer_id);
+    let who = target
+        .map(PeerState::display_name)
+        .unwrap_or_else(|| format!("Participante {peer_id}"));
+    let sharing_tag = if target.is_some_and(|p| p.sharing) {
+        ", compartilhando a tela"
+    } else {
+        ""
+    };
+    let reporter_handle = account
+        .and_then(|u| u.username.as_deref())
+        .filter(|u| !u.is_empty())
+        .map(|u| format!(" (@{u})"))
+        .unwrap_or_default();
+    let note_clean = if note.trim().is_empty() {
+        "(não escrito)"
+    } else {
+        note.trim()
+    };
+    format!(
+        "Motivo: {reason}\nQuem: {who} (participante {peer_id}{sharing_tag})\nSala: {}/room/{}\nQuem denuncia: {}{reporter_handle}\n\nO que aconteceu:\n{note_clean}\n\nSe tiver um print, anexe a este e-mail.",
+        config.server_url.trim_end_matches('/'),
+        room.room_id,
+        display_nick(config),
+    )
+}
+
+fn url_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn refresh_lobby_and_groups(ui: &Weak<MainWindow>, state: &mut EngineState) {

@@ -15,6 +15,7 @@ mod hotkeys;
 mod media;
 mod notify;
 mod overlay;
+mod soundpad;
 mod video;
 #[cfg(target_os = "linux")]
 mod wayland_portal;
@@ -203,6 +204,19 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let eng = engine.clone();
+        ui.on_toggle_share_audio_mute(move || eng.send(AppCommand::ToggleShareAudioMute));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_change_share_quality(move |h, fps| {
+            eng.send(AppCommand::ChangeShareQuality {
+                height: h.clamp(480, 1440) as u32,
+                fps: fps.clamp(15, 60) as u32,
+            });
+        });
+    }
+    {
+        let eng = engine.clone();
         ui.on_watch_screen(move |peer_id| {
             if peer_id >= 0 {
                 eng.send(AppCommand::WatchScreen(peer_id as u64));
@@ -234,11 +248,61 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let eng = engine.clone();
+        ui.on_toggle_room_lock(move || eng.send(AppCommand::ToggleRoomLock));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_kick_peer(move |peer_id| {
+            if peer_id >= 0 {
+                eng.send(AppCommand::KickPeer(peer_id as u64));
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_submit_report_email(move |peer_id, reason, note| {
+            if peer_id >= 0 {
+                eng.send(AppCommand::SubmitReportEmail {
+                    peer_id: peer_id as u64,
+                    reason: reason.to_string(),
+                    note: note.to_string(),
+                });
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_copy_report_text(move |peer_id, reason, note| {
+            if peer_id >= 0 {
+                eng.send(AppCommand::CopyReportText {
+                    peer_id: peer_id as u64,
+                    reason: reason.to_string(),
+                    note: note.to_string(),
+                });
+            }
+        });
+    }
+    {
+        let eng = engine.clone();
         ui.on_send_reaction(move |emoji| eng.send(AppCommand::SendReaction(emoji.to_string())));
     }
     {
         let eng = engine.clone();
         ui.on_play_soundpad(move |id| eng.send(AppCommand::PlaySoundpad(id.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_stop_soundpad(move || eng.send(AppCommand::StopSoundpad));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_add_custom_sound(move || eng.send(AppCommand::AddCustomSound));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_delete_custom_sound(move |id| {
+            eng.send(AppCommand::DeleteCustomSound(id.to_string()));
+        });
     }
     {
         let eng = engine.clone();

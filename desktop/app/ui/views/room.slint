@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Tokens } from "../tokens.slint";
-import { ChatItem, LiveScreenItem, PeerItem, SavedRoomItem } from "../types.slint";
+import { ChatItem, CustomSoundItem, GifPickerItem, LiveScreenItem, PeerItem, SavedRoomItem } from "../types.slint";
 import { CpxAvatar, CpxButton, CpxCircleButton, CpxIcon, CpxInput, SelfProfileBar } from "../components.slint";
 
 // Single participant card shown inside the room stage grid (#tiles)
@@ -79,7 +79,10 @@ export component RoomView inherits VerticalLayout {
     in-out property <bool> chat-open: true;
     in-out property <bool> reactions-open: false;
     in-out property <bool> soundpad-open: false;
+    in-out property <bool> quality-pop-open: false;
     in-out property <bool> chat-emoji-open: false;
+    in-out property <bool> chat-gif-open: false;
+    in-out property <string> chat-gif-query: "";
     in-out property <int> unread-chat-count: 0;
     in-out property <bool> video-fullscreen: false;
     in-out property <int> screen-volume-pct: 100;
@@ -91,13 +94,18 @@ export component RoomView inherits VerticalLayout {
     in property <string> toast-text;
     in property <int> peer-count;
     in property <int> max-peers;
+    in property <bool> is-room-owner;
+    in property <bool> room-locked;
     in property <bool> voice-joined;
     in property <bool> voice-muted;
     in property <bool> voice-deafened;
     in property <bool> ptt-enabled;
     in property <bool> ptt-active;
     in property <bool> sharing-screen;
+    in property <bool> share-has-audio;
+    in property <bool> share-audio-muted;
     in property <int> share-viewers-count;
+    in property <string> share-viewers-label;
     in property <bool> watching-video;
     in property <int> watching-peer-id;
     in property <string> watching-label;
@@ -109,6 +117,9 @@ export component RoomView inherits VerticalLayout {
     in property <[LiveScreenItem]> live-screens;
     in property <[ChatItem]> chat-messages;
     in property <[SavedRoomItem]> saved-rooms;
+    in property <[CustomSoundItem]> custom-sounds;
+    in property <[GifPickerItem]> gif-results;
+    in property <bool> gif-loading;
 
     callback go-home;
     callback copy-text(string, string);
@@ -116,22 +127,32 @@ export component RoomView inherits VerticalLayout {
     callback create-room(string);
     callback leave-room;
     callback send-chat(string);
+    callback search-gifs(string);
     callback toggle-voice;
     callback toggle-mute;
     callback toggle-deafen;
     callback open-share-picker;
     callback stop-share;
+    callback toggle-share-audio-mute;
+    callback change-share-quality(int, int);
     callback watch-screen(int);
     callback stop-watching;
     callback wake-peer(int);
     callback adjust-peer-volume(int, int);
+    callback toggle-room-lock;
+    callback kick-peer(int);
+    callback open-report(int, string);
     callback send-reaction(string);
     callback play-soundpad(string);
+    callback stop-soundpad;
+    callback add-custom-sound;
+    callback delete-custom-sound(string);
     callback set-screen-volume(int);
     callback set-fullscreen(bool);
     callback open-settings;
     callback toggle-invisible;
     callback open-url(string);
+    callback open-image-preview(image);
 
     horizontal-stretch: 1;
     spacing: 0px;
@@ -240,6 +261,28 @@ export component RoomView inherits VerticalLayout {
                                 }
                             }
                         }
+                    }
+                }
+
+                if is-room-owner: CpxButton {
+                    label: room-locked ? "🔒 Destrancar" : "🔓 Trancar";
+                    variant: room-locked ? "danger" : "ghost";
+                    small: true;
+                    y: 13px;
+                    clicked => { root.toggle-room-lock(); }
+                }
+
+                if !is-room-owner && room-locked: Rectangle {
+                    height: 26px;
+                    y: 15px;
+                    border-radius: 13px;
+                    background: Tokens.danger-bg;
+                    border-width: 1px;
+                    border-color: Tokens.danger;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        Text { text: "🔒 Trancada"; color: Tokens.danger; font-size: 11px; font-weight: 700; vertical-alignment: center; }
                     }
                 }
 
@@ -465,22 +508,62 @@ export component RoomView inherits VerticalLayout {
                                                 }
                                             }
 
-                                            if !p.is-self: Rectangle {
-                                                width: 28px;
-                                                height: 28px;
-                                                y: 2px;
-                                                border-radius: 6px;
-                                                background: wake-ta.has-hover ? Tokens.raised-2 : transparent;
-                                                CpxIcon {
-                                                    x: 6px;
-                                                    y: 6px;
-                                                    icon-size: 15px;
-                                                    icon-color: wake-ta.has-hover ? Tokens.live : Tokens.muted;
-                                                    commands: "M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9 M13.73 21a2 2 0 0 1-3.46 0";
+                                            if !p.is-self: HorizontalLayout {
+                                                spacing: 2px;
+                                                Rectangle {
+                                                    width: 26px;
+                                                    height: 26px;
+                                                    y: 3px;
+                                                    border-radius: 6px;
+                                                    background: wake-ta.has-hover ? Tokens.raised-2 : transparent;
+                                                    CpxIcon {
+                                                        x: 5px;
+                                                        y: 5px;
+                                                        icon-size: 15px;
+                                                        icon-color: wake-ta.has-hover ? Tokens.live : Tokens.muted;
+                                                        commands: "M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9 M13.73 21a2 2 0 0 1-3.46 0";
+                                                    }
+                                                    wake-ta := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.wake-peer(p.id); }
+                                                    }
                                                 }
-                                                wake-ta := TouchArea {
-                                                    mouse-cursor: pointer;
-                                                    clicked => { root.wake-peer(p.id); }
+                                                Rectangle {
+                                                    width: 24px;
+                                                    height: 26px;
+                                                    y: 3px;
+                                                    border-radius: 6px;
+                                                    background: rep-ta.has-hover ? Tokens.raised-2 : transparent;
+                                                    Text {
+                                                        text: "⚑";
+                                                        color: rep-ta.has-hover ? Tokens.danger : Tokens.faint;
+                                                        font-size: 12px;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    rep-ta := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.open-report(p.id, p.name); }
+                                                    }
+                                                }
+                                                if is-room-owner: Rectangle {
+                                                    width: 24px;
+                                                    height: 26px;
+                                                    y: 3px;
+                                                    border-radius: 6px;
+                                                    background: kick-ta.has-hover ? Tokens.danger-bg : transparent;
+                                                    Text {
+                                                        text: "✕";
+                                                        color: kick-ta.has-hover ? Tokens.danger : Tokens.faint;
+                                                        font-size: 11px;
+                                                        font-weight: 700;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    kick-ta := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => { root.kick-peer(p.id); }
+                                                    }
                                                 }
                                             }
                                         }
@@ -939,34 +1022,124 @@ export component RoomView inherits VerticalLayout {
                     }
                 }
 
-                // Soundpad tray (plays clips directly into the voice call)
-                if soundpad-open && !video-fullscreen: HorizontalLayout {
+                // Live quality switcher tray (opened from .live-pill)
+                if quality-pop-open && sharing-screen && !video-fullscreen: HorizontalLayout {
                     alignment: center;
                     Rectangle {
-                        height: 44px;
-                        border-radius: 22px;
+                        height: 42px;
+                        border-radius: 21px;
                         background: Tokens.frame;
                         border-width: 1px;
-                        border-color: Tokens.border;
+                        border-color: Tokens.live;
 
                         HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 10px;
                             spacing: 6px;
-                            for pad in [
-                                { id: "buzina", label: "📣 Buzina" },
-                                { id: "vitoria", label: "🏆 Vitória" },
-                                { id: "derrota", label: "🎺 Derrota" },
-                                { id: "moeda", label: "🪙 Moeda" },
-                                { id: "alarme", label: "🔔 Alarme" },
-                                { id: "ping", label: "✨ Ping" },
+                            for preset in [
+                                { h: 720, f: 30, lbl: "720p30" },
+                                { h: 720, f: 60, lbl: "720p60" },
+                                { h: 1080, f: 30, lbl: "1080p30" },
+                                { h: 1080, f: 60, lbl: "1080p60" },
+                                { h: 1440, f: 30, lbl: "1440p30" },
                             ]: CpxButton {
-                                label: pad.label;
-                                variant: "default";
+                                label: preset.lbl;
+                                variant: (share-height == preset.h && share-fps == preset.f) ? "live" : "default";
                                 small: true;
                                 pill: true;
-                                y: 7px;
-                                clicked => { root.play-soundpad(pad.id); }
+                                y: 6px;
+                                clicked => {
+                                    root.quality-pop-open = false;
+                                    root.change-share-quality(preset.h, preset.f);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Soundpad tray (built-ins + custom .wav clips + Stop + Add WAV)
+                if soundpad-open && !video-fullscreen: HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        border-radius: 14px;
+                        background: Tokens.frame;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+
+                        VerticalLayout {
+                            padding: 8px;
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                for pad in [
+                                    { id: "buzina", label: "📣 Buzina" },
+                                    { id: "vitoria", label: "🏆 Vitória" },
+                                    { id: "derrota", label: "🎺 Derrota" },
+                                    { id: "moeda", label: "🪙 Moeda" },
+                                    { id: "alarme", label: "🔔 Alarme" },
+                                    { id: "ping", label: "✨ Ping" },
+                                ]: CpxButton {
+                                    label: pad.label;
+                                    variant: "default";
+                                    small: true;
+                                    pill: true;
+                                    clicked => { root.play-soundpad(pad.id); }
+                                }
+                                CpxButton {
+                                    label: "+ WAV";
+                                    variant: "accent";
+                                    small: true;
+                                    pill: true;
+                                    clicked => { root.add-custom-sound(); }
+                                }
+                                CpxButton {
+                                    label: "■ Parar";
+                                    variant: "ghost";
+                                    small: true;
+                                    pill: true;
+                                    clicked => { root.stop-soundpad(); }
+                                }
+                            }
+
+                            if custom-sounds.length > 0: HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                for cs in custom-sounds: Rectangle {
+                                    height: 28px;
+                                    border-radius: 14px;
+                                    background: Tokens.card;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 6px;
+                                        spacing: 6px;
+                                        Text {
+                                            text: "🔊 " + cs.name;
+                                            color: Tokens.text;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                            TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.play-soundpad(cs.id); }
+                                            }
+                                        }
+                                        Text {
+                                            text: "✕";
+                                            color: Tokens.faint;
+                                            font-size: 10px;
+                                            vertical-alignment: center;
+                                            TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.delete-custom-sound(cs.id); }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1190,7 +1363,29 @@ export component RoomView inherits VerticalLayout {
                             }
 
                             // Active sharing .live-pill (matches static/room.html `.live-pill`)
-                            if sharing-screen: Rectangle {
+                            if is-room-owner: CpxButton {
+                    label: room-locked ? "🔒 Destrancar" : "🔓 Trancar";
+                    variant: room-locked ? "danger" : "ghost";
+                    small: true;
+                    y: 13px;
+                    clicked => { root.toggle-room-lock(); }
+                }
+
+                if !is-room-owner && room-locked: Rectangle {
+                    height: 26px;
+                    y: 15px;
+                    border-radius: 13px;
+                    background: Tokens.danger-bg;
+                    border-width: 1px;
+                    border-color: Tokens.danger;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        Text { text: "🔒 Trancada"; color: Tokens.danger; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                    }
+                }
+
+                if sharing-screen: Rectangle {
                                 height: 36px;
                                 y: 7px;
                                 border-radius: 18px;
@@ -1220,16 +1415,38 @@ export component RoomView inherits VerticalLayout {
                                             }
                                         }
                                     }
-                                    Text {
-                                        text: share-height + "p" + share-fps;
-                                        color: Tokens.text;
-                                        font-size: 11px;
-                                        font-weight: 600;
-                                        font-family: "JetBrains Mono";
-                                        vertical-alignment: center;
+                                    Rectangle {
+                                        height: 24px;
+                                        y: 6px;
+                                        border-radius: 12px;
+                                        background: q-ta.has-hover ? Tokens.raised-2 : Tokens.raised;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            Text {
+                                                text: share-height + "p" + share-fps + " ▾";
+                                                color: Tokens.text;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                font-family: "JetBrains Mono";
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        q-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.quality-pop-open = !root.quality-pop-open; }
+                                        }
+                                    }
+                                    if share-has-audio: CpxButton {
+                                        label: share-audio-muted ? "🔇" : "🔊";
+                                        variant: share-audio-muted ? "danger" : "default";
+                                        small: true;
+                                        pill: true;
+                                        y: 3px;
+                                        clicked => { root.toggle-share-audio-mute(); }
                                     }
                                     if share-viewers-count > 0: Text {
-                                        text: "· " + share-viewers-count;
+                                        text: share-viewers-label != "" ? "· " + share-viewers-label : "· " + share-viewers-count;
                                         color: Tokens.muted;
                                         font-size: 11px;
                                         vertical-alignment: center;
@@ -1418,7 +1635,23 @@ export component RoomView inherits VerticalLayout {
                                             padding-left: 10px;
                                             padding-right: 10px;
                                             spacing: 4px;
-                                            Text { text: m.text; color: Tokens.text; font-size: 13px; wrap: word-wrap; }
+                                            if m.text != "": Text { text: m.text; color: Tokens.text; font-size: 13px; wrap: word-wrap; }
+                                            if m.has-image: Rectangle {
+                                                height: 150px;
+                                                border-radius: 6px;
+                                                clip: true;
+                                                background: Tokens.bg;
+                                                Image {
+                                                    width: 100%;
+                                                    height: 100%;
+                                                    source: m.image-data;
+                                                    image-fit: contain;
+                                                }
+                                                TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.open-image-preview(m.image-data); }
+                                                }
+                                            }
                                             if m.link-url != "": Text {
                                                 text: "Abrir link ↗";
                                                 color: Tokens.accent;
@@ -1443,7 +1676,24 @@ export component RoomView inherits VerticalLayout {
                                             padding-left: 10px;
                                             padding-right: 10px;
                                             spacing: 4px;
-                                            Text { text: m.text; color: Tokens.on-accent; font-size: 13px; wrap: word-wrap; }
+                                            if m.text != "": Text { text: m.text; color: Tokens.on-accent; font-size: 13px; wrap: word-wrap; }
+                                            if m.has-image: Rectangle {
+                                                width: 196px;
+                                                height: 150px;
+                                                border-radius: 6px;
+                                                clip: true;
+                                                background: Tokens.bg;
+                                                Image {
+                                                    width: 100%;
+                                                    height: 100%;
+                                                    source: m.image-data;
+                                                    image-fit: contain;
+                                                }
+                                                TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.open-image-preview(m.image-data); }
+                                                }
+                                            }
                                             if m.link-url != "": Text {
                                                 text: "Abrir link ↗";
                                                 color: Tokens.on-accent;
@@ -1479,14 +1729,96 @@ export component RoomView inherits VerticalLayout {
                         }
                     }
 
+                    if chat-gif-open: Rectangle {
+                        height: 186px;
+                        border-radius: 8px;
+                        background: Tokens.card;
+                        border-width: 1px;
+                        border-color: Tokens.border;
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CpxInput {
+                                    placeholder: "Buscar GIF…";
+                                    text <=> root.chat-gif-query;
+                                    horizontal-stretch: 1;
+                                    accepted => { root.search-gifs(root.chat-gif-query); }
+                                }
+                                CpxButton {
+                                    label: "Ir";
+                                    variant: "default";
+                                    small: true;
+                                    clicked => { root.search-gifs(root.chat-gif-query); }
+                                }
+                            }
+                            if gif-loading: Text { text: "Buscando GIFs…"; color: Tokens.muted; font-size: 11px; horizontal-alignment: center; }
+                            ScrollView {
+                                vertical-stretch: 1;
+                                content-width: self.visible-width;
+                                VerticalLayout {
+                                    spacing: 4px;
+                                    for g in gif-results: Rectangle {
+                                        height: 54px;
+                                        border-radius: 6px;
+                                        background: rg-ta.has-hover ? Tokens.raised-2 : Tokens.bg;
+                                        clip: true;
+                                        HorizontalLayout {
+                                            padding: 4px;
+                                            spacing: 8px;
+                                            if g.has-preview: Image {
+                                                width: 64px;
+                                                height: 46px;
+                                                source: g.preview;
+                                                image-fit: cover;
+                                            }
+                                            Text {
+                                                text: g.title != "" ? g.title : "GIF";
+                                                color: Tokens.soft;
+                                                font-size: 11px;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                                horizontal-stretch: 1;
+                                            }
+                                        }
+                                        rg-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.send-chat(g.gif-url);
+                                                root.chat-gif-open = false;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     HorizontalLayout {
-                        spacing: 6px;
+                        spacing: 4px;
                         CpxButton {
                             label: "😀";
                             variant: chat-emoji-open ? "default" : "ghost";
                             small: true;
                             y: 3px;
-                            clicked => { root.chat-emoji-open = !root.chat-emoji-open; }
+                            clicked => {
+                                root.chat-emoji-open = !root.chat-emoji-open;
+                                if (root.chat-emoji-open) { root.chat-gif-open = false; }
+                            }
+                        }
+                        CpxButton {
+                            label: "GIF";
+                            variant: chat-gif-open ? "default" : "ghost";
+                            small: true;
+                            y: 3px;
+                            clicked => {
+                                root.chat-gif-open = !root.chat-gif-open;
+                                if (root.chat-gif-open) {
+                                    root.chat-emoji-open = false;
+                                    root.search-gifs(root.chat-gif-query);
+                                }
+                            }
                         }
                         CpxInput {
                             placeholder: "Mensagem";

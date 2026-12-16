@@ -26,6 +26,15 @@ pub struct SavedFriend {
     pub label: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedSound {
+    pub id: String,
+    pub name: String,
+    pub file_name: String,
+    pub volume_pct: u16,
+    pub shortcut: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct VoicePrefs {
     pub ptt: bool,
@@ -96,6 +105,7 @@ pub struct AppConfig {
     pub notifications_enabled: bool,
     pub overlay_enabled: bool,
     pub overlay_corner: String,
+    pub soundpad_sounds: Vec<SavedSound>,
 }
 
 impl Default for AppConfig {
@@ -120,6 +130,7 @@ impl Default for AppConfig {
             notifications_enabled: true,
             overlay_enabled: false,
             overlay_corner: "tl".to_owned(),
+            soundpad_sounds: Vec::new(),
         }
     }
 }

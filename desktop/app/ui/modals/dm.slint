@@ -1,20 +1,27 @@
 import { ScrollView } from "std-widgets.slint";
 import { Tokens } from "../tokens.slint";
-import { ChatItem } from "../types.slint";
+import { ChatItem, GifPickerItem } from "../types.slint";
 import { CpxAvatar, CpxButton, CpxInput } from "../components.slint";
 
 // Direct Message Modal (matches `.dm-dialog`)
 export component DmModal inherits Rectangle {
     in-out property <string> dm-draft;
+    in-out property <bool> dm-emoji-open: false;
+    in-out property <bool> dm-gif-open: false;
+    in-out property <string> dm-gif-query: "";
 
     in property <string> dm-friend-name;
     in property <string> dm-friend-handle;
     in property <string> dm-friend-initial;
     in property <[ChatItem]> dm-messages;
+    in property <[GifPickerItem]> gif-results;
+    in property <bool> gif-loading;
 
     callback close-dm;
     callback send-dm(string);
+    callback search-gifs(string);
     callback open-url(string);
+    callback open-image-preview(image);
 
     width: 100%;
     height: 100%;
@@ -93,7 +100,24 @@ export component DmModal inherits Rectangle {
                                     padding-left: 12px;
                                     padding-right: 12px;
                                     spacing: 3px;
-                                    Text { text: m.text; color: Tokens.text; font-size: 13px; wrap: word-wrap; }
+                                    if m.text != "": Text { text: m.text; color: Tokens.text; font-size: 13px; wrap: word-wrap; }
+                                    if m.has-image: Rectangle {
+                                        width: 240px;
+                                        height: 160px;
+                                        border-radius: 6px;
+                                        clip: true;
+                                        background: Tokens.bg;
+                                        Image {
+                                            width: 100%;
+                                            height: 100%;
+                                            source: m.image-data;
+                                            image-fit: contain;
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open-image-preview(m.image-data); }
+                                        }
+                                    }
                                     if m.link-url != "": Text {
                                         text: "Abrir link ↗";
                                         color: Tokens.accent;
@@ -119,7 +143,24 @@ export component DmModal inherits Rectangle {
                                     padding-left: 12px;
                                     padding-right: 12px;
                                     spacing: 3px;
-                                    Text { text: m.text; color: Tokens.on-accent; font-size: 13px; wrap: word-wrap; }
+                                    if m.text != "": Text { text: m.text; color: Tokens.on-accent; font-size: 13px; wrap: word-wrap; }
+                                    if m.has-image: Rectangle {
+                                        width: 240px;
+                                        height: 160px;
+                                        border-radius: 6px;
+                                        clip: true;
+                                        background: Tokens.bg;
+                                        Image {
+                                            width: 100%;
+                                            height: 100%;
+                                            source: m.image-data;
+                                            image-fit: contain;
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.open-image-preview(m.image-data); }
+                                        }
+                                    }
                                     if m.link-url != "": Text {
                                         text: "Abrir link ↗";
                                         color: Tokens.on-accent;
@@ -146,9 +187,111 @@ export component DmModal inherits Rectangle {
 
             Rectangle { height: 1px; background: Tokens.line; }
 
+            if dm-emoji-open: HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                spacing: 4px;
+                for em in ["😂", "🔥", "❤️", "👍", "👏", "🎉", "💀", "🫡"]: Rectangle {
+                    horizontal-stretch: 1;
+                    height: 30px;
+                    border-radius: 6px;
+                    background: dem-ta.has-hover ? Tokens.raised-2 : Tokens.bg;
+                    Text { text: em; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                    dem-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.dm-draft = root.dm-draft + em;
+                            root.dm-emoji-open = false;
+                        }
+                    }
+                }
+            }
+
+            if dm-gif-open: Rectangle {
+                height: 180px;
+                background: Tokens.frame;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        CpxInput {
+                            placeholder: "Buscar GIF…";
+                            text <=> root.dm-gif-query;
+                            horizontal-stretch: 1;
+                            accepted => { root.search-gifs(root.dm-gif-query); }
+                        }
+                        CpxButton { label: "Buscar"; variant: "default"; small: true; clicked => { root.search-gifs(root.dm-gif-query); } }
+                    }
+                    if gif-loading: Text { text: "Buscando GIFs…"; color: Tokens.muted; font-size: 11px; horizontal-alignment: center; }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        content-width: self.visible-width;
+                        VerticalLayout {
+                            spacing: 4px;
+                            for g in gif-results: Rectangle {
+                                height: 52px;
+                                border-radius: 6px;
+                                background: dg-ta.has-hover ? Tokens.raised-2 : Tokens.bg;
+                                clip: true;
+                                HorizontalLayout {
+                                    padding: 4px;
+                                    spacing: 8px;
+                                    if g.has-preview: Image {
+                                        width: 64px;
+                                        height: 44px;
+                                        source: g.preview;
+                                        image-fit: cover;
+                                    }
+                                    Text {
+                                        text: g.title != "" ? g.title : "GIF";
+                                        color: Tokens.soft;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                                dg-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.send-dm(g.gif-url);
+                                        root.dm-gif-open = false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             HorizontalLayout {
                 padding: 12px;
-                spacing: 8px;
+                spacing: 6px;
+                CpxButton {
+                    label: "😀";
+                    variant: dm-emoji-open ? "default" : "ghost";
+                    small: true;
+                    y: 3px;
+                    clicked => {
+                        root.dm-emoji-open = !root.dm-emoji-open;
+                        if (root.dm-emoji-open) { root.dm-gif-open = false; }
+                    }
+                }
+                CpxButton {
+                    label: "GIF";
+                    variant: dm-gif-open ? "default" : "ghost";
+                    small: true;
+                    y: 3px;
+                    clicked => {
+                        root.dm-gif-open = !root.dm-gif-open;
+                        if (root.dm-gif-open) {
+                            root.dm-emoji-open = false;
+                            root.search-gifs(root.dm-gif-query);
+                        }
+                    }
+                }
                 CpxInput {
                     placeholder: "Mensagem para " + dm-friend-name;
                     text <=> root.dm-draft;

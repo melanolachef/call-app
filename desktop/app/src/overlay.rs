@@ -734,10 +734,10 @@ mod win {
     const DT_END_ELLIPSIS: u32 = 0x8000;
     const DT_CALCRECT: u32 = 0x0400;
 
-    type HDC = *mut c_void;
-    type HGDIOBJ = *mut c_void;
-    type HBITMAP = *mut c_void;
-    type HFONT = *mut c_void;
+    type Hdc = *mut c_void;
+    type Hgdiobj = *mut c_void;
+    type Hbitmap = *mut c_void;
+    type Hfont = *mut c_void;
 
     #[repr(C)]
     struct BlendFunction {
@@ -775,8 +775,8 @@ mod win {
 
     #[link(name = "user32")]
     extern "system" {
-        fn GetDC(hwnd: HWND) -> HDC;
-        fn ReleaseDC(hwnd: HWND, hdc: HDC) -> i32;
+        fn GetDC(hwnd: HWND) -> Hdc;
+        fn ReleaseDC(hwnd: HWND, hdc: Hdc) -> i32;
         fn SystemParametersInfoW(
             ui_action: u32,
             ui_param: u32,
@@ -785,17 +785,17 @@ mod win {
         ) -> i32;
         fn UpdateLayeredWindow(
             hwnd: HWND,
-            hdc_dst: HDC,
+            hdc_dst: Hdc,
             ppt_dst: *const POINT,
             psize: *const SIZE,
-            hdc_src: HDC,
+            hdc_src: Hdc,
             ppt_src: *const POINT,
             cr_key: u32,
             pblend: *const BlendFunction,
             dw_flags: u32,
         ) -> i32;
         fn DrawTextW(
-            hdc: HDC,
+            hdc: Hdc,
             lpch_text: *const u16,
             cch_text: i32,
             lprc: *mut RECT,
@@ -805,18 +805,18 @@ mod win {
 
     #[link(name = "gdi32")]
     extern "system" {
-        fn CreateCompatibleDC(hdc: HDC) -> HDC;
-        fn DeleteDC(hdc: HDC) -> i32;
-        fn SelectObject(hdc: HDC, obj: HGDIOBJ) -> HGDIOBJ;
-        fn DeleteObject(obj: HGDIOBJ) -> i32;
+        fn CreateCompatibleDC(hdc: Hdc) -> Hdc;
+        fn DeleteDC(hdc: Hdc) -> i32;
+        fn SelectObject(hdc: Hdc, obj: Hgdiobj) -> Hgdiobj;
+        fn DeleteObject(obj: Hgdiobj) -> i32;
         fn CreateDIBSection(
-            hdc: HDC,
+            hdc: Hdc,
             pbmi: *const BitmapInfo,
             usage: u32,
             ppv_bits: *mut *mut c_void,
             h_section: *mut c_void,
             offset: u32,
-        ) -> HBITMAP;
+        ) -> Hbitmap;
         fn CreateFontW(
             c_height: i32,
             c_width: i32,
@@ -832,9 +832,9 @@ mod win {
             i_quality: u32,
             i_pitch_and_family: u32,
             psz_face_name: *const u16,
-        ) -> HFONT;
-        fn SetBkMode(hdc: HDC, mode: i32) -> i32;
-        fn SetTextColor(hdc: HDC, color: u32) -> u32;
+        ) -> Hfont;
+        fn SetBkMode(hdc: Hdc, mode: i32) -> i32;
+        fn SetTextColor(hdc: Hdc, color: u32) -> u32;
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -972,9 +972,9 @@ mod win {
             );
 
             let mut alpha = vec![0u8; (w as usize) * (h as usize)];
-            for i in 0..alpha.len() {
+            for (i, dst) in alpha.iter_mut().enumerate() {
                 let p = i * 4;
-                alpha[i] = raw[p].max(raw[p + 1]).max(raw[p + 2]);
+                *dst = raw[p].max(raw[p + 1]).max(raw[p + 2]);
             }
 
             let _ = SelectObject(mem_dc, old_bmp);

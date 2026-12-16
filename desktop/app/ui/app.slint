@@ -10,6 +10,7 @@ import {
     AudioDeviceItem,
     CaptureSourceItem,
     ChatItem,
+    CustomSoundItem,
     FriendItem,
     GifPickerItem,
     GroupChannelItem,
@@ -29,6 +30,7 @@ import { RoomView } from "./views/room.slint";
 import { SettingsView } from "./views/settings.slint";
 import { SharePickerModal } from "./modals/share_picker.slint";
 import { DmModal } from "./modals/dm.slint";
+import { ReportModal } from "./modals/report.slint";
 import { JoinInviteModal, NewGroupModal } from "./modals/room_modals.slint";
 
 // Re-export all data structs so `slint::include_modules!()` exposes the exact Rust types.
@@ -36,6 +38,7 @@ export {
     AudioDeviceItem,
     CaptureSourceItem,
     ChatItem,
+    CustomSoundItem,
     FriendItem,
     GifPickerItem,
     GroupChannelItem,
@@ -70,6 +73,9 @@ export component MainWindow inherits Window {
     in-out property <bool> new-group-open: false;
     in-out property <bool> join-modal-open: false;
     in-out property <bool> dm-open: false;
+    in-out property <bool> report-open: false;
+    in-out property <int> report-target-id: -1;
+    in-out property <string> report-target-name: "";
     in-out property <bool> lightbox-open: false;
     in-out property <image> lightbox-image;
     in-out property <string> status-text: "Pronto";
@@ -171,11 +177,17 @@ export component MainWindow inherits Window {
     in-out property <string> room-title: "";
     in-out property <int> peer-count: 1;
     in-out property <int> max-peers: 12;
+    in-out property <bool> is-room-owner: false;
+    in-out property <bool> room-locked: false;
     in-out property <bool> voice-joined: false;
     in-out property <bool> voice-muted: false;
     in-out property <bool> voice-deafened: false;
     in-out property <bool> sharing-screen: false;
+    in-out property <bool> share-has-audio: false;
+    in-out property <bool> share-audio-muted: false;
     in-out property <int> share-viewers-count: 0;
+    in-out property <string> share-viewers-label: "";
+    in-out property <[CustomSoundItem]> custom-sounds: [];
     in-out property <bool> room-chat-open: true;
     in-out property <int> unread-chat-count: 0;
     in-out property <bool> video-fullscreen: false;
@@ -203,12 +215,21 @@ export component MainWindow inherits Window {
     callback open-share-picker();
     callback start-share-source(string, bool, int, int);
     callback stop-share();
+    callback toggle-share-audio-mute();
+    callback change-share-quality(int, int);
     callback watch-screen(int);
     callback stop-watching();
     callback wake-peer(int);
     callback adjust-peer-volume(int, int);
+    callback toggle-room-lock();
+    callback kick-peer(int);
+    callback submit-report-email(int, string, string);
+    callback copy-report-text(int, string, string);
     callback send-reaction(string);
     callback play-soundpad(string);
+    callback stop-soundpad();
+    callback add-custom-sound();
+    callback delete-custom-sound(string);
     callback set-screen-volume(int);
     callback set-fullscreen(bool);
     callback toggle-invisible();
@@ -438,13 +459,18 @@ export component MainWindow inherits Window {
                 toast-text: root.toast-text;
                 peer-count: root.peer-count;
                 max-peers: root.max-peers;
+                is-room-owner: root.is-room-owner;
+                room-locked: root.room-locked;
                 voice-joined: root.voice-joined;
                 voice-muted: root.voice-muted;
                 voice-deafened: root.voice-deafened;
                 ptt-enabled: root.ptt-enabled;
                 ptt-active: root.ptt-active;
                 sharing-screen: root.sharing-screen;
+                share-has-audio: root.share-has-audio;
+                share-audio-muted: root.share-audio-muted;
                 share-viewers-count: root.share-viewers-count;
+                share-viewers-label: root.share-viewers-label;
                 watching-video: root.watching-video;
                 watching-peer-id: root.watching-peer-id;
                 watching-label: root.watching-label;
@@ -456,6 +482,9 @@ export component MainWindow inherits Window {
                 live-screens: root.live-screens;
                 chat-messages: root.chat-messages;
                 saved-rooms: root.saved-rooms;
+                custom-sounds: root.custom-sounds;
+                gif-results: root.gif-results;
+                gif-loading: root.gif-loading;
 
                 go-home => { root.viewing-room = false; }
                 copy-text(txt, lbl) => { root.copy-text(txt, lbl); }
@@ -463,22 +492,39 @@ export component MainWindow inherits Window {
                 create-room(name) => { root.create-room(name); }
                 leave-room => { root.leave-room(); }
                 send-chat(msg) => { root.send-chat(msg); }
+                search-gifs(q) => { root.search-gifs(q); }
                 toggle-voice => { root.toggle-voice(); }
                 toggle-mute => { root.toggle-mute(); }
                 toggle-deafen => { root.toggle-deafen(); }
                 open-share-picker => { root.open-share-picker(); }
                 stop-share => { root.stop-share(); }
+                toggle-share-audio-mute => { root.toggle-share-audio-mute(); }
+                change-share-quality(h, f) => { root.change-share-quality(h, f); }
                 watch-screen(id) => { root.watch-screen(id); }
                 stop-watching => { root.stop-watching(); }
                 wake-peer(id) => { root.wake-peer(id); }
                 adjust-peer-volume(id, delta) => { root.adjust-peer-volume(id, delta); }
+                toggle-room-lock => { root.toggle-room-lock(); }
+                kick-peer(id) => { root.kick-peer(id); }
+                open-report(id, name) => {
+                    root.report-target-id = id;
+                    root.report-target-name = name;
+                    root.report-open = true;
+                }
                 send-reaction(emoji) => { root.send-reaction(emoji); }
                 play-soundpad(id) => { root.play-soundpad(id); }
+                stop-soundpad => { root.stop-soundpad(); }
+                add-custom-sound => { root.add-custom-sound(); }
+                delete-custom-sound(id) => { root.delete-custom-sound(id); }
                 set-screen-volume(pct) => { root.set-screen-volume(pct); }
                 set-fullscreen(fs) => { root.set-fullscreen(fs); }
                 open-settings => { root.settings-open = true; }
                 toggle-invisible => { root.toggle-invisible(); }
                 open-url(url) => { root.open-url(url); }
+                open-image-preview(img) => {
+                    root.lightbox-image = img;
+                    root.lightbox-open = true;
+                }
             }
             }
         }
@@ -558,9 +604,26 @@ export component MainWindow inherits Window {
         dm-friend-handle: root.dm-friend-handle;
         dm-friend-initial: root.dm-friend-initial;
         dm-messages: root.dm-messages;
+        gif-results: root.gif-results;
+        gif-loading: root.gif-loading;
         close-dm => { root.close-dm(); }
         send-dm(txt) => { root.send-dm(txt); }
+        search-gifs(q) => { root.search-gifs(q); }
         open-url(url) => { root.open-url(url); }
+        open-image-preview(img) => {
+            root.lightbox-image = img;
+            root.lightbox-open = true;
+        }
+    }
+
+    if report-open: ReportModal {
+        target-peer-id: root.report-target-id;
+        target-name: root.report-target-name;
+        is-room-owner: root.is-room-owner;
+        close => { root.report-open = false; }
+        submit-email(pid, reason, note) => { root.submit-report-email(pid, reason, note); }
+        copy-report(pid, reason, note) => { root.copy-report-text(pid, reason, note); }
+        kick-peer(pid) => { root.kick-peer(pid); }
     }
 
     if share-picker-open: SharePickerModal {
