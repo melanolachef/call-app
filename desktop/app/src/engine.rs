@@ -26,23 +26,29 @@ use slint::{
 };
 
 use crate::auth::start_google_login;
+use crate::camera::{CameraCapture, CAM_BITRATE, CAM_FPS, CAM_HEIGHT, CAM_WIDTH};
 use crate::capture::{
     capture_source_thumbnail, fit_dimensions, list_capture_sources, window_pid_for_source,
     CaptureSource, ScreenCapture,
 };
 use crate::clipboard::{copy_to_clipboard, read_clipboard_image_png};
-use crate::hotkeys::{HotkeyConfig, HotkeyEvent, HotkeyService};
+use crate::hotkeys::{CaptureTarget, HotkeyConfig, HotkeyEvent, HotkeyService};
 use crate::media::{
-    decode_data_url_image, decode_image_bytes, extract_first_url, format_day_label,
-    format_time_hhmm, local_day_number, normalize_unix_secs, prepare_image_for_upload,
-    synth_soundpad_clip, DecodedImage,
+    decode_data_url_image, decode_image_bytes, encode_avatar_data_url, extract_first_url,
+    format_day_label, format_time_hhmm, local_day_number, normalize_unix_secs,
+    prepare_image_for_upload, synth_soundpad_clip, DecodedImage,
 };
 use crate::notify::send_notification;
+use crate::overlay::{OverlayCorner, OverlayPerson, OverlayService, OverlayState};
+use crate::soundpad::{
+    import_wav_file, load_saved_sound_samples, pick_image_file_dialog, pick_wav_file_dialog,
+    remove_saved_sound_file, SOUND_MAX_COUNT,
+};
 use crate::video::{render_status_frame, PortableH264Encoder, RgbFrame, VideoDecoder};
 use crate::{
-    AudioDeviceItem, CaptureSourceItem, ChatItem, FriendItem, GifPickerItem, GroupChannelItem,
-    GroupItem, GroupMemberItem, GroupRoomItem, GroupRoomPersonItem, LiveScreenItem, MainWindow,
-    PeerItem, PendingRequestItem, SavedRoomItem,
+    AudioDeviceItem, CaptureSourceItem, ChatItem, CustomSoundItem, FriendItem, GifPickerItem,
+    GroupChannelItem, GroupItem, GroupMemberItem, GroupRoomItem, GroupRoomPersonItem,
+    LiveScreenItem, MainWindow, PeerItem, PendingRequestItem, SavedRoomItem,
 };
 
 const TOAST_TTL: Duration = Duration::from_millis(3500);
@@ -74,6 +80,7 @@ pub enum AppCommand {
     ToggleVoice,
     ToggleMute,
     ToggleDeafen,
+    ToggleCamera,
     SetPttActive(bool),
     OpenSharePicker,
     StartShareSource {
@@ -83,6 +90,11 @@ pub enum AppCommand {
         fps: u32,
     },
     StopShare,
+    ToggleShareAudioMute,
+    ChangeShareQuality {
+        height: u32,
+        fps: u32,
+    },
     WatchScreen(u64),
     StopWatching,
     WakePeer(u64),
@@ -90,12 +102,28 @@ pub enum AppCommand {
         peer_id: u64,
         delta_pct: i32,
     },
+    ToggleRoomLock,
+    KickPeer(u64),
+    SubmitReportEmail {
+        peer_id: u64,
+        reason: String,
+        note: String,
+    },
+    CopyReportText {
+        peer_id: u64,
+        reason: String,
+        note: String,
+    },
     SendReaction(String),
     PlaySoundpad(String),
+    StopSoundpad,
+    AddCustomSound,
+    DeleteCustomSound(String),
     SetScreenVolume(i32),
     ToggleInvisible,
     SendGroupGif(String),
     PasteGroupImage,
+    UploadGroupImageFile,
     SearchGifs(String),
     CopyText {
         text: String,
@@ -122,6 +150,18 @@ pub enum AppCommand {
     JoinInvite(String),
     AddGroupChannel(String),
     AddGroupRoom(String),
+    RenameGroup(String),
+    PickGroupIcon,
+    ClearGroupIcon,
+    ReinviteGroup,
+    LeaveGroup,
+    DeleteGroup,
+    RemoveGroupChannel(i64),
+    RemoveGroupRoom(String),
+    KickGroupMember(i64),
+    PickProfilePhoto,
+    ClearProfilePhoto,
+    SetBannerColor(String),
     SetAppearance {
         theme: String,
         accent: String,
@@ -136,6 +176,22 @@ pub enum AppCommand {
     SelectOutputDevice(String),
     SetAutostart(bool),
     SetMinimizeToTray(bool),
+    SetNotificationsEnabled(bool),
+    SetOverlayEnabled(bool),
+    SetOverlayCorner(String),
+    BeginHotkeyCapture(String),
+    CancelHotkeyCapture,
+    ResetDefaultShortcuts,
+    HotkeyCaptured {
+        target: CaptureTarget,
+        spec: String,
+    },
+    HotkeyCaptureCancelled,
+    PlaySoundpadIndex(usize),
+    UpdateAvailable {
+        version: String,
+        url: String,
+    },
     ImageCached {
         key: String,
         image: Option<DecodedImage>,
@@ -169,6 +225,9 @@ struct LocalShareRunner {
     stop: Arc<AtomicBool>,
     keyframe: Arc<AtomicBool>,
     target_bitrate: Arc<AtomicU32>,
+    has_audio: bool,
+    audio_muted: Arc<AtomicBool>,
+    source: Option<CaptureSource>,
     #[cfg(windows)]
     gpu_sharer: Option<crate::win_gpu_share::Sharer>,
     video_thread: Option<JoinHandle<()>>,
@@ -193,6 +252,22 @@ impl Drop for LocalShareRunner {
     }
 }
 
+struct LocalCameraRunner {
+    stop: Arc<AtomicBool>,
+    keyframe: Arc<AtomicBool>,
+    rx: Receiver<(Frame, RgbFrame)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for LocalCameraRunner {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
 struct ActiveRoom {
     room_id: String,
     room_title: String,
@@ -202,6 +277,7 @@ struct ActiveRoom {
     native_recv: NativeReceiver,
     my_id: Option<u64>,
     owner: Option<u64>,
+    locked: bool,
     max_peers: u32,
     ice: Vec<IceServer>,
     peers: BTreeMap<u64, PeerState>,
@@ -224,11 +300,18 @@ struct ActiveRoom {
     last_video_stats: String,
     local_share: Option<LocalShareRunner>,
     share_rx: Option<Receiver<SignalEvent>>,
+    local_cam: Option<LocalCameraRunner>,
+    local_cam_frame: Option<Arc<RgbFrame>>,
+    cam_watchers: HashSet<u64>,
+    cam_decoders: HashMap<u64, VideoDecoder>,
+    cam_frames: HashMap<u64, Arc<RgbFrame>>,
+    last_cam_ui_push: Instant,
 }
 
 struct EngineState {
     config: AppConfig,
     cmd_tx: Sender<AppCommand>,
+    overlay: OverlayService,
     room: Option<ActiveRoom>,
     cached_sources: Vec<CaptureSource>,
     account: Option<AccountUser>,
@@ -248,6 +331,8 @@ struct EngineState {
     group_members_cache: BTreeMap<i64, Vec<GroupMemberInfo>>,
     image_cache: HashMap<String, Option<DecodedImage>>,
     image_inflight: HashSet<String>,
+    last_mic_meter_push: Instant,
+    last_mic_level: u8,
     toast_expires: Option<Instant>,
 }
 
@@ -304,6 +389,7 @@ struct RawPeerItem {
     name: String,
     initial: String,
     photo: Option<DecodedImage>,
+    cam_frame: Option<Arc<RgbFrame>>,
     status: String,
     in_voice: bool,
     muted: bool,
@@ -325,12 +411,24 @@ impl RawPeerItem {
             }
             None => (false, Image::default()),
         };
+        let (has_cam, cam_frame) = match self.cam_frame {
+            Some(frame) => {
+                let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(frame.width, frame.height);
+                let dst = buf.make_mut_bytes();
+                let n = dst.len().min(frame.rgb.len());
+                dst[..n].copy_from_slice(&frame.rgb[..n]);
+                (true, Image::from_rgb8(buf))
+            }
+            None => (false, Image::default()),
+        };
         PeerItem {
             id: self.id,
             name: SharedString::from(self.name),
             initial: SharedString::from(self.initial),
             has_photo,
             photo,
+            has_cam,
+            cam_frame,
             status: SharedString::from(self.status),
             in_voice: self.in_voice,
             muted: self.muted,
@@ -428,6 +526,11 @@ fn run_engine(
                 HotkeyEvent::PttChanged(down) => AppCommand::SetPttActive(down),
                 HotkeyEvent::ToggleMute => AppCommand::ToggleMute,
                 HotkeyEvent::ToggleDeafen => AppCommand::ToggleDeafen,
+                HotkeyEvent::PlaySound(idx) => AppCommand::PlaySoundpadIndex(idx),
+                HotkeyEvent::Captured { target, spec } => {
+                    AppCommand::HotkeyCaptured { target, spec }
+                }
+                HotkeyEvent::CaptureCancelled => AppCommand::HotkeyCaptureCancelled,
             };
             let _ = hk_tx.send(cmd);
         },
@@ -442,10 +545,25 @@ fn run_engine(
         });
     }
 
+    // Background update check against GitHub Releases (non-blocking).
+    {
+        let upd_tx = cmd_tx.clone();
+        let _ = std::thread::Builder::new()
+            .name("cpx-update-check".to_owned())
+            .spawn(move || {
+                if let Some((version, url)) =
+                    crate::desktop_shell::check_for_updates(env!("CARGO_PKG_VERSION"))
+                {
+                    let _ = upd_tx.send(AppCommand::UpdateAvailable { version, url });
+                }
+            });
+    }
+
     let now = Instant::now();
     let mut state = EngineState {
         config,
         cmd_tx,
+        overlay: OverlayService::start(),
         room: None,
         cached_sources: Vec::new(),
         account: None,
@@ -465,11 +583,15 @@ fn run_engine(
         group_members_cache: BTreeMap::new(),
         image_cache: HashMap::new(),
         image_inflight: HashSet::new(),
+        last_mic_meter_push: now,
+        last_mic_level: 0,
         toast_expires: None,
     };
 
     refresh_lobby_and_groups(&ui, &mut state);
     refresh_audio_devices_ui(&ui, &state.config);
+    push_custom_sounds_ui(&ui, &state.config, &hotkeys);
+    push_self_profile_ui(&ui, &state.config);
 
     loop {
         while let Ok(cmd) = rx.try_recv() {
@@ -501,7 +623,7 @@ fn run_engine(
         // Periodically refresh open DM conversation
         if state.active_dm_friend.is_some() && state.last_dm_poll.elapsed() >= DM_POLL_INTERVAL {
             state.last_dm_poll = Instant::now();
-            refresh_dm_ui(&ui, &state);
+            refresh_dm_ui(&ui, &mut state);
         }
 
         // Periodically refresh friends' online/in-call presence while idle on Home
@@ -523,15 +645,46 @@ fn run_engine(
                 turned_away_reason = outcome.turned_away;
             } else {
                 dirty |= pump_voice_events(r);
+                dirty |= pump_camera_events(r);
                 dirty |= pump_share_events(r);
                 dirty |= pump_webrtc(r, &ui);
                 if dirty {
-                    push_room_ui(&ui, &state.config, r);
+                    push_room_ui_with_cache(
+                        &ui,
+                        &state.config,
+                        &state.overlay,
+                        r,
+                        &mut state.image_cache,
+                        &mut state.image_inflight,
+                        &state.cmd_tx,
+                    );
                 }
             }
+            if state.last_mic_meter_push.elapsed() >= Duration::from_millis(60) {
+                state.last_mic_meter_push = Instant::now();
+                let lvl = r.voice.as_ref().map_or(0, VoiceEngine::input_level_pct);
+                if lvl != state.last_mic_level {
+                    state.last_mic_level = lvl;
+                    let ui_c = ui.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = ui_c.upgrade() {
+                            w.set_mic_level_pct(i32::from(lvl));
+                        }
+                    });
+                }
+            }
+        } else if state.last_mic_level != 0 {
+            state.last_mic_level = 0;
+            let ui_c = ui.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = ui_c.upgrade() {
+                    w.set_mic_level_pct(0);
+                }
+            });
         }
         if let Some(reason_msg) = turned_away_reason {
             state.room = None;
+            state.overlay.update(OverlayState::default());
             close_room_ui(&ui, &reason_msg);
             refresh_lobby_and_groups(&ui, &mut state);
             refresh_audio_devices_ui(&ui, &state.config);
@@ -638,7 +791,7 @@ fn handle_command(
                 let presence =
                     (!state.config.invisible).then(|| state.config.friend_secret.clone());
                 r.client.set_presence(presence);
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
             }
             refresh_lobby_and_groups(ui, state);
             show_toast(ui, &mut state.toast_expires, "Configurações salvas!");
@@ -1052,6 +1205,255 @@ fn handle_command(
                 }
             }
         }
+        AppCommand::RenameGroup(name) => {
+            let clean = name.trim();
+            if let (Some(gid), false) = (state.active_group_id, clean.is_empty()) {
+                let api = api_client(&state.config);
+                match api.rename_group(gid, clean) {
+                    Ok(updated) => {
+                        if let Some(slot) = state.groups.iter_mut().find(|g| g.id == gid) {
+                            *slot = updated;
+                        }
+                        refresh_lobby_and_groups(ui, state);
+                        refresh_active_group_ui(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Grupo renomeado!");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao renomear grupo: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::PickGroupIcon => {
+            if let Some(gid) = state.active_group_id {
+                if let Some(path) = pick_image_file_dialog("Escolher ícone do grupo") {
+                    match std::fs::read(&path)
+                        .map_err(|e| format!("erro lendo arquivo: {e}"))
+                        .and_then(|bytes| encode_avatar_data_url(&bytes, 128))
+                    {
+                        Ok(data_url) => {
+                            let api = api_client(&state.config);
+                            match api.set_group_icon(gid, &data_url) {
+                                Ok(updated) => {
+                                    if let Some(slot) =
+                                        state.groups.iter_mut().find(|g| g.id == gid)
+                                    {
+                                        *slot = updated;
+                                    }
+                                    refresh_lobby_and_groups(ui, state);
+                                    refresh_active_group_ui(ui, state);
+                                    show_toast(
+                                        ui,
+                                        &mut state.toast_expires,
+                                        "Ícone do grupo atualizado!",
+                                    );
+                                }
+                                Err(e) => show_toast(
+                                    ui,
+                                    &mut state.toast_expires,
+                                    &format!("Erro ao salvar ícone: {e}"),
+                                ),
+                            }
+                        }
+                        Err(e) => show_toast(ui, &mut state.toast_expires, &e),
+                    }
+                }
+            }
+        }
+        AppCommand::ClearGroupIcon => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.set_group_icon(gid, "") {
+                    Ok(updated) => {
+                        if let Some(slot) = state.groups.iter_mut().find(|g| g.id == gid) {
+                            *slot = updated;
+                        }
+                        refresh_lobby_and_groups(ui, state);
+                        refresh_active_group_ui(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Ícone removido.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao remover ícone: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::ReinviteGroup => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.reinvite_group(gid) {
+                    Ok(updated) => {
+                        let link = format!(
+                            "{}/?convite={}",
+                            state.config.server_url.trim_end_matches('/'),
+                            updated.convite
+                        );
+                        let _ = copy_to_clipboard(&link);
+                        if let Some(slot) = state.groups.iter_mut().find(|g| g.id == gid) {
+                            *slot = updated;
+                        }
+                        refresh_active_group_ui(ui, state);
+                        show_toast(
+                            ui,
+                            &mut state.toast_expires,
+                            "Novo link de convite gerado e copiado!",
+                        );
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao renovar convite: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::LeaveGroup => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.leave_group(gid) {
+                    Ok(()) => {
+                        state.active_group_id = None;
+                        state.active_channel_id = None;
+                        let ui_c = ui.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = ui_c.upgrade() {
+                                w.set_active_group_id(-1);
+                            }
+                        });
+                        refresh_lobby_and_groups(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Você saiu do grupo.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Não deu para sair do grupo: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::DeleteGroup => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.delete_group(gid) {
+                    Ok(()) => {
+                        state.active_group_id = None;
+                        state.active_channel_id = None;
+                        let ui_c = ui.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = ui_c.upgrade() {
+                                w.set_active_group_id(-1);
+                            }
+                        });
+                        refresh_lobby_and_groups(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Grupo apagado.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Não deu para apagar o grupo: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::RemoveGroupChannel(cid) => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.remove_group_channel(gid, cid) {
+                    Ok(updated) => {
+                        if state.active_channel_id == Some(cid) {
+                            state.active_channel_id = updated.canais.first().map(|c| c.id);
+                        }
+                        if let Some(slot) = state.groups.iter_mut().find(|g| g.id == gid) {
+                            *slot = updated;
+                        }
+                        refresh_active_group_ui(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Canal removido.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao remover canal: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::RemoveGroupRoom(rid) => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.remove_group_room(gid, &rid) {
+                    Ok(updated) => {
+                        if let Some(slot) = state.groups.iter_mut().find(|g| g.id == gid) {
+                            *slot = updated;
+                        }
+                        refresh_active_group_ui(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Sala de voz removida.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao remover sala: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::KickGroupMember(mid) => {
+            if let Some(gid) = state.active_group_id {
+                let api = api_client(&state.config);
+                match api.kick_group_member(gid, mid) {
+                    Ok(()) => {
+                        refresh_active_group_ui(ui, state);
+                        show_toast(ui, &mut state.toast_expires, "Membro removido do grupo.");
+                    }
+                    Err(e) => show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("Erro ao remover membro: {e}"),
+                    ),
+                }
+            }
+        }
+        AppCommand::PickProfilePhoto => {
+            if let Some(path) = pick_image_file_dialog("Escolher foto de perfil") {
+                match std::fs::read(&path)
+                    .map_err(|e| format!("erro lendo imagem: {e}"))
+                    .and_then(|bytes| encode_avatar_data_url(&bytes, 160))
+                {
+                    Ok(data_url) => {
+                        state.config.photo_data_url = data_url;
+                        let _ = state.config.save(&default_config_path());
+                        push_self_profile_ui(ui, &state.config);
+                        if let Some(r) = state.room.as_ref() {
+                            r.client.update_profile(profile_from(&state.config));
+                            push_room_ui(ui, &state.config, &state.overlay, r);
+                        }
+                        show_toast(ui, &mut state.toast_expires, "Foto de perfil atualizada!");
+                    }
+                    Err(e) => show_toast(ui, &mut state.toast_expires, &e),
+                }
+            }
+        }
+        AppCommand::ClearProfilePhoto => {
+            state.config.photo_data_url.clear();
+            let _ = state.config.save(&default_config_path());
+            push_self_profile_ui(ui, &state.config);
+            if let Some(r) = state.room.as_ref() {
+                r.client.update_profile(profile_from(&state.config));
+                push_room_ui(ui, &state.config, &state.overlay, r);
+            }
+            show_toast(ui, &mut state.toast_expires, "Foto de perfil removida.");
+        }
+        AppCommand::SetBannerColor(hex) => {
+            state.config.banner_color = hex;
+            let _ = state.config.save(&default_config_path());
+            push_self_profile_ui(ui, &state.config);
+            if let Some(r) = state.room.as_ref() {
+                r.client.update_profile(profile_from(&state.config));
+            }
+        }
         AppCommand::JoinRoom(raw) => {
             let room_id = extract_room_id(&raw);
             if room_id.is_empty() {
@@ -1082,7 +1484,7 @@ fn handle_command(
                             w.set_unread_chat_count(0);
                         }
                     });
-                    push_room_ui(ui, &state.config, &active);
+                    push_room_ui(ui, &state.config, &state.overlay, &active);
                     state.room = Some(active);
                 }
                 Err(err) => show_toast(ui, &mut state.toast_expires, &err),
@@ -1095,6 +1497,7 @@ fn handle_command(
                 }
             }
             state.room = None;
+            state.overlay.update(OverlayState::default());
             close_room_ui(ui, "Saiu da sala");
             refresh_lobby_and_groups(ui, state);
         }
@@ -1112,7 +1515,15 @@ fn handle_command(
                     if r.chat.len() > 200 {
                         r.chat.remove(0);
                     }
-                    push_room_ui(ui, &state.config, r);
+                    push_room_ui_with_cache(
+                        ui,
+                        &state.config,
+                        &state.overlay,
+                        r,
+                        &mut state.image_cache,
+                        &mut state.image_inflight,
+                        &state.cmd_tx,
+                    );
                 }
             }
         }
@@ -1131,7 +1542,7 @@ fn handle_command(
                 } else {
                     start_voice(r, &state.config);
                 }
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
             }
         }
         AppCommand::ToggleMute => {
@@ -1147,7 +1558,7 @@ fn handle_command(
                         joined: true,
                         muted: r.voice_muted || r.voice_deafened,
                     });
-                    push_room_ui(ui, &state.config, r);
+                    push_room_ui(ui, &state.config, &state.overlay, r);
                 }
             }
         }
@@ -1166,7 +1577,29 @@ fn handle_command(
                         joined: true,
                         muted: r.voice_muted || r.voice_deafened,
                     });
-                    push_room_ui(ui, &state.config, r);
+                    push_room_ui(ui, &state.config, &state.overlay, r);
+                }
+            }
+        }
+        AppCommand::ToggleCamera => {
+            if let Some(r) = state.room.as_mut() {
+                if r.local_cam.is_some() {
+                    r.local_cam = None;
+                    r.local_cam_frame = None;
+                    r.client.broadcast_signal(json!({ "camera": false }));
+                    push_room_ui(ui, &state.config, &state.overlay, r);
+                } else {
+                    match start_local_camera() {
+                        Ok(cam) => {
+                            r.local_cam = Some(cam);
+                            r.client.broadcast_signal(json!({ "camera": true }));
+                            show_toast(ui, &mut state.toast_expires, "Câmera ligada.");
+                            push_room_ui(ui, &state.config, &state.overlay, r);
+                        }
+                        Err(err) => {
+                            show_toast(ui, &mut state.toast_expires, &err);
+                        }
+                    }
                 }
             }
         }
@@ -1177,7 +1610,7 @@ fn handle_command(
                     v.set_ptt_pressed(down);
                 }
                 if state.config.voice.ptt && r.voice_joined {
-                    push_room_ui(ui, &state.config, r);
+                    push_room_ui(ui, &state.config, &state.overlay, r);
                 }
             }
         }
@@ -1319,14 +1752,67 @@ fn handle_command(
                 {
                     show_toast(ui, &mut state.toast_expires, &err);
                 }
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
             }
         }
         AppCommand::StopShare => {
             if let Some(r) = state.room.as_mut() {
                 if r.local_share.is_some() {
                     stop_local_share(r);
-                    push_room_ui(ui, &state.config, r);
+                    push_room_ui(ui, &state.config, &state.overlay, r);
+                }
+            }
+        }
+        AppCommand::ToggleShareAudioMute => {
+            if let Some(r) = state.room.as_mut() {
+                if let Some(s) = r.local_share.as_ref() {
+                    if s.has_audio {
+                        let next = !s.audio_muted.load(Ordering::Relaxed);
+                        s.audio_muted.store(next, Ordering::Relaxed);
+                        show_toast(
+                            ui,
+                            &mut state.toast_expires,
+                            if next {
+                                "Som da tela mutado para quem assiste."
+                            } else {
+                                "Som da tela ligado novamente."
+                            },
+                        );
+                        push_room_ui(ui, &state.config, &state.overlay, r);
+                    }
+                }
+            }
+        }
+        AppCommand::ChangeShareQuality { height, fps } => {
+            if let Some(r) = state.room.as_mut() {
+                if let Some(old) = r.local_share.as_ref() {
+                    let prev_source = old.source.clone();
+                    let want_audio = old.has_audio;
+                    state.config.quality.height = height.clamp(480, 1440);
+                    state.config.quality.fps = fps.clamp(15, 60);
+                    let _ = state.config.save(&default_config_path());
+                    let ui_c = ui.clone();
+                    let h = state.config.quality.height as i32;
+                    let f = state.config.quality.fps as i32;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = ui_c.upgrade() {
+                            w.set_share_height(h);
+                            w.set_share_fps(f);
+                        }
+                    });
+                    stop_local_share(r);
+                    if let Err(err) =
+                        start_local_share(r, &state.config, prev_source.as_ref(), want_audio)
+                    {
+                        show_toast(ui, &mut state.toast_expires, &err);
+                    } else {
+                        show_toast(
+                            ui,
+                            &mut state.toast_expires,
+                            &format!("Qualidade alterada para {h}p · {f} fps."),
+                        );
+                    }
+                    push_room_ui(ui, &state.config, &state.overlay, r);
                 }
             }
         }
@@ -1354,7 +1840,7 @@ fn handle_command(
                 r.client.set_watch(peer_id, true);
                 r.mesh.request_screen_keyframe(peer_id);
                 r.native_recv.request_keyframe(peer_id);
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
             }
         }
         AppCommand::StopWatching => {
@@ -1370,7 +1856,7 @@ fn handle_command(
                 r.received_video_frame = false;
                 r.last_pli_at = None;
                 r.last_video_stats.clear();
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
             }
         }
         AppCommand::WakePeer(peer_id) => {
@@ -1387,7 +1873,107 @@ fn handle_command(
                 if let Some(v) = r.voice.as_ref() {
                     v.set_peer_gain(peer_id, (pct as f32) / 100.0);
                 }
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
+            }
+        }
+        AppCommand::ToggleRoomLock => {
+            if let Some(r) = state.room.as_mut() {
+                if r.my_id.is_some() && r.my_id == r.owner {
+                    let next = !r.locked;
+                    r.client.send_admin(json!({ "lock": next }));
+                    r.locked = next;
+                    show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        if next {
+                            "Sala trancada — ninguém novo pode entrar agora."
+                        } else {
+                            "Sala destrancada."
+                        },
+                    );
+                    push_room_ui(ui, &state.config, &state.overlay, r);
+                }
+            }
+        }
+        AppCommand::KickPeer(peer_id) => {
+            if let Some(r) = state.room.as_mut() {
+                if r.my_id.is_some() && r.my_id == r.owner {
+                    let who = r
+                        .peers
+                        .get(&peer_id)
+                        .map(PeerState::display_name)
+                        .unwrap_or_else(|| format!("Participante {peer_id}"));
+                    r.client.send_admin(json!({ "kick": peer_id }));
+                    show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        &format!("{who} foi removido da sala."),
+                    );
+                }
+            }
+        }
+        AppCommand::SubmitReportEmail {
+            peer_id,
+            reason,
+            note,
+        } => {
+            if let Some(r) = state.room.as_ref() {
+                let body = build_report_body(
+                    &state.config,
+                    state.account.as_ref(),
+                    r,
+                    peer_id,
+                    &reason,
+                    &note,
+                );
+                let who = r
+                    .peers
+                    .get(&peer_id)
+                    .map(PeerState::display_name)
+                    .unwrap_or_else(|| format!("Participante {peer_id}"));
+                let subject = format!("Denúncia no CPX Call: {who}");
+                let mailto = format!(
+                    "mailto:cpxcallcontato@gmail.com?subject={}&body={}",
+                    url_encode_query(&subject),
+                    url_encode_query(&body)
+                );
+                if crate::auth::open_in_browser(&mailto).is_ok() {
+                    show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        "Abrimos seu e-mail com a denúncia. Se preferir, use Copiar texto.",
+                    );
+                } else {
+                    let _ = copy_to_clipboard(&format!("Para: cpxcallcontato@gmail.com\n\n{body}"));
+                    show_toast(
+                        ui,
+                        &mut state.toast_expires,
+                        "Texto da denúncia copiado! Mande para cpxcallcontato@gmail.com.",
+                    );
+                }
+            }
+        }
+        AppCommand::CopyReportText {
+            peer_id,
+            reason,
+            note,
+        } => {
+            if let Some(r) = state.room.as_ref() {
+                let body = build_report_body(
+                    &state.config,
+                    state.account.as_ref(),
+                    r,
+                    peer_id,
+                    &reason,
+                    &note,
+                );
+                let full = format!("Para: cpxcallcontato@gmail.com\n\n{body}");
+                let _ = copy_to_clipboard(&full);
+                show_toast(
+                    ui,
+                    &mut state.toast_expires,
+                    "Texto copiado! Mande para cpxcallcontato@gmail.com.",
+                );
             }
         }
         AppCommand::SendReaction(emoji) => {
@@ -1401,17 +1987,53 @@ fn handle_command(
             }
         }
         AppCommand::PlaySoundpad(id) => {
-            if let Some(r) = state.room.as_mut() {
+            play_soundpad_by_id(ui, state, &id);
+        }
+        AppCommand::StopSoundpad => {
+            if let Some(r) = state.room.as_ref() {
                 if let Some(v) = r.voice.as_ref() {
-                    let clip = synth_soundpad_clip(&id);
-                    v.play_soundpad(clip, 0.85);
-                } else {
-                    show_toast(
-                        ui,
-                        &mut state.toast_expires,
-                        "Entre na voz para tocar sons no soundpad.",
-                    );
+                    v.stop_soundpad();
+                    show_toast(ui, &mut state.toast_expires, "Som parado.");
                 }
+            }
+        }
+        AppCommand::AddCustomSound => {
+            if state.config.soundpad_sounds.len() >= SOUND_MAX_COUNT {
+                show_toast(
+                    ui,
+                    &mut state.toast_expires,
+                    "Limite de 30 sons no soundpad atingido.",
+                );
+            } else if let Some(path) = pick_wav_file_dialog() {
+                match import_wav_file(&path) {
+                    Ok(saved) => {
+                        let name = saved.name.clone();
+                        state.config.soundpad_sounds.push(saved);
+                        let _ = state.config.save(&default_config_path());
+                        push_custom_sounds_ui(ui, &state.config, hotkeys);
+                        show_toast(
+                            ui,
+                            &mut state.toast_expires,
+                            &format!("Som \"{name}\" adicionado ao soundpad!"),
+                        );
+                    }
+                    Err(err) => {
+                        show_toast(ui, &mut state.toast_expires, &err);
+                    }
+                }
+            }
+        }
+        AppCommand::DeleteCustomSound(id) => {
+            if let Some(pos) = state.config.soundpad_sounds.iter().position(|s| s.id == id) {
+                let removed = state.config.soundpad_sounds.remove(pos);
+                remove_saved_sound_file(&removed);
+                let _ = state.config.save(&default_config_path());
+                push_custom_sounds_ui(ui, &state.config, hotkeys);
+                show_toast(
+                    ui,
+                    &mut state.toast_expires,
+                    &format!("Som \"{}\" removido.", removed.name),
+                );
             }
         }
         AppCommand::SetScreenVolume(pct) => {
@@ -1487,6 +2109,46 @@ fn handle_command(
                         &mut state.toast_expires,
                         &format!("Erro ao enviar imagem: {e}"),
                     ),
+                }
+            }
+        }
+        AppCommand::UploadGroupImageFile => {
+            if let Some(gid) = state.active_group_id {
+                if let Some(path) = pick_image_file_dialog("Enviar imagem no chat do grupo") {
+                    match std::fs::read(&path) {
+                        Ok(raw) => {
+                            if let Some((payload, mime)) = prepare_image_for_upload(&raw) {
+                                let api = api_client(&state.config);
+                                match api.upload_group_image(
+                                    gid,
+                                    state.active_channel_id,
+                                    &payload,
+                                    mime,
+                                ) {
+                                    Ok(_) => {
+                                        refresh_active_group_ui(ui, state);
+                                        show_toast(ui, &mut state.toast_expires, "Imagem enviada!");
+                                    }
+                                    Err(e) => show_toast(
+                                        ui,
+                                        &mut state.toast_expires,
+                                        &format!("Erro ao enviar imagem: {e}"),
+                                    ),
+                                }
+                            } else {
+                                show_toast(
+                                    ui,
+                                    &mut state.toast_expires,
+                                    "Formato de imagem não suportado ou arquivo grande demais.",
+                                );
+                            }
+                        }
+                        Err(e) => show_toast(
+                            ui,
+                            &mut state.toast_expires,
+                            &format!("Erro ao ler arquivo: {e}"),
+                        ),
+                    }
                 }
             }
         }
@@ -1629,11 +2291,158 @@ fn handle_command(
                 ui,
                 &mut state.toast_expires,
                 if enabled {
-                    "Fechar a janela em call mantém o app na bandeja."
+                    "Fechar a janela mantém o app na bandeja perto do relógio."
                 } else {
-                    "Fechar a janela encerrará o app mesmo em call."
+                    "Fechar a janela encerrará o app completamente."
                 },
             );
+        }
+        AppCommand::SetNotificationsEnabled(enabled) => {
+            state.config.notifications_enabled = enabled;
+            let _ = state.config.save(&default_config_path());
+            show_toast(
+                ui,
+                &mut state.toast_expires,
+                if enabled {
+                    "Avisos do sistema ativados."
+                } else {
+                    "Avisos do sistema desativados."
+                },
+            );
+        }
+        AppCommand::SetOverlayEnabled(enabled) => {
+            state.config.overlay_enabled = enabled;
+            let _ = state.config.save(&default_config_path());
+            sync_overlay(&state.overlay, &state.config, state.room.as_ref());
+            show_toast(
+                ui,
+                &mut state.toast_expires,
+                if enabled {
+                    "Overlay no jogo ativado."
+                } else {
+                    "Overlay no jogo desativado."
+                },
+            );
+        }
+        AppCommand::SetOverlayCorner(corner) => {
+            let norm = OverlayCorner::parse(&corner).as_str().to_owned();
+            state.config.overlay_corner = norm;
+            let _ = state.config.save(&default_config_path());
+            sync_overlay(&state.overlay, &state.config, state.room.as_ref());
+        }
+        AppCommand::BeginHotkeyCapture(target_name) => {
+            let target = match target_name.as_str() {
+                "ptt" => Some(CaptureTarget::PttKey),
+                "mute" => Some(CaptureTarget::MuteShortcut),
+                "deafen" => Some(CaptureTarget::DeafenShortcut),
+                _ => None,
+            };
+            if let Some(t) = target {
+                hotkeys.begin_capture(t);
+                let ui_c = ui.clone();
+                let label = SharedString::from(target_name);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = ui_c.upgrade() {
+                        w.set_capturing_hotkey(label);
+                    }
+                });
+            }
+        }
+        AppCommand::CancelHotkeyCapture | AppCommand::HotkeyCaptureCancelled => {
+            hotkeys.cancel_capture();
+            let ui_c = ui.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = ui_c.upgrade() {
+                    w.set_capturing_hotkey(SharedString::new());
+                }
+            });
+        }
+        AppCommand::HotkeyCaptured { target, spec } => {
+            hotkeys.cancel_capture();
+            match target {
+                CaptureTarget::PttKey => {
+                    state.config.voice.ptt_key = spec.clone();
+                }
+                CaptureTarget::MuteShortcut => {
+                    state.config.voice.mute_shortcut = spec.clone();
+                }
+                CaptureTarget::DeafenShortcut => {
+                    state.config.voice.deafen_shortcut = spec.clone();
+                }
+                CaptureTarget::SoundShortcut(_) => {}
+            }
+            let _ = state.config.save(&default_config_path());
+            hotkeys.update(HotkeyConfig::from_strings(
+                &state.config.voice.ptt_key,
+                &state.config.voice.mute_shortcut,
+                &state.config.voice.deafen_shortcut,
+            ));
+            let ui_c = ui.clone();
+            let spec_s = SharedString::from(&spec);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = ui_c.upgrade() {
+                    w.set_capturing_hotkey(SharedString::new());
+                    match target {
+                        CaptureTarget::PttKey => w.set_ptt_key(spec_s),
+                        CaptureTarget::MuteShortcut => w.set_mute_shortcut(spec_s),
+                        CaptureTarget::DeafenShortcut => w.set_deafen_shortcut(spec_s),
+                        CaptureTarget::SoundShortcut(_) => {}
+                    }
+                }
+            });
+            show_toast(
+                ui,
+                &mut state.toast_expires,
+                &format!("Atalho salvo: {spec}"),
+            );
+        }
+        AppCommand::ResetDefaultShortcuts => {
+            hotkeys.cancel_capture();
+            state.config.voice.ptt_key = "KeyV".to_owned();
+            state.config.voice.mute_shortcut = "Ctrl+Shift+KeyM".to_owned();
+            state.config.voice.deafen_shortcut = "Ctrl+Shift+KeyD".to_owned();
+            let _ = state.config.save(&default_config_path());
+            hotkeys.update(HotkeyConfig::from_strings(
+                &state.config.voice.ptt_key,
+                &state.config.voice.mute_shortcut,
+                &state.config.voice.deafen_shortcut,
+            ));
+            let ui_c = ui.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = ui_c.upgrade() {
+                    w.set_capturing_hotkey(SharedString::new());
+                    w.set_ptt_key(SharedString::from("KeyV"));
+                    w.set_mute_shortcut(SharedString::from("Ctrl+Shift+KeyM"));
+                    w.set_deafen_shortcut(SharedString::from("Ctrl+Shift+KeyD"));
+                }
+            });
+            show_toast(
+                ui,
+                &mut state.toast_expires,
+                "Atalhos restaurados para o padrão.",
+            );
+        }
+        AppCommand::PlaySoundpadIndex(idx) => {
+            if let Some(custom) = state.config.soundpad_sounds.get(idx).cloned() {
+                play_soundpad_by_id(ui, state, &custom.id);
+            } else {
+                const BUILTINS: [&str; 6] =
+                    ["buzina", "vitoria", "derrota", "moeda", "alarme", "ping"];
+                if let Some(&id) = BUILTINS.get(idx) {
+                    play_soundpad_by_id(ui, state, id);
+                }
+            }
+        }
+        AppCommand::UpdateAvailable { version, url } => {
+            let ui_c = ui.clone();
+            let v_s = SharedString::from(version);
+            let u_s = SharedString::from(url);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = ui_c.upgrade() {
+                    w.set_update_available_version(v_s);
+                    w.set_update_release_url(u_s);
+                }
+            });
         }
         AppCommand::ImageCached { key, image } => {
             state.image_inflight.remove(&key);
@@ -1643,6 +2452,20 @@ fn handle_command(
             state.image_cache.insert(key, image);
             if state.active_group_id.is_some() {
                 refresh_active_group_ui(ui, state);
+            }
+            if state.active_dm_friend.is_some() {
+                refresh_dm_ui(ui, state);
+            }
+            if let Some(r) = state.room.as_ref() {
+                push_room_ui_with_cache(
+                    ui,
+                    &state.config,
+                    &state.overlay,
+                    r,
+                    &mut state.image_cache,
+                    &mut state.image_inflight,
+                    &state.cmd_tx,
+                );
             }
         }
     }
@@ -1748,6 +2571,7 @@ fn open_room(
         native_recv: NativeReceiver::new(None),
         my_id: None,
         owner: None,
+        locked: false,
         max_peers: 12,
         ice: Vec::new(),
         peers: BTreeMap::new(),
@@ -1775,6 +2599,12 @@ fn open_room(
         last_video_stats: String::new(),
         local_share: None,
         share_rx: None,
+        local_cam: None,
+        local_cam_frame: None,
+        cam_watchers: HashSet::new(),
+        cam_decoders: HashMap::new(),
+        cam_frames: HashMap::new(),
+        last_cam_ui_push: Instant::now(),
     })
 }
 
@@ -1938,13 +2768,21 @@ fn start_local_share(
             let stop = Arc::new(AtomicBool::new(false));
             let keyframe = Arc::new(AtomicBool::new(false));
             let target_bitrate = Arc::new(AtomicU32::new(actual_br));
+            let audio_muted = Arc::new(AtomicBool::new(false));
             let audio_thread = if let Some((mut monitor, mut opus)) = system_audio {
                 let audio_pusher = gpu_session.audio_pusher();
                 let stop_a = stop.clone();
+                let muted_a = audio_muted.clone();
                 std::thread::Builder::new()
                     .name("cpx-native-share-audio".to_owned())
                     .spawn(move || {
-                        run_share_audio_loop(&mut *monitor, &mut opus, audio_pusher, stop_a);
+                        run_share_audio_loop(
+                            &mut *monitor,
+                            &mut opus,
+                            audio_pusher,
+                            stop_a,
+                            muted_a,
+                        );
                     })
                     .ok()
             } else {
@@ -1959,6 +2797,9 @@ fn start_local_share(
                 stop,
                 keyframe,
                 target_bitrate,
+                has_audio: audio_active,
+                audio_muted,
+                source: source.cloned(),
                 gpu_sharer: Some(gpu_sharer),
                 video_thread: None,
                 audio_thread,
@@ -2144,13 +2985,15 @@ fn start_local_share(
         }
     }
 
+    let audio_muted = Arc::new(AtomicBool::new(false));
     let audio_thread = if let Some((mut monitor, mut opus)) = system_audio {
         let audio_pusher = session.audio_pusher();
         let stop_a = stop.clone();
+        let muted_a = audio_muted.clone();
         std::thread::Builder::new()
             .name("cpx-native-share-audio".to_owned())
             .spawn(move || {
-                run_share_audio_loop(&mut *monitor, &mut opus, audio_pusher, stop_a);
+                run_share_audio_loop(&mut *monitor, &mut opus, audio_pusher, stop_a, muted_a);
             })
             .ok()
     } else {
@@ -2167,6 +3010,9 @@ fn start_local_share(
         stop,
         keyframe,
         target_bitrate,
+        has_audio: audio_active,
+        audio_muted,
+        source: source.cloned(),
         #[cfg(windows)]
         gpu_sharer: None,
         video_thread: Some(video_thread),
@@ -2189,6 +3035,7 @@ fn run_share_audio_loop(
     opus: &mut OpusStereoEncoder,
     pusher: AudioPusher,
     stop: Arc<AtomicBool>,
+    audio_muted: Arc<AtomicBool>,
 ) {
     let mut stereo = [0.0f32; FRAME_SAMPLES * 2];
     let mut rtp_ts = 0u64;
@@ -2196,6 +3043,9 @@ fn run_share_audio_loop(
         if !monitor.read_stereo_frame(&mut stereo) {
             std::thread::sleep(Duration::from_millis(20));
             continue;
+        }
+        if audio_muted.load(Ordering::Relaxed) {
+            stereo.fill(0.0);
         }
         if let Ok(pkt) = opus.encode(&stereo) {
             pusher.push(AudioPacket {
@@ -2233,6 +3083,7 @@ fn close_room_ui(ui: &Weak<MainWindow>, status_text: &str) {
             w.set_watching_video(false);
             w.set_sharing_screen(false);
             w.set_voice_joined(false);
+            w.set_camera_on(false);
             w.set_ptt_active(false);
             w.set_share_picker_open(false);
             w.set_status_text(status);
@@ -2254,14 +3105,15 @@ fn pump_room_events(
             RoomEvent::Connected {
                 my_id,
                 owner,
+                locked,
                 max_peers,
                 ice,
                 peers,
                 reconnected,
-                ..
             } => {
                 room.my_id = Some(my_id);
                 room.owner = owner;
+                room.locked = locked;
                 room.max_peers = max_peers;
                 room.peers.clear();
                 room.peer_volumes_pct.clear();
@@ -2347,6 +3199,9 @@ fn pump_room_events(
             RoomEvent::PeerLeft(id) => {
                 room.peers.remove(&id);
                 room.peer_volumes_pct.remove(&id);
+                room.cam_watchers.remove(&id);
+                room.cam_decoders.remove(&id);
+                room.cam_frames.remove(&id);
                 room.mesh.remove_peer(id);
                 room.native_recv.close(id);
                 if let Some(v) = room.voice.as_ref() {
@@ -2370,9 +3225,18 @@ fn pump_room_events(
                 let id = peer.id;
                 let was_watching_me = room.peers.get(&id).is_some_and(|p| p.watches_me);
                 let was_sharing = room.peers.get(&id).is_some_and(|p| p.sharing);
+                let was_cam = room.peers.get(&id).is_some_and(|p| p.cam_on);
                 let now_watching_me = peer.watches_me;
                 let now_sharing = peer.sharing;
+                let now_cam = peer.cam_on;
                 let peer_name = peer.display_name();
+                if now_cam && !was_cam {
+                    room.client.send_signal(id, json!({ "camWatch": true }));
+                    room.mesh.request_camera_keyframe(id);
+                } else if !now_cam && was_cam {
+                    room.cam_decoders.remove(&id);
+                    room.cam_frames.remove(&id);
+                }
                 if room.watching_peer == Some(id) && !peer.sharing {
                     room.watching_peer = None;
                     room.native_recv.close(id);
@@ -2385,7 +3249,7 @@ fn pump_room_events(
                     }
                 }
                 room.peers.insert(id, peer);
-                if now_sharing && !was_sharing {
+                if now_sharing && !was_sharing && config.notifications_enabled {
                     send_notification(
                         "CPX Call",
                         &format!("{peer_name} começou a compartilhar a tela."),
@@ -2402,11 +3266,46 @@ fn pump_room_events(
                 }
             }
             RoomEvent::Signal { from, data } => {
+                if let Some(want_cam) = data.get("camWatch").and_then(Value::as_bool) {
+                    if want_cam {
+                        room.cam_watchers.insert(from);
+                        if let Some(cam) = room.local_cam.as_ref() {
+                            cam.keyframe.store(true, Ordering::Relaxed);
+                        }
+                    } else {
+                        room.cam_watchers.remove(&from);
+                    }
+                }
+                if let Some(sound_name) = data.get("sound").and_then(Value::as_str) {
+                    let clean: String = sound_name
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(24)
+                        .collect();
+                    let who = room
+                        .peers
+                        .get(&from)
+                        .map(PeerState::display_name)
+                        .unwrap_or_else(|| format!("Participante {from}"));
+                    let msg = if clean.is_empty() {
+                        format!("🔊 {who} tocou um som")
+                    } else {
+                        format!("🔊 {who}: {clean}")
+                    };
+                    show_toast(ui, toast_expires, &msg);
+                }
                 handle_webrtc_signal(room, from, &data);
             }
             RoomEvent::Chat(entry) => {
                 if !entry.system && entry.author_id != room.my_id {
-                    send_notification(&format!("CPX Call · {}", entry.author_name), &entry.text);
+                    if config.notifications_enabled {
+                        send_notification(
+                            &format!("CPX Call · {}", entry.author_name),
+                            &entry.text,
+                        );
+                    }
                     let ui_c = ui.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = ui_c.upgrade() {
@@ -2427,10 +3326,12 @@ fn pump_room_events(
                 if let Some(v) = room.voice.as_ref() {
                     v.play_local_cue(synth_tone(880.0, 120, 0.22), 1.0);
                 }
-                send_notification(
-                    "CPX Call · Acorda!",
-                    &format!("{from_name} chamou você na sala."),
-                );
+                if config.notifications_enabled {
+                    send_notification(
+                        "CPX Call · Acorda!",
+                        &format!("{from_name} chamou você na sala."),
+                    );
+                }
             }
             RoomEvent::Reaction { from, emoji } => {
                 let who = room
@@ -2440,8 +3341,9 @@ fn pump_room_events(
                     .unwrap_or_else(|| format!("Participante {from}"));
                 show_toast(ui, toast_expires, &format!("{who} reagiu: {emoji}"));
             }
-            RoomEvent::RoomMeta { owner, .. } => {
+            RoomEvent::RoomMeta { owner, locked } => {
                 room.owner = owner;
+                room.locked = locked;
             }
         }
     }
@@ -2545,6 +3447,97 @@ fn pump_voice_events(room: &mut ActiveRoom) -> bool {
                     dirty = true;
                 }
             }
+        }
+    }
+    dirty
+}
+
+fn start_local_camera() -> Result<LocalCameraRunner, String> {
+    let mut cam = CameraCapture::open()?;
+    let mut enc = PortableH264Encoder::new(
+        CAM_WIDTH as usize,
+        CAM_HEIGHT as usize,
+        CAM_BITRATE,
+        CAM_FPS as f32,
+    )?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let keyframe = Arc::new(AtomicBool::new(true));
+    let (tx, rx) = mpsc::sync_channel::<(Frame, RgbFrame)>(2);
+    let stop_c = stop.clone();
+    let kf_c = keyframe.clone();
+    let thread = std::thread::Builder::new()
+        .name("cpx-cam-cap".to_owned())
+        .spawn(move || {
+            let interval = Duration::from_secs_f64(1.0 / f64::from(CAM_FPS));
+            let rtp_step = (90_000 / CAM_FPS) as u64;
+            let mut rtp_time = 0u64;
+            let mut rgb = vec![0u8; (CAM_WIDTH * CAM_HEIGHT * 3) as usize];
+            while !stop_c.load(Ordering::Relaxed) {
+                let start = Instant::now();
+                match cam.read_rgb_frame(&mut rgb) {
+                    Ok(true) => {
+                        if kf_c.swap(false, Ordering::Relaxed) {
+                            enc.force_intra();
+                        }
+                        if let Ok((data, is_kf)) = enc.encode_rgb(&rgb) {
+                            let frame = Frame {
+                                data: Arc::from(data),
+                                keyframe: is_kf,
+                                captured: start,
+                                rtp_time_90khz: rtp_time,
+                            };
+                            let preview = RgbFrame {
+                                width: CAM_WIDTH,
+                                height: CAM_HEIGHT,
+                                rgb: rgb.clone(),
+                            };
+                            let _ = tx.try_send((frame, preview));
+                        }
+                        rtp_time = rtp_time.wrapping_add(rtp_step);
+                    }
+                    Ok(false) => {}
+                    Err(_) => break,
+                }
+                let elapsed = start.elapsed();
+                if elapsed < interval {
+                    std::thread::sleep(interval - elapsed);
+                }
+            }
+        })
+        .map_err(|e| format!("thread de câmera: {e}"))?;
+
+    Ok(LocalCameraRunner {
+        stop,
+        keyframe,
+        rx,
+        thread: Some(thread),
+    })
+}
+
+fn pump_camera_events(room: &mut ActiveRoom) -> bool {
+    let mut dirty = false;
+    let mut frames = Vec::new();
+    if let Some(cam) = room.local_cam.as_ref() {
+        while let Ok(item) = cam.rx.try_recv() {
+            frames.push(item);
+        }
+    }
+    if frames.is_empty() {
+        return false;
+    }
+    let watchers: Vec<u64> = if room.cam_watchers.is_empty() {
+        room.peers.keys().copied().collect()
+    } else {
+        room.cam_watchers.iter().copied().collect()
+    };
+    for (h264, preview) in frames {
+        if !watchers.is_empty() {
+            room.mesh.send_camera_video(&h264, &watchers);
+        }
+        room.local_cam_frame = Some(Arc::new(preview));
+        if room.last_cam_ui_push.elapsed() >= Duration::from_millis(80) {
+            room.last_cam_ui_push = Instant::now();
+            dirty = true;
         }
     }
     dirty
@@ -2694,6 +3687,38 @@ fn pump_webrtc(room: &mut ActiveRoom, ui: &Weak<MainWindow>) -> bool {
                     dirty = true;
                 }
             }
+            MeshEvent::VideoData {
+                peer_id,
+                track: TrackKind::Camera,
+                codec: VideoCodec::H264,
+                data,
+                ..
+            } => {
+                if let std::collections::hash_map::Entry::Vacant(e) =
+                    room.cam_decoders.entry(peer_id)
+                {
+                    if let Ok(dec) = VideoDecoder::new() {
+                        e.insert(dec);
+                    }
+                }
+                if let Some(dec) = room.cam_decoders.get_mut(&peer_id) {
+                    if let Some(rgb) = dec.decode(&data) {
+                        room.cam_frames.insert(peer_id, Arc::new(rgb));
+                        if room.last_cam_ui_push.elapsed() >= Duration::from_millis(80) {
+                            room.last_cam_ui_push = Instant::now();
+                            dirty = true;
+                        }
+                    }
+                }
+            }
+            MeshEvent::KeyframeRequested {
+                track: TrackKind::Camera,
+                ..
+            } => {
+                if let Some(cam) = room.local_cam.as_ref() {
+                    cam.keyframe.store(true, Ordering::Relaxed);
+                }
+            }
             _ => {}
         }
     }
@@ -2808,17 +3833,98 @@ fn decode_and_show(room: &mut ActiveRoom, annex_b: &[u8], ui: &Weak<MainWindow>)
     stats_updated
 }
 
-fn push_room_ui(ui: &Weak<MainWindow>, config: &AppConfig, room: &ActiveRoom) {
+fn sync_overlay(overlay: &OverlayService, config: &AppConfig, room: Option<&ActiveRoom>) {
+    if !config.overlay_enabled {
+        overlay.update(OverlayState::default());
+        return;
+    }
+    let Some(room) = room else {
+        overlay.update(OverlayState::default());
+        return;
+    };
+    let mut people = Vec::new();
+    if room.voice_joined {
+        let self_photo = if !config.photo_data_url.is_empty() {
+            decode_data_url_image(&config.photo_data_url, 180).map(Arc::new)
+        } else {
+            None
+        };
+        people.push(OverlayPerson {
+            name: display_nick(config),
+            speaking: room.local_speaking,
+            muted: room.voice_muted || room.voice_deafened,
+            photo: self_photo,
+        });
+    }
+    for p in room.peers.values() {
+        if !p.voice_in {
+            continue;
+        }
+        let photo = if !p.photo.is_empty() {
+            decode_data_url_image(&p.photo, 180).map(Arc::new)
+        } else {
+            None
+        };
+        people.push(OverlayPerson {
+            name: p.display_name(),
+            speaking: p.speaking,
+            muted: p.voice_muted,
+            photo,
+        });
+    }
+    overlay.update(OverlayState {
+        enabled: true,
+        corner: OverlayCorner::parse(&config.overlay_corner),
+        people,
+    });
+}
+
+fn push_room_ui(
+    ui: &Weak<MainWindow>,
+    config: &AppConfig,
+    overlay: &OverlayService,
+    room: &ActiveRoom,
+) {
+    let mut empty_cache = HashMap::new();
+    let mut empty_inflight = HashSet::new();
+    let (dummy_tx, _) = mpsc::channel();
+    push_room_ui_with_cache(
+        ui,
+        config,
+        overlay,
+        room,
+        &mut empty_cache,
+        &mut empty_inflight,
+        &dummy_tx,
+    );
+}
+
+fn push_room_ui_with_cache(
+    ui: &Weak<MainWindow>,
+    config: &AppConfig,
+    overlay: &OverlayService,
+    room: &ActiveRoom,
+    image_cache: &mut HashMap<String, Option<DecodedImage>>,
+    image_inflight: &mut HashSet<String>,
+    cmd_tx: &Sender<AppCommand>,
+) {
+    sync_overlay(overlay, config, Some(room));
     let self_name = display_nick(config);
     let self_initial = first_char(&self_name);
     let sharing_self = room.local_share.is_some();
 
+    let self_photo = if !config.photo_data_url.is_empty() {
+        decode_data_url_image(&config.photo_data_url, 96)
+    } else {
+        None
+    };
     let mut raw_peers = Vec::with_capacity(room.peers.len() + 1);
     raw_peers.push(RawPeerItem {
         id: room.my_id.unwrap_or(0) as i32,
         name: self_name,
         initial: self_initial,
-        photo: None,
+        photo: self_photo,
+        cam_frame: room.local_cam_frame.clone(),
         status: if sharing_self {
             "compartilhando"
         } else if room.voice_joined {
@@ -2842,13 +3948,30 @@ fn push_room_ui(ui: &Weak<MainWindow>, config: &AppConfig, room: &ActiveRoom) {
         volume_pct: 100,
     });
 
-    let share_viewers_count = room.peers.values().filter(|p| p.watches_me).count() as i32;
+    let viewer_names: Vec<String> = room
+        .peers
+        .values()
+        .filter(|p| p.watches_me)
+        .map(PeerState::display_name)
+        .collect();
+    let share_viewers_count = viewer_names.len() as i32;
+    let share_viewers_label = if viewer_names.is_empty() {
+        String::new()
+    } else if viewer_names.len() <= 2 {
+        viewer_names.join(", ")
+    } else {
+        format!(
+            "{} +{}",
+            viewer_names[..2].join(", "),
+            viewer_names.len() - 2
+        )
+    };
     let mut live_items = Vec::new();
     if sharing_self {
-        let viewers_label = if share_viewers_count > 0 {
+        let viewers_label = if !viewer_names.is_empty() {
             format!(
-                "{}p · {} fps · {} assistindo",
-                config.quality.height, config.quality.fps, share_viewers_count
+                "{}p · {} fps · {} assistindo ({})",
+                config.quality.height, config.quality.fps, share_viewers_count, share_viewers_label
             )
         } else {
             format!(
@@ -2889,6 +4012,11 @@ fn push_room_ui(ui: &Weak<MainWindow>, config: &AppConfig, room: &ActiveRoom) {
             name: name.clone(),
             initial,
             photo,
+            cam_frame: if p.cam_on {
+                room.cam_frames.get(&p.id).cloned()
+            } else {
+                None
+            },
             status: status.to_owned(),
             in_voice: p.voice_in,
             muted: p.voice_muted,
@@ -2921,35 +4049,65 @@ fn push_room_ui(ui: &Weak<MainWindow>, config: &AppConfig, room: &ActiveRoom) {
         }
     }
 
+    let mut to_download: Vec<(String, String)> = Vec::new();
     let raw_chat: Vec<RawChatItem> = room
         .chat
         .iter()
-        .map(|m| RawChatItem {
-            author: m.author_name.clone(),
-            initial: first_char(&m.author_name),
-            link_url: if m.system {
+        .map(|m| {
+            let link_url = if m.system {
                 String::new()
             } else {
                 extract_first_url(&m.text).unwrap_or_default()
-            },
-            text: m.text.clone(),
-            time: String::new(),
-            day_sep: String::new(),
-            grouped: false,
-            image: None,
-            system: m.system,
-            is_self: !m.system && m.author_id.is_some() && m.author_id == room.my_id,
+            };
+            let mut img: Option<DecodedImage> = None;
+            let mut text = m.text.clone();
+            if !m.system && is_inline_image_url(&link_url) {
+                let key = format!("url:{link_url}");
+                if let Some(entry) = image_cache.get(&key) {
+                    img = entry.clone();
+                    if img.is_some() && text.trim() == link_url {
+                        text.clear();
+                    }
+                } else if image_inflight.insert(key.clone()) {
+                    to_download.push((key, link_url.clone()));
+                }
+            }
+            RawChatItem {
+                author: m.author_name.clone(),
+                initial: first_char(&m.author_name),
+                link_url: if img.is_some() {
+                    String::new()
+                } else {
+                    link_url
+                },
+                text,
+                time: String::new(),
+                day_sep: String::new(),
+                grouped: false,
+                image: img,
+                system: m.system,
+                is_self: !m.system && m.author_id.is_some() && m.author_id == room.my_id,
+            }
         })
         .collect();
+    spawn_url_image_fetches(config, cmd_tx, to_download);
 
     let room_id = room.room_id.clone();
     let room_title = room.room_title.clone();
     let status = room.status.clone();
     let peer_count = (room.peers.len() + 1) as i32;
     let max_peers = room.max_peers as i32;
+    let is_room_owner = room.my_id.is_some() && room.my_id == room.owner;
+    let room_locked = room.locked;
+    let share_has_audio = room.local_share.as_ref().is_some_and(|s| s.has_audio);
+    let share_audio_muted = room
+        .local_share
+        .as_ref()
+        .is_some_and(|s| s.audio_muted.load(Ordering::Relaxed));
     let voice_joined = room.voice_joined;
     let voice_muted = room.voice_muted;
     let voice_deafened = room.voice_deafened;
+    let camera_on = room.local_cam.is_some();
     let ptt_active = room.ptt_active;
     let watching_id = room.watching_peer.map(|id| id as i32).unwrap_or(-1);
     let watching_label = room
@@ -2972,12 +4130,18 @@ fn push_room_ui(ui: &Weak<MainWindow>, config: &AppConfig, room: &ActiveRoom) {
             w.set_status_text(SharedString::from(status));
             w.set_peer_count(peer_count);
             w.set_max_peers(max_peers);
+            w.set_is_room_owner(is_room_owner);
+            w.set_room_locked(room_locked);
             w.set_voice_joined(voice_joined);
             w.set_voice_muted(voice_muted);
             w.set_voice_deafened(voice_deafened);
+            w.set_camera_on(camera_on);
             w.set_ptt_active(ptt_active);
             w.set_sharing_screen(sharing_self);
+            w.set_share_has_audio(share_has_audio);
+            w.set_share_audio_muted(share_audio_muted);
             w.set_share_viewers_count(share_viewers_count);
+            w.set_share_viewers_label(SharedString::from(share_viewers_label));
             w.set_watching_video(watching_id >= 0);
             w.set_watching_peer_id(watching_id);
             w.set_watching_label(SharedString::from(watching_label));
@@ -3066,7 +4230,7 @@ fn apply_session_token(ui: &Weak<MainWindow>, state: &mut EngineState, raw: &str
     }
 }
 
-fn refresh_dm_ui(ui: &Weak<MainWindow>, state: &EngineState) {
+fn refresh_dm_ui(ui: &Weak<MainWindow>, state: &mut EngineState) {
     let Some(fid) = state.active_dm_friend else {
         return;
     };
@@ -3076,6 +4240,7 @@ fn refresh_dm_ui(ui: &Weak<MainWindow>, state: &EngineState) {
         return;
     };
     let mut raw_items: Vec<RawChatItem> = Vec::with_capacity(msgs.len());
+    let mut to_download: Vec<(String, String)> = Vec::new();
     let mut prev_day: i64 = -1;
     for m in msgs {
         let day = local_day_number(m.em);
@@ -3086,19 +4251,37 @@ fn refresh_dm_ui(ui: &Weak<MainWindow>, state: &EngineState) {
             String::new()
         };
         let link_url = extract_first_url(&m.texto).unwrap_or_default();
+        let mut img: Option<DecodedImage> = None;
+        let mut text = m.texto;
+        if is_inline_image_url(&link_url) {
+            let key = format!("url:{link_url}");
+            if let Some(entry) = state.image_cache.get(&key) {
+                img = entry.clone();
+                if img.is_some() && text.trim() == link_url {
+                    text.clear();
+                }
+            } else if state.image_inflight.insert(key.clone()) {
+                to_download.push((key, link_url.clone()));
+            }
+        }
         raw_items.push(RawChatItem {
             author: String::new(),
             initial: String::new(),
-            text: m.texto,
+            text,
             time: format_time_hhmm(m.em),
             day_sep,
             grouped: false,
-            link_url,
-            image: None,
+            link_url: if img.is_some() {
+                String::new()
+            } else {
+                link_url
+            },
+            image: img,
             system: false,
             is_self: m.de == my_id,
         });
     }
+    spawn_url_image_fetches(&state.config, &state.cmd_tx, to_download);
     let ui_c = ui.clone();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(w) = ui_c.upgrade() {
@@ -3106,6 +4289,183 @@ fn refresh_dm_ui(ui: &Weak<MainWindow>, state: &EngineState) {
             w.set_dm_messages(ModelRc::new(VecModel::from(items)));
         }
     });
+}
+
+fn is_inline_image_url(url: &str) -> bool {
+    if url.is_empty() {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    let path = lower.split('?').next().unwrap_or(&lower);
+    path.ends_with(".gif")
+        || path.ends_with(".png")
+        || path.ends_with(".jpg")
+        || path.ends_with(".jpeg")
+        || path.ends_with(".webp")
+        || lower.contains("tenor.com/")
+        || lower.contains("giphy.com/")
+        || lower.contains("klipy.com/")
+}
+
+fn spawn_url_image_fetches(
+    config: &AppConfig,
+    cmd_tx: &Sender<AppCommand>,
+    to_download: Vec<(String, String)>,
+) {
+    if to_download.is_empty() {
+        return;
+    }
+    let api_dl = api_client(config);
+    let tx = cmd_tx.clone();
+    let _ = std::thread::Builder::new()
+        .name("cpx-chat-img".to_owned())
+        .spawn(move || {
+            for (key, url) in to_download.into_iter().take(8) {
+                let decoded = api_dl
+                    .fetch_url_bytes(&url)
+                    .ok()
+                    .and_then(|b| decode_image_bytes(&b, 380));
+                let _ = tx.send(AppCommand::ImageCached {
+                    key,
+                    image: decoded,
+                });
+            }
+        });
+}
+
+fn push_custom_sounds_ui(ui: &Weak<MainWindow>, config: &AppConfig, hotkeys: &HotkeyService) {
+    let mut hk = HotkeyConfig::from_strings(
+        &config.voice.ptt_key,
+        &config.voice.mute_shortcut,
+        &config.voice.deafen_shortcut,
+    );
+    hk.sound_shortcuts = config
+        .soundpad_sounds
+        .iter()
+        .map(|s| crate::hotkeys::Shortcut::parse(&s.shortcut))
+        .collect();
+    hotkeys.update(hk);
+
+    let items: Vec<(String, String, i32, String)> = config
+        .soundpad_sounds
+        .iter()
+        .map(|s| {
+            (
+                s.id.clone(),
+                s.name.clone(),
+                i32::from(s.volume_pct),
+                s.shortcut.clone(),
+            )
+        })
+        .collect();
+    let ui_c = ui.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(w) = ui_c.upgrade() {
+            let model: Vec<CustomSoundItem> = items
+                .into_iter()
+                .map(|(id, name, volume_pct, shortcut)| CustomSoundItem {
+                    id: SharedString::from(id),
+                    name: SharedString::from(name),
+                    volume_pct,
+                    shortcut: SharedString::from(shortcut),
+                })
+                .collect();
+            w.set_custom_sounds(ModelRc::new(VecModel::from(model)));
+        }
+    });
+}
+
+fn play_soundpad_by_id(ui: &Weak<MainWindow>, state: &mut EngineState, id: &str) {
+    let Some(r) = state.room.as_mut() else {
+        return;
+    };
+    let Some(v) = r.voice.as_ref() else {
+        show_toast(
+            ui,
+            &mut state.toast_expires,
+            "Entre na voz para tocar sons no soundpad.",
+        );
+        return;
+    };
+    if let Some(saved) = state.config.soundpad_sounds.iter().find(|s| s.id == id) {
+        match load_saved_sound_samples(saved) {
+            Ok(samples) => {
+                let gain = (f32::from(saved.volume_pct.clamp(10, 200))) / 100.0;
+                v.play_soundpad(samples, gain);
+                r.client.broadcast_signal(json!({ "sound": saved.name }));
+                show_toast(
+                    ui,
+                    &mut state.toast_expires,
+                    &format!("🔊 Soundpad: {}", saved.name),
+                );
+            }
+            Err(err) => {
+                show_toast(ui, &mut state.toast_expires, &err);
+            }
+        }
+        return;
+    }
+    let clip = synth_soundpad_clip(id);
+    if !clip.is_empty() {
+        let label = match id {
+            "buzina" => "Buzina",
+            "vitoria" => "Vitória",
+            "derrota" => "Derrota",
+            "moeda" => "Moeda",
+            "alarme" => "Alarme",
+            "ping" => "Ping",
+            other => other,
+        };
+        v.play_soundpad(clip, 0.85);
+        r.client.broadcast_signal(json!({ "sound": label }));
+    }
+}
+
+fn build_report_body(
+    config: &AppConfig,
+    account: Option<&AccountUser>,
+    room: &ActiveRoom,
+    peer_id: u64,
+    reason: &str,
+    note: &str,
+) -> String {
+    let target = room.peers.get(&peer_id);
+    let who = target
+        .map(PeerState::display_name)
+        .unwrap_or_else(|| format!("Participante {peer_id}"));
+    let sharing_tag = if target.is_some_and(|p| p.sharing) {
+        ", compartilhando a tela"
+    } else {
+        ""
+    };
+    let reporter_handle = account
+        .and_then(|u| u.username.as_deref())
+        .filter(|u| !u.is_empty())
+        .map(|u| format!(" (@{u})"))
+        .unwrap_or_default();
+    let note_clean = if note.trim().is_empty() {
+        "(não escrito)"
+    } else {
+        note.trim()
+    };
+    format!(
+        "Motivo: {reason}\nQuem: {who} (participante {peer_id}{sharing_tag})\nSala: {}/room/{}\nQuem denuncia: {}{reporter_handle}\n\nO que aconteceu:\n{note_clean}\n\nSe tiver um print, anexe a este e-mail.",
+        config.server_url.trim_end_matches('/'),
+        room.room_id,
+        display_nick(config),
+    )
+}
+
+fn url_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn refresh_lobby_and_groups(ui: &Weak<MainWindow>, state: &mut EngineState) {
@@ -3607,10 +4967,54 @@ fn show_toast(ui: &Weak<MainWindow>, toast_expires: &mut Option<Instant>, messag
     });
 }
 
+fn push_self_profile_ui(ui: &Weak<MainWindow>, config: &AppConfig) {
+    let decoded = if !config.photo_data_url.is_empty() {
+        decode_data_url_image(&config.photo_data_url, 160)
+    } else {
+        None
+    };
+    let banner_hex = config.banner_color.clone();
+    let banner_rgb = parse_hex_rgb(&banner_hex);
+    let ui_c = ui.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(w) = ui_c.upgrade() {
+            match decoded {
+                Some(img) => {
+                    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                        &img.rgba, img.width, img.height,
+                    );
+                    w.set_self_has_photo(true);
+                    w.set_self_photo(Image::from_rgba8(buf));
+                }
+                None => {
+                    w.set_self_has_photo(false);
+                    w.set_self_photo(Image::default());
+                }
+            }
+            w.set_banner_hex(SharedString::from(banner_hex));
+            if let Some((r, g, b)) = banner_rgb {
+                w.set_banner_color(slint::Color::from_rgb_u8(r, g, b));
+            }
+        }
+    });
+}
+
+fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() != 6 {
+        return None;
+    }
+    Some((
+        u8::from_str_radix(&clean[0..2], 16).ok()?,
+        u8::from_str_radix(&clean[2..4], 16).ok()?,
+        u8::from_str_radix(&clean[4..6], 16).ok()?,
+    ))
+}
+
 fn profile_from(config: &AppConfig) -> PeerProfile {
     PeerProfile {
         nick: display_nick(config),
-        photo: String::new(),
+        photo: config.photo_data_url.clone(),
         hw_h264: true,
         banner: config.banner_color.clone(),
     }

@@ -26,6 +26,15 @@ pub struct SavedFriend {
     pub label: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedSound {
+    pub id: String,
+    pub name: String,
+    pub file_name: String,
+    pub volume_pct: u16,
+    pub shortcut: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct VoicePrefs {
     pub ptt: bool,
@@ -79,6 +88,7 @@ impl Default for QualityPrefs {
 pub struct AppConfig {
     pub server_url: String,
     pub nick: String,
+    pub photo_data_url: String,
     pub banner_color: String,
     pub theme: String,
     pub accent: String,
@@ -93,6 +103,10 @@ pub struct AppConfig {
     pub quality: QualityPrefs,
     pub autostart: bool,
     pub minimize_to_tray: bool,
+    pub notifications_enabled: bool,
+    pub overlay_enabled: bool,
+    pub overlay_corner: String,
+    pub soundpad_sounds: Vec<SavedSound>,
 }
 
 impl Default for AppConfig {
@@ -100,6 +114,7 @@ impl Default for AppConfig {
         Self {
             server_url: DEFAULT_SERVER_URL.to_owned(),
             nick: String::new(),
+            photo_data_url: String::new(),
             banner_color: String::new(),
             theme: "escuro".to_owned(),
             accent: "#0A84FF".to_owned(),
@@ -114,6 +129,10 @@ impl Default for AppConfig {
             quality: QualityPrefs::default(),
             autostart: false,
             minimize_to_tray: true,
+            notifications_enabled: true,
+            overlay_enabled: false,
+            overlay_corner: "tl".to_owned(),
+            soundpad_sounds: Vec::new(),
         }
     }
 }

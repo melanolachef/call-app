@@ -1,0 +1,175 @@
+import { Tokens } from "../tokens.slint";
+import { CpxButton, CpxInput } from "../components.slint";
+
+// Report Participant Modal (faithful to static/room/denuncia.js)
+export component ReportModal inherits Rectangle {
+    in property <int> target-peer-id: -1;
+    in property <string> target-name: "";
+    in property <bool> is-room-owner: false;
+    in-out property <int> selected-reason: 0;
+    in-out property <string> report-note: "";
+
+    callback close;
+    callback submit-email(int, string, string);
+    callback copy-report(int, string, string);
+    callback kick-peer(int);
+
+    property <[string]> reasons: [
+        "Conteúdo sexual envolvendo criança ou adolescente",
+        "Nudez ou conteúdo sexual sem consentimento",
+        "Violência, ameaça ou incentivo a se machucar",
+        "Assédio, ofensa ou discriminação",
+        "Golpe, vírus ou link perigoso",
+        "Outro motivo",
+    ];
+
+    width: 100%;
+    height: 100%;
+    background: #000000B8;
+    TouchArea { clicked => { root.close(); } }
+
+    Rectangle {
+        width: 480px;
+        height: 540px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Tokens.card;
+        border-width: 1px;
+        border-color: Tokens.border;
+        border-radius: 10px;
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                VerticalLayout {
+                    spacing: 2px;
+                    Text { text: "Denunciar " + target-name; color: Tokens.text; font-size: 16px; font-weight: 700; }
+                    Text {
+                        text: "O servidor não vê o que é compartilhado. Enviamos a denúncia por e-mail para cpxcallcontato@gmail.com.";
+                        color: Tokens.muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+                CpxButton { label: "✕"; variant: "ghost"; small: true; clicked => { root.close(); } }
+            }
+
+            Rectangle { height: 1px; background: Tokens.line; }
+
+            VerticalLayout {
+                spacing: 6px;
+                for r[idx] in reasons: Rectangle {
+                    height: 34px;
+                    border-radius: 6px;
+                    background: selected-reason == idx ? Tokens.danger-bg : (r-ta.has-hover ? Tokens.raised : Tokens.bg);
+                    border-width: 1px;
+                    border-color: selected-reason == idx ? Tokens.danger : Tokens.border;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 12px;
+                            height: 12px;
+                            y: 11px;
+                            border-radius: 6px;
+                            border-width: 1.5px;
+                            border-color: selected-reason == idx ? Tokens.danger : Tokens.muted;
+                            background: selected-reason == idx ? Tokens.danger : transparent;
+                        }
+                        Text {
+                            text: r;
+                            color: selected-reason == idx ? Tokens.text : Tokens.soft;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    r-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.selected-reason = idx; }
+                    }
+                }
+            }
+
+            if selected-reason == 0: Rectangle {
+                height: 38px;
+                border-radius: 6px;
+                background: Tokens.danger-bg;
+                border-width: 1px;
+                border-color: Tokens.danger;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text {
+                        text: "Em caso de abuso envolvendo menores, denuncie também na SaferNet (denuncie.org.br).";
+                        color: Tokens.danger;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "O que aconteceu (opcional)"; color: Tokens.muted; font-size: 11px; }
+                CpxInput {
+                    placeholder: "Descreva brevemente o ocorrido…";
+                    text <=> root.report-note;
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: space-between;
+
+                if is-room-owner: CpxButton {
+                    label: "Tirar da sala";
+                    variant: "danger";
+                    small: true;
+                    clicked => {
+                        root.kick-peer(root.target-peer-id);
+                    }
+                }
+                if !is-room-owner: Rectangle {}
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    CpxButton {
+                        label: "Copiar texto";
+                        variant: "default";
+                        small: true;
+                        clicked => {
+                            root.copy-report(
+                                root.target-peer-id,
+                                root.reasons[root.selected-reason],
+                                root.report-note,
+                            );
+                        }
+                    }
+                    CpxButton {
+                        label: "Abrir e-mail";
+                        variant: "primary";
+                        small: true;
+                        clicked => {
+                            root.submit-email(
+                                root.target-peer-id,
+                                root.reasons[root.selected-reason],
+                                root.report-note,
+                            );
+                            root.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

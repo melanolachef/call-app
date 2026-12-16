@@ -83,39 +83,35 @@ novo ou teste no Pop!_OS. O CI compila e testa o app.
 
 ## Estado atual
 
-_Atualizado em 2026-12-07._
+_Atualizado em 2026-12-16._
 
-- **Produção (`main`, PR #301 mergeado e deployado no Fly em 07/12; app Windows `app-v0.7.0` publicado com auto-update):**
-  - **Compartilhamento de tela e lives (PRs #288, #289, #290, #292, #293, #294, #299):** captura e encoding H.264 nativo na GPU via `str0m` + Media Foundation (`desktop/src/share/` + `desktop/rtc`), seletor nativo estilo Discord com miniaturas de telas e janelas, áudio isolado por janela via WASAPI Process Loopback + Opus (sem eco da call), correção da espiral de queda de bitrate (`0.85x` TWCC removida em `desktop/rtc/src/bitrate.rs`), warmup de 4 s + piso contra outliers ao entrar novo espectador (`desktop/rtc/src/viewer.rs`) e orçamento de upload de 10 Mbps + `x-google-min-bitrate=600` + auto-recovery no navegador (`static/room/compartilhar.js`, `webrtc.js`).
-  - **Mobile (PRs #295, #297 e anteriores):** layout dedicado estilo app com 3 abas e player tela cheia, correção de pipocos no áudio (AudioContext ocioso, DTX, jitter buffer e prioridade de voz), entrada na sala sem entrar automaticamente na voz e botão de compartilhar tela restaurado no Android e iOS.
-  - **Servidor e segurança (`b2fd3b7`):** corrigidos os pontos pendentes da revisão de segurança de 26/11 (inundação de fila sem expulsar quem recebe, timeout de pong, sala trancada ao reconectar, cota TURN por conexão e expulsão), páginas `/termos` e `/privacidade` + `src/limits.rs` ativos, e suporte a `GET /auth/google?app_port=<porta>` em `src/contas.rs` para login Google em 1 clique no app nativo.
-  - **Salas, grupos e app Tauri `0.7.0`:** contas, amigos, DMs, grupos estilo Discord com vários canais de texto + GIF/emoji + mover participante entre salas, botão Acordar, som de saída, supressão de ruído IA Leve/Forte, bandeja, autostart, avisos, overlay no jogo + "no meio da tela", soundpad com atalhos e release automático `app-v0.7.0` com `latest.json` assinado.
-- **App 100% nativo em Rust (`cpx-app`, mergeado na `main` via PR #298; artefato `cpx-call-nativo-windows-x64.zip` ~9,6 MB gerado na `main`):**
-  - **`cpx-core` (`desktop/core/`):** protocolo completo, WebSocket com reconexão exponencial, cliente HTTP/HTTPS (`rustls`), contas/grupos/DMs, `AppConfig` em JSON e código de amigo.
-  - **`cpx-rtc` (`desktop/rtc/`):** `ShareSession` + `FramePusher`/`AudioPusher`, TURN UDP (RFC 5766) sans-IO em Rust puro, `MeshRtc` bidirecional de 4 transceivers, `NativeReceiver` com STUN/TURN e controlador de bitrate sem espiral de queda + warmup de 4 s.
-  - **`cpx-voice` (`desktop/voice/`):** motor full-duplex com `rusty-opus` (**Opus 100% em Rust puro** no Windows e Linux), `nnnoiseless` (RNNoise), jitter buffer adaptativo com PLC, mixer multi-peer + VAD + soundpad, WASAPI nativo no Windows (mic, saída e Process Loopback) e PulseAudio/PipeWire no Linux, com seletor de dispositivos de áudio.
-  - **`cpx-app` (`desktop/app/`):** cliente standalone em **Slint 1.19** (Royalty-Free 2.0, zero WebView2/JS) para Windows e Linux — encode GPU WGC+D3D11+Media Foundation e decode GPU Media Foundation D3D11VA no Windows, X11 MIT-SHM + Wayland Portal ScreenCast + OpenH264 no Linux, atalhos globais Win32 / XInput2 / evdev, bandeja do sistema + instância única + deep link `cpxcall://`, notificações WinRT/`notify-send`, login Google 1-clique via `app_port` e workflow `.github/workflows/app-nativo-windows.yml`.
+- **Produção (`main`, `2768413`, deployado no Fly.io com TURN ativo `TURN_KEY_ID` + `TURN_KEY_API_TOKEN`; app Windows Tauri `app-v0.7.1` publicado com auto-update):**
+  - **TURN em produção:** `TURN_KEY_ID` e `TURN_KEY_API_TOKEN` já configurados no Fly.io (`cpx-call`) para relay automático quando P2P direto não fecha.
+  - **Compartilhamento de tela e lives (PRs #288–#308):** captura e encoding H.264 nativo na GPU via `str0m` + Media Foundation (`desktop/src/share/` + `desktop/rtc`), seletor nativo estilo Discord com miniaturas de telas e janelas, áudio isolado por janela via WASAPI Process Loopback + Opus (sem eco da call) com correção do `PROPVARIANT` (PR #304), e controle de bitrate estável.
+  - **Mobile:** layout dedicado com 3 abas, áudio sem pipocos e compartilhamento de tela (no iOS, funciona em segundo plano pelo Safari; PWA na tela de início é limitado pelo sistema operacional da Apple).
+  - **Workflows nativos Windows e Linux:** `.github/workflows/app-nativo-windows.yml` (`cpx-call-nativo-windows-x64.zip`) e `.github/workflows/app-nativo-linux.yml` (`cpx-call-nativo-linux-x64.tar.gz`).
+- **App 100% nativo em Rust (`cpx-app`, Slint 1.19 + `cpx-core` + `cpx-rtc` + `cpx-voice`, zero WebView2/JS):**
+  - **Visual e telas modulares (PRs #304, #307, #309):** fontes `Inter` e `JetBrains Mono` embutidas, `renderer-skia` + barra escura Win32 (`DwmSetWindowAttribute`), Home (Amigos, Pendentes, DMs com emojis/GIFs inline, Ativo agora), Grupos estilo Discord (chat rico com agrupamento/datas/imagens/print/arquivo/GIF/lightbox, painel de Membros retrátil, ocupantes por sala de voz, gestão completa de grupo: renomear, ícone, convite, apagar/sair, remover canais/salas/membros) e Sala (entrada automática na voz, cartões centralizados, `.live-pill` com mute de som da tela ao vivo, troca de qualidade ao vivo, lista de espectadores, tela cheia + volume de tela, trancar/expulsar dono e modal Denunciar).
+  - **Recursos nativos Windows em paridade 100% com o app Tauri:**
+    - **Overlay nativo Win32 no jogo** (`desktop/app/src/overlay.rs`): janela transparente, sempre no topo, click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`), zero WebView2, borda verde ao falar, foto real, e todas as **5 posições** (`tl`, `tr`, `bl`, `br` e `mid` *"No meio da tela (zoeira)"*).
+    - **Soundpad customizado** (`desktop/app/src/soundpad.rs`): 6 sons embutidos + importação de `.wav` locais (decodificador/reamostrador 48 kHz puro em Rust), persistência em disco, botão Parar, anúncio na sala e atalhos globais por som.
+    - **Voz, atalhos e shell Windows:** medidor de microfone ao vivo (VU meter), gravador interativo de atalhos (PTT, mutar, fone), iniciar silencioso na bandeja (`--bandeja`), fechar para a bandeja, avisos WinRT configuráveis, verificador de atualizações no GitHub Releases, foto e banner de perfil sincronizados na sala e no overlay, e **câmera nativa Windows** via Media Foundation (`desktop/app/src/camera.rs` + 4º transceiver `TrackKind::Camera` no `MeshRtc`).
 - **Testar contas localmente:** `DATABASE_PATH=<arquivo>`,
   `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` com qualquer valor e
   `PUBLIC_URL=http://localhost:3000`; criar usuários e sessões direto no
   SQLite (`token_hash` = SHA-256 do token) e mandar o cookie `cpx_sessao`.
 - **Ainda em aberto (produção / infra):**
-  - **Produção sem TURN:** falta pôr `TURN_KEY_ID`/`TURN_KEY_API_TOKEN` no Fly (criar alerta de gastos na Cloudflare antes).
   - **Assinatura do instalador:** falta a inscrição na SignPath (o mantenedor faz).
-  - **Testes reais em campo:** validar `cpx-app.exe` no Windows com jogos e amigos, live com 2+ espectadores na `0.7.0`, Android/iPhone reais e "relay" numa rede que bloqueie P2P.
-  - **Detalhe menor no site:** a mensagem em `static/room/inicio.js` quando `!navigator.mediaDevices?.getDisplayMedia` ainda fala só em "precisa de HTTPS ou localhost".
+  - **Testes reais em campo:** validar o novo `cpx-app.exe` (paridade 100%) no Windows com jogos e amigos (overlay no jogo, câmera Media Foundation, soundpad WAV, gestão de grupo, live com troca de qualidade e mute ao vivo).
 
 ## Próximos passos
 
-0. **Validar em campo (`app-v0.7.0` + `cpx-app.exe` + mobile):** testar `cpx-app.exe` no Windows com jogos/amigos (login Google 1-clique, WASAPI voz/loopback, captura GPU, assistir live, atalhos globais e bandeja), confirmar estabilidade da live com 2+ espectadores e testar compartilhamento no celular.
-1. **Levar o `cpx-app` (100% Rust) para a `1.0` e substituir o Tauri:**
-   - instalador NSIS + auto-updater (`cargo-packager`, mesmo `identifier` para migração transparente a partir do Tauri `0.7.0`) e pacotes Linux (AppImage / `.deb`);
-   - decodificador VP8 no `cpx-app` (para assistir navegadores que não enviam H.264);
-   - câmera nativa (Media Foundation no Windows; Portal Camera + PipeWire no Linux);
-   - encode/decode por hardware no Linux (VA-API / Vulkan Video);
-   - atualizar o texto "Sobre" em `desktop/app/ui/app.slint` para citar também os backends do Windows.
-2. **Atividade dos amigos (#260):** desenhar conexões opcionais (Spotify via OAuth, LoL / jogos via detecção local no app Windows) respeitando privacidade e servidor leve.
-3. **Segurança / ECA Digital** (discussão em aberto) + issues pendentes `#153` e `#154`: fechar acesso ao grupo, moderação, denúncia, termos/idade; registros mínimos só depois de consulta jurídica.
-4. **Soundpad, depois:** botão no celular.
-5. **Clipes no app** (#103, estudo): buffer dos últimos ~30 s já codificados em RAM sobre o pipeline da GPU, tecla → MP4 sem recodificar.
-6. **Ideias para devs:** quadro colaborativo estilo Excalidraw (#127), código no chat (#128), cartões do GitHub (#129) e apontar sobre a tela compartilhada (#130).
+0. **Validar em campo o `cpx-app.exe` (paridade 100% no Windows):** testar overlay nos 5 cantos (incluindo "No meio da tela"), câmera, soundpad WAV, live com mute/troca de qualidade, gestão de grupo, foto de perfil e bandeja `--bandeja`.
+1. **Substituir o instalador Tauri pelo `cpx-app` 1.0:**
+   - empacotar `cpx-app.exe` em instalador NSIS (`currentUser`, mesmo `identifier`) + auto-updater embutido para migrar usuários do Tauri `0.7.1` automaticamente;
+   - pacotes Linux (AppImage / `.deb`) + encode/decode por hardware no Linux (VA-API / Vulkan Video) e câmera nativa no Linux (PipeWire/V4L2);
+   - decodificador VP8 opcional no `cpx-app` (fallback para navegadores antigos que recusem H.264).
+2. **Atividade dos amigos (#260):** conexões opcionais (Spotify via OAuth, LoL / jogos via detecção local no app Windows) respeitando privacidade e servidor leve.
+3. **Segurança / ECA Digital** + issues `#153` e `#154`: consulta jurídica sobre registros mínimos.
+4. **Clipes no app (#103):** buffer circular dos últimos ~30 s em RAM sobre o pipeline GPU → MP4 sem recodificar.
+5. **Ideias para devs:** quadro colaborativo (#127), código no chat (#128), cartões do GitHub (#129) e apontar sobre a tela (#130).

@@ -6,6 +6,8 @@ export struct PeerItem {
     initial: string,
     has-photo: bool,
     photo: image,
+    has-cam: bool,
+    cam-frame: image,
     status: string,
     in-voice: bool,
     muted: bool,
@@ -124,4 +126,11 @@ export struct GroupMemberItem {
     online: bool,
     is-owner: bool,
     room-name: string,
+}
+
+export struct CustomSoundItem {
+    id: string,
+    name: string,
+    volume-pct: int,
+    shortcut: string,
 }
