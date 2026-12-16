@@ -186,6 +186,7 @@ export component MainWindow inherits Window {
     in-out property <bool> voice-joined: false;
     in-out property <bool> voice-muted: false;
     in-out property <bool> voice-deafened: false;
+    in-out property <bool> camera-on: false;
     in-out property <bool> sharing-screen: false;
     in-out property <bool> share-has-audio: false;
     in-out property <bool> share-audio-muted: false;
@@ -216,6 +217,7 @@ export component MainWindow inherits Window {
     callback toggle-voice();
     callback toggle-mute();
     callback toggle-deafen();
+    callback toggle-camera();
     callback open-share-picker();
     callback start-share-source(string, bool, int, int);
     callback stop-share();
@@ -495,6 +497,7 @@ export component MainWindow inherits Window {
                 voice-joined: root.voice-joined;
                 voice-muted: root.voice-muted;
                 voice-deafened: root.voice-deafened;
+                camera-on: root.camera-on;
                 ptt-enabled: root.ptt-enabled;
                 ptt-active: root.ptt-active;
                 sharing-screen: root.sharing-screen;
@@ -529,6 +532,7 @@ export component MainWindow inherits Window {
                 toggle-voice => { root.toggle-voice(); }
                 toggle-mute => { root.toggle-mute(); }
                 toggle-deafen => { root.toggle-deafen(); }
+                toggle-camera => { root.toggle-camera(); }
                 open-share-picker => { root.open-share-picker(); }
                 stop-share => { root.stop-share(); }
                 toggle-share-audio-mute => { root.toggle-share-audio-mute(); }

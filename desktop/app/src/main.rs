@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod auth;
+mod camera;
 mod capture;
 mod clipboard;
 mod desktop_shell;
@@ -182,6 +183,10 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let eng = engine.clone();
         ui.on_toggle_deafen(move || eng.send(AppCommand::ToggleDeafen));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_toggle_camera(move || eng.send(AppCommand::ToggleCamera));
     }
     {
         let eng = engine.clone();

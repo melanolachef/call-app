@@ -305,6 +305,20 @@ impl MeshPeer {
         ok
     }
 
+    fn request_camera_keyframe(&mut self, out: &mut Vec<MeshEvent>) -> bool {
+        let (true, Some(mid)) = (self.connected, self.camera_mid) else {
+            return false;
+        };
+        let Some(mut writer) = self.rtc.writer(mid) else {
+            return false;
+        };
+        let ok = writer
+            .request_keyframe(None, KeyframeRequestKind::Pli)
+            .is_ok();
+        self.drain(out);
+        ok
+    }
+
     fn write_h264(&mut self, mid: Option<Mid>, frame: &Frame, out: &mut Vec<MeshEvent>) -> bool {
         let (true, Some(mid)) = (self.connected, mid) else {
             return false;
@@ -659,6 +673,15 @@ impl MeshRtc {
         }
     }
 
+    /// Sends an encoded H.264 camera frame to specific watching peers.
+    pub fn send_camera_video(&mut self, frame: &Frame, watchers: &[u64]) {
+        for &id in watchers {
+            if let Some(peer) = self.peers.get_mut(&id) {
+                peer.write_h264(peer.camera_mid, frame, &mut self.pending);
+            }
+        }
+    }
+
     /// Sends an encoded screen audio Opus packet to specific watching peers.
     pub fn send_screen_audio(&mut self, packet: &AudioPacket, watchers: &[u64]) {
         for &id in watchers {
@@ -696,6 +719,14 @@ impl MeshRtc {
             return false;
         };
         peer.request_screen_keyframe(&mut self.pending)
+    }
+
+    /// Sends an RTCP PLI keyframe request on `peer_id`'s camera video track.
+    pub fn request_camera_keyframe(&mut self, peer_id: u64) -> bool {
+        let Some(peer) = self.peers.get_mut(&peer_id) else {
+            return false;
+        };
+        peer.request_camera_keyframe(&mut self.pending)
     }
 }
 

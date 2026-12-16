@@ -26,6 +26,7 @@ use slint::{
 };
 
 use crate::auth::start_google_login;
+use crate::camera::{CameraCapture, CAM_BITRATE, CAM_FPS, CAM_HEIGHT, CAM_WIDTH};
 use crate::capture::{
     capture_source_thumbnail, fit_dimensions, list_capture_sources, window_pid_for_source,
     CaptureSource, ScreenCapture,
@@ -79,6 +80,7 @@ pub enum AppCommand {
     ToggleVoice,
     ToggleMute,
     ToggleDeafen,
+    ToggleCamera,
     SetPttActive(bool),
     OpenSharePicker,
     StartShareSource {
@@ -250,6 +252,22 @@ impl Drop for LocalShareRunner {
     }
 }
 
+struct LocalCameraRunner {
+    stop: Arc<AtomicBool>,
+    keyframe: Arc<AtomicBool>,
+    rx: Receiver<(Frame, RgbFrame)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for LocalCameraRunner {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
 struct ActiveRoom {
     room_id: String,
     room_title: String,
@@ -282,6 +300,12 @@ struct ActiveRoom {
     last_video_stats: String,
     local_share: Option<LocalShareRunner>,
     share_rx: Option<Receiver<SignalEvent>>,
+    local_cam: Option<LocalCameraRunner>,
+    local_cam_frame: Option<Arc<RgbFrame>>,
+    cam_watchers: HashSet<u64>,
+    cam_decoders: HashMap<u64, VideoDecoder>,
+    cam_frames: HashMap<u64, Arc<RgbFrame>>,
+    last_cam_ui_push: Instant,
 }
 
 struct EngineState {
@@ -365,6 +389,7 @@ struct RawPeerItem {
     name: String,
     initial: String,
     photo: Option<DecodedImage>,
+    cam_frame: Option<Arc<RgbFrame>>,
     status: String,
     in_voice: bool,
     muted: bool,
@@ -386,12 +411,24 @@ impl RawPeerItem {
             }
             None => (false, Image::default()),
         };
+        let (has_cam, cam_frame) = match self.cam_frame {
+            Some(frame) => {
+                let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(frame.width, frame.height);
+                let dst = buf.make_mut_bytes();
+                let n = dst.len().min(frame.rgb.len());
+                dst[..n].copy_from_slice(&frame.rgb[..n]);
+                (true, Image::from_rgb8(buf))
+            }
+            None => (false, Image::default()),
+        };
         PeerItem {
             id: self.id,
             name: SharedString::from(self.name),
             initial: SharedString::from(self.initial),
             has_photo,
             photo,
+            has_cam,
+            cam_frame,
             status: SharedString::from(self.status),
             in_voice: self.in_voice,
             muted: self.muted,
@@ -608,6 +645,7 @@ fn run_engine(
                 turned_away_reason = outcome.turned_away;
             } else {
                 dirty |= pump_voice_events(r);
+                dirty |= pump_camera_events(r);
                 dirty |= pump_share_events(r);
                 dirty |= pump_webrtc(r, &ui);
                 if dirty {
@@ -1540,6 +1578,28 @@ fn handle_command(
                         muted: r.voice_muted || r.voice_deafened,
                     });
                     push_room_ui(ui, &state.config, &state.overlay, r);
+                }
+            }
+        }
+        AppCommand::ToggleCamera => {
+            if let Some(r) = state.room.as_mut() {
+                if r.local_cam.is_some() {
+                    r.local_cam = None;
+                    r.local_cam_frame = None;
+                    r.client.broadcast_signal(json!({ "camera": false }));
+                    push_room_ui(ui, &state.config, &state.overlay, r);
+                } else {
+                    match start_local_camera() {
+                        Ok(cam) => {
+                            r.local_cam = Some(cam);
+                            r.client.broadcast_signal(json!({ "camera": true }));
+                            show_toast(ui, &mut state.toast_expires, "Câmera ligada.");
+                            push_room_ui(ui, &state.config, &state.overlay, r);
+                        }
+                        Err(err) => {
+                            show_toast(ui, &mut state.toast_expires, &err);
+                        }
+                    }
                 }
             }
         }
@@ -2539,6 +2599,12 @@ fn open_room(
         last_video_stats: String::new(),
         local_share: None,
         share_rx: None,
+        local_cam: None,
+        local_cam_frame: None,
+        cam_watchers: HashSet::new(),
+        cam_decoders: HashMap::new(),
+        cam_frames: HashMap::new(),
+        last_cam_ui_push: Instant::now(),
     })
 }
 
@@ -3017,6 +3083,7 @@ fn close_room_ui(ui: &Weak<MainWindow>, status_text: &str) {
             w.set_watching_video(false);
             w.set_sharing_screen(false);
             w.set_voice_joined(false);
+            w.set_camera_on(false);
             w.set_ptt_active(false);
             w.set_share_picker_open(false);
             w.set_status_text(status);
@@ -3132,6 +3199,9 @@ fn pump_room_events(
             RoomEvent::PeerLeft(id) => {
                 room.peers.remove(&id);
                 room.peer_volumes_pct.remove(&id);
+                room.cam_watchers.remove(&id);
+                room.cam_decoders.remove(&id);
+                room.cam_frames.remove(&id);
                 room.mesh.remove_peer(id);
                 room.native_recv.close(id);
                 if let Some(v) = room.voice.as_ref() {
@@ -3155,9 +3225,18 @@ fn pump_room_events(
                 let id = peer.id;
                 let was_watching_me = room.peers.get(&id).is_some_and(|p| p.watches_me);
                 let was_sharing = room.peers.get(&id).is_some_and(|p| p.sharing);
+                let was_cam = room.peers.get(&id).is_some_and(|p| p.cam_on);
                 let now_watching_me = peer.watches_me;
                 let now_sharing = peer.sharing;
+                let now_cam = peer.cam_on;
                 let peer_name = peer.display_name();
+                if now_cam && !was_cam {
+                    room.client.send_signal(id, json!({ "camWatch": true }));
+                    room.mesh.request_camera_keyframe(id);
+                } else if !now_cam && was_cam {
+                    room.cam_decoders.remove(&id);
+                    room.cam_frames.remove(&id);
+                }
                 if room.watching_peer == Some(id) && !peer.sharing {
                     room.watching_peer = None;
                     room.native_recv.close(id);
@@ -3187,6 +3266,16 @@ fn pump_room_events(
                 }
             }
             RoomEvent::Signal { from, data } => {
+                if let Some(want_cam) = data.get("camWatch").and_then(Value::as_bool) {
+                    if want_cam {
+                        room.cam_watchers.insert(from);
+                        if let Some(cam) = room.local_cam.as_ref() {
+                            cam.keyframe.store(true, Ordering::Relaxed);
+                        }
+                    } else {
+                        room.cam_watchers.remove(&from);
+                    }
+                }
                 if let Some(sound_name) = data.get("sound").and_then(Value::as_str) {
                     let clean: String = sound_name
                         .split_whitespace()
@@ -3363,6 +3452,97 @@ fn pump_voice_events(room: &mut ActiveRoom) -> bool {
     dirty
 }
 
+fn start_local_camera() -> Result<LocalCameraRunner, String> {
+    let mut cam = CameraCapture::open()?;
+    let mut enc = PortableH264Encoder::new(
+        CAM_WIDTH as usize,
+        CAM_HEIGHT as usize,
+        CAM_BITRATE,
+        CAM_FPS as f32,
+    )?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let keyframe = Arc::new(AtomicBool::new(true));
+    let (tx, rx) = mpsc::sync_channel::<(Frame, RgbFrame)>(2);
+    let stop_c = stop.clone();
+    let kf_c = keyframe.clone();
+    let thread = std::thread::Builder::new()
+        .name("cpx-cam-cap".to_owned())
+        .spawn(move || {
+            let interval = Duration::from_secs_f64(1.0 / f64::from(CAM_FPS));
+            let rtp_step = (90_000 / CAM_FPS) as u64;
+            let mut rtp_time = 0u64;
+            let mut rgb = vec![0u8; (CAM_WIDTH * CAM_HEIGHT * 3) as usize];
+            while !stop_c.load(Ordering::Relaxed) {
+                let start = Instant::now();
+                match cam.read_rgb_frame(&mut rgb) {
+                    Ok(true) => {
+                        if kf_c.swap(false, Ordering::Relaxed) {
+                            enc.force_intra();
+                        }
+                        if let Ok((data, is_kf)) = enc.encode_rgb(&rgb) {
+                            let frame = Frame {
+                                data: Arc::from(data),
+                                keyframe: is_kf,
+                                captured: start,
+                                rtp_time_90khz: rtp_time,
+                            };
+                            let preview = RgbFrame {
+                                width: CAM_WIDTH,
+                                height: CAM_HEIGHT,
+                                rgb: rgb.clone(),
+                            };
+                            let _ = tx.try_send((frame, preview));
+                        }
+                        rtp_time = rtp_time.wrapping_add(rtp_step);
+                    }
+                    Ok(false) => {}
+                    Err(_) => break,
+                }
+                let elapsed = start.elapsed();
+                if elapsed < interval {
+                    std::thread::sleep(interval - elapsed);
+                }
+            }
+        })
+        .map_err(|e| format!("thread de câmera: {e}"))?;
+
+    Ok(LocalCameraRunner {
+        stop,
+        keyframe,
+        rx,
+        thread: Some(thread),
+    })
+}
+
+fn pump_camera_events(room: &mut ActiveRoom) -> bool {
+    let mut dirty = false;
+    let mut frames = Vec::new();
+    if let Some(cam) = room.local_cam.as_ref() {
+        while let Ok(item) = cam.rx.try_recv() {
+            frames.push(item);
+        }
+    }
+    if frames.is_empty() {
+        return false;
+    }
+    let watchers: Vec<u64> = if room.cam_watchers.is_empty() {
+        room.peers.keys().copied().collect()
+    } else {
+        room.cam_watchers.iter().copied().collect()
+    };
+    for (h264, preview) in frames {
+        if !watchers.is_empty() {
+            room.mesh.send_camera_video(&h264, &watchers);
+        }
+        room.local_cam_frame = Some(Arc::new(preview));
+        if room.last_cam_ui_push.elapsed() >= Duration::from_millis(80) {
+            room.last_cam_ui_push = Instant::now();
+            dirty = true;
+        }
+    }
+    dirty
+}
+
 fn pump_share_events(room: &mut ActiveRoom) -> bool {
     let Some(srx) = room.share_rx.as_ref() else {
         return false;
@@ -3505,6 +3685,38 @@ fn pump_webrtc(room: &mut ActiveRoom, ui: &Weak<MainWindow>) -> bool {
                 if room.last_video_stats != msg {
                     room.last_video_stats = msg;
                     dirty = true;
+                }
+            }
+            MeshEvent::VideoData {
+                peer_id,
+                track: TrackKind::Camera,
+                codec: VideoCodec::H264,
+                data,
+                ..
+            } => {
+                if let std::collections::hash_map::Entry::Vacant(e) =
+                    room.cam_decoders.entry(peer_id)
+                {
+                    if let Ok(dec) = VideoDecoder::new() {
+                        e.insert(dec);
+                    }
+                }
+                if let Some(dec) = room.cam_decoders.get_mut(&peer_id) {
+                    if let Some(rgb) = dec.decode(&data) {
+                        room.cam_frames.insert(peer_id, Arc::new(rgb));
+                        if room.last_cam_ui_push.elapsed() >= Duration::from_millis(80) {
+                            room.last_cam_ui_push = Instant::now();
+                            dirty = true;
+                        }
+                    }
+                }
+            }
+            MeshEvent::KeyframeRequested {
+                track: TrackKind::Camera,
+                ..
+            } => {
+                if let Some(cam) = room.local_cam.as_ref() {
+                    cam.keyframe.store(true, Ordering::Relaxed);
                 }
             }
             _ => {}
@@ -3712,6 +3924,7 @@ fn push_room_ui_with_cache(
         name: self_name,
         initial: self_initial,
         photo: self_photo,
+        cam_frame: room.local_cam_frame.clone(),
         status: if sharing_self {
             "compartilhando"
         } else if room.voice_joined {
@@ -3799,6 +4012,11 @@ fn push_room_ui_with_cache(
             name: name.clone(),
             initial,
             photo,
+            cam_frame: if p.cam_on {
+                room.cam_frames.get(&p.id).cloned()
+            } else {
+                None
+            },
             status: status.to_owned(),
             in_voice: p.voice_in,
             muted: p.voice_muted,
@@ -3889,6 +4107,7 @@ fn push_room_ui_with_cache(
     let voice_joined = room.voice_joined;
     let voice_muted = room.voice_muted;
     let voice_deafened = room.voice_deafened;
+    let camera_on = room.local_cam.is_some();
     let ptt_active = room.ptt_active;
     let watching_id = room.watching_peer.map(|id| id as i32).unwrap_or(-1);
     let watching_label = room
@@ -3916,6 +4135,7 @@ fn push_room_ui_with_cache(
             w.set_voice_joined(voice_joined);
             w.set_voice_muted(voice_muted);
             w.set_voice_deafened(voice_deafened);
+            w.set_camera_on(camera_on);
             w.set_ptt_active(ptt_active);
             w.set_sharing_screen(sharing_self);
             w.set_share_has_audio(share_has_audio);
