@@ -676,7 +676,7 @@ impl ApiClient {
         };
 
         let mut req = format!(
-            "{method} {target} HTTP/1.1\r\nHost: {host_header}\r\nOrigin: {origin}\r\nAccept: application/json\r\nConnection: close\r\n"
+            "{method} {target} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: cpx-call-native\r\nOrigin: {origin}\r\nAccept: application/json\r\nConnection: close\r\n"
         );
         if !self.device_key.is_empty() {
             req.push_str(&format!("X-Cpx-Aparelho: {}\r\n", self.device_key));

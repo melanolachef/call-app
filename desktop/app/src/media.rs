@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use image::imageops::FilterType;
 
 /// Decoded RGBA8 image ready to be converted into `slint::Image` on the UI thread.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct DecodedImage {
     pub width: u32,
     pub height: u32,

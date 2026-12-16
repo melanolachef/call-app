@@ -93,6 +93,9 @@ pub struct AppConfig {
     pub quality: QualityPrefs,
     pub autostart: bool,
     pub minimize_to_tray: bool,
+    pub notifications_enabled: bool,
+    pub overlay_enabled: bool,
+    pub overlay_corner: String,
 }
 
 impl Default for AppConfig {
@@ -114,6 +117,9 @@ impl Default for AppConfig {
             quality: QualityPrefs::default(),
             autostart: false,
             minimize_to_tray: true,
+            notifications_enabled: true,
+            overlay_enabled: false,
+            overlay_corner: "tl".to_owned(),
         }
     }
 }

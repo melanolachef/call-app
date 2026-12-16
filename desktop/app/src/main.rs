@@ -14,6 +14,7 @@ mod engine;
 mod hotkeys;
 mod media;
 mod notify;
+mod overlay;
 mod video;
 #[cfg(target_os = "linux")]
 mod wayland_portal;
@@ -136,6 +137,11 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_selected_output_device(SharedString::from(&cfg.voice.output_device));
     ui.set_autostart_enabled(cfg.autostart);
     ui.set_minimize_to_tray(cfg.minimize_to_tray);
+    ui.set_notifications_enabled(cfg.notifications_enabled);
+    ui.set_overlay_enabled(cfg.overlay_enabled);
+    ui.set_overlay_corner(SharedString::from(
+        overlay::OverlayCorner::parse(&cfg.overlay_corner).as_str(),
+    ));
     apply_appearance_to_ui(&ui, &cfg.theme, &cfg.accent);
 
     let engine = start_engine(ui.as_weak(), cfg);
@@ -492,6 +498,34 @@ fn main() -> Result<(), slint::PlatformError> {
         let eng = engine.clone();
         ui.on_set_minimize_to_tray(move |on| eng.send(AppCommand::SetMinimizeToTray(on)));
     }
+    {
+        let eng = engine.clone();
+        ui.on_set_notifications_enabled(move |on| {
+            eng.send(AppCommand::SetNotificationsEnabled(on));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_set_overlay_enabled(move |on| eng.send(AppCommand::SetOverlayEnabled(on)));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_set_overlay_corner(move |c| eng.send(AppCommand::SetOverlayCorner(c.to_string())));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_begin_hotkey_capture(move |target| {
+            eng.send(AppCommand::BeginHotkeyCapture(target.to_string()));
+        });
+    }
+    {
+        let eng = engine.clone();
+        ui.on_cancel_hotkey_capture(move || eng.send(AppCommand::CancelHotkeyCapture));
+    }
+    {
+        let eng = engine.clone();
+        ui.on_reset_default_shortcuts(move || eng.send(AppCommand::ResetDefaultShortcuts));
+    }
 
     // System tray & secondary-instance deep-link handoff (Windows)
     let tray = {
@@ -527,19 +561,21 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     tray.set_tooltip("CPX Call");
 
-    // On Windows, closing the window while inside a call minimizes to the
-    // system tray instead of dropping the voice session (Discord-style).
+    // On Windows, closing the window keeps the app running in the system tray
+    // when `minimize_to_tray` is enabled (matching the Tauri Windows app).
     #[cfg(windows)]
     {
         let weak = ui.as_weak();
         ui.window().on_close_requested(move || {
             if let Some(w) = weak.upgrade() {
-                if w.get_in_room() && w.get_minimize_to_tray() {
+                if w.get_minimize_to_tray() {
                     let _ = w.hide();
-                    notify::send_notification(
-                        "CPX Call",
-                        "O app continua na bandeja do sistema enquanto você está em call.",
-                    );
+                    if w.get_in_room() && w.get_notifications_enabled() {
+                        notify::send_notification(
+                            "CPX Call",
+                            "O app continua na bandeja do sistema enquanto você está em call.",
+                        );
+                    }
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
             }
@@ -548,17 +584,31 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // Optional CLI deep link (`cpxcall://...`) or direct room ID (`cpx-app <room-id>`)
+    let start_hidden = desktop_shell::launched_hidden() && cli_deep_link.is_none();
     if let Some(target) = cli_deep_link {
         engine.send(AppCommand::JoinInvite(target));
-    } else if let Some(room_arg) = std::env::args().nth(1) {
+    } else if let Some(room_arg) = std::env::args()
+        .skip(1)
+        .find(|arg| arg != desktop_shell::HIDDEN_FLAG && !arg.starts_with('-'))
+    {
         engine.send(AppCommand::JoinRoom(room_arg));
     }
 
-    ui.show()?;
-    desktop_shell::apply_dark_titlebar();
-    slint::Timer::single_shot(std::time::Duration::from_millis(120), || {
-        desktop_shell::apply_dark_titlebar();
-    });
+    #[cfg(windows)]
+    {
+        if !start_hidden {
+            ui.show()?;
+            desktop_shell::apply_dark_titlebar();
+            slint::Timer::single_shot(std::time::Duration::from_millis(120), || {
+                desktop_shell::apply_dark_titlebar();
+            });
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = start_hidden;
+        ui.show()?;
+    }
 
     let result = ui.run();
     engine.send(AppCommand::Shutdown);

@@ -24,6 +24,9 @@ export component SettingsView inherits Rectangle {
     in-out property <string> selected-output-device;
     in-out property <bool> autostart-enabled;
     in-out property <bool> minimize-to-tray;
+    in-out property <bool> notifications-enabled;
+    in-out property <bool> overlay-enabled;
+    in-out property <string> overlay-corner;
 
     in property <string> nick-initial;
     in property <bool> signed-in;
@@ -32,6 +35,10 @@ export component SettingsView inherits Rectangle {
     in property <string> friend-code;
     in property <string> toast-text;
     in property <string> hotkey-status;
+    in property <string> capturing-hotkey;
+    in property <int> mic-level-pct;
+    in property <string> update-available-version;
+    in property <string> update-release-url;
     in property <string> theme-name;
     in property <string> accent-hex;
     in property <[AudioDeviceItem]> input-devices;
@@ -50,6 +57,12 @@ export component SettingsView inherits Rectangle {
     callback select-output-device(string);
     callback set-autostart(bool);
     callback set-minimize-to-tray(bool);
+    callback set-notifications-enabled(bool);
+    callback set-overlay-enabled(bool);
+    callback set-overlay-corner(string);
+    callback begin-hotkey-capture(string);
+    callback cancel-hotkey-capture;
+    callback reset-default-shortcuts;
     callback open-url(string);
 
     width: 100%;
@@ -127,9 +140,23 @@ export component SettingsView inherits Rectangle {
                     background: settings-tab == 4 ? Tokens.raised : (st4.has-hover ? Tokens.raised : transparent);
                     HorizontalLayout {
                         padding-left: 10px;
-                        Text { text: "Servidor e sobre"; color: settings-tab == 4 ? Tokens.text : Tokens.muted; font-size: 14px; font-weight: settings-tab == 4 ? 600 : 500; vertical-alignment: center; }
+                        Text { text: "Windows e overlay"; color: settings-tab == 4 ? Tokens.text : Tokens.muted; font-size: 14px; font-weight: settings-tab == 4 ? 600 : 500; vertical-alignment: center; }
                     }
                     st4 := TouchArea { mouse-cursor: pointer; clicked => { root.settings-tab = 4; } }
+                }
+
+                Rectangle { height: 12px; }
+                Text { text: "MAIS"; color: Tokens.faint; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 6px;
+                    background: settings-tab == 5 ? Tokens.raised : (st5.has-hover ? Tokens.raised : transparent);
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        Text { text: "Apoiar e sobre"; color: settings-tab == 5 ? Tokens.text : Tokens.muted; font-size: 14px; font-weight: settings-tab == 5 ? 600 : 500; vertical-alignment: center; }
+                    }
+                    st5 := TouchArea { mouse-cursor: pointer; clicked => { root.settings-tab = 5; } }
                 }
 
                 Rectangle { vertical-stretch: 1; }
@@ -166,7 +193,8 @@ export component SettingsView inherits Rectangle {
                                     : settings-tab == 1 ? "Aparência"
                                     : settings-tab == 2 ? "Voz e atalhos"
                                     : settings-tab == 3 ? "Transmissão"
-                                    : "Servidor e sobre";
+                                    : settings-tab == 4 ? "Windows e overlay"
+                                    : "Apoiar e sobre";
                                 color: Tokens.text;
                                 font-size: 22px;
                                 font-weight: 700;
@@ -174,9 +202,10 @@ export component SettingsView inherits Rectangle {
                             Text {
                                 text: settings-tab == 0 ? "Sua conta Google, @usuário, amigos e como a galera vê você."
                                     : settings-tab == 1 ? "Tema e cor de destaque aplicados na hora, sem custo extra de GPU."
-                                    : settings-tab == 2 ? "Dispositivos, volume, RNNoise, apertar para falar e atalhos globais."
+                                    : settings-tab == 2 ? "Dispositivos, nível do microfone, RNNoise, PTT e atalhos globais."
                                     : settings-tab == 3 ? "Qualidade padrão e captura de som do jogo/sistema."
-                                    : "Endereço do servidor CPX Call e detalhes do cliente nativo.";
+                                    : settings-tab == 4 ? "Overlay no jogo, avisos do sistema, bandeja e inicialização com o PC."
+                                    : "Apoie o servidor no Pix, endereço do servidor e informações do app.";
                                 color: Tokens.muted;
                                 font-size: 13px;
                             }
@@ -613,6 +642,39 @@ export component SettingsView inherits Rectangle {
                             CpxSwitch { checked <=> root.ptt-enabled; y: 8px; }
                         }
                         Rectangle { height: 1px; background: Tokens.line; }
+                        VerticalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Nível do microfone (ao vivo na voz)"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text {
+                                    text: mic-level-pct > 0 ? mic-level-pct + "%" : "Silencioso";
+                                    color: mic-level-pct > 8 ? Tokens.online : Tokens.muted;
+                                    font-size: 12px;
+                                    font-family: "JetBrains Mono";
+                                }
+                            }
+                            Rectangle {
+                                height: 10px;
+                                border-radius: 5px;
+                                background: Tokens.card;
+                                border-width: 1px;
+                                border-color: Tokens.border;
+                                clip: true;
+                                Rectangle {
+                                    x: 0;
+                                    y: 0;
+                                    height: 100%;
+                                    width: parent.width * clamp(root.mic-level-pct, 0, 100) / 100;
+                                    border-radius: 4px;
+                                    background: root.mic-level-pct > 85 ? Tokens.live : Tokens.online;
+                                }
+                            }
+                            Text { text: "Fale na call para confirmar que o microfone certo está captando sua voz."; color: Tokens.faint; font-size: 11px; }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
                         HorizontalLayout {
                             padding-top: 16px;
                             padding-bottom: 16px;
@@ -621,9 +683,25 @@ export component SettingsView inherits Rectangle {
                                 horizontal-stretch: 1;
                                 spacing: 3px;
                                 Text { text: "Tecla do PTT"; color: Tokens.text; font-size: 14px; font-weight: 500; }
-                                Text { text: "Ex.: KeyV, Mouse4, Mouse5, F13, Space, AltLeft."; color: Tokens.muted; font-size: 12px; }
+                                Text { text: "Clique em Gravar e aperte a tecla ou botão lateral do mouse (Esc cancela)."; color: Tokens.muted; font-size: 12px; }
                             }
-                            CpxInput { width: 240px; mono: true; text <=> root.ptt-key; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CpxInput { width: 170px; mono: true; text <=> root.ptt-key; }
+                                CpxButton {
+                                    label: capturing-hotkey == "ptt" ? "Aperte…" : "Gravar";
+                                    variant: capturing-hotkey == "ptt" ? "primary" : "default";
+                                    small: true;
+                                    y: 3px;
+                                    clicked => {
+                                        if (root.capturing-hotkey == "ptt") {
+                                            root.cancel-hotkey-capture();
+                                        } else {
+                                            root.begin-hotkey-capture("ptt");
+                                        }
+                                    }
+                                }
+                            }
                         }
                         Rectangle { height: 1px; background: Tokens.line; }
                         HorizontalLayout {
@@ -634,9 +712,25 @@ export component SettingsView inherits Rectangle {
                                 horizontal-stretch: 1;
                                 spacing: 3px;
                                 Text { text: "Atalho global do microfone"; color: Tokens.text; font-size: 14px; font-weight: 500; }
-                                Text { text: "Funciona com o jogo em foco."; color: Tokens.muted; font-size: 12px; }
+                                Text { text: "Funciona com o jogo em foco. Ex.: Ctrl+Shift+KeyM."; color: Tokens.muted; font-size: 12px; }
                             }
-                            CpxInput { width: 240px; mono: true; text <=> root.mute-shortcut; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CpxInput { width: 170px; mono: true; text <=> root.mute-shortcut; }
+                                CpxButton {
+                                    label: capturing-hotkey == "mute" ? "Aperte…" : "Gravar";
+                                    variant: capturing-hotkey == "mute" ? "primary" : "default";
+                                    small: true;
+                                    y: 3px;
+                                    clicked => {
+                                        if (root.capturing-hotkey == "mute") {
+                                            root.cancel-hotkey-capture();
+                                        } else {
+                                            root.begin-hotkey-capture("mute");
+                                        }
+                                    }
+                                }
+                            }
                         }
                         Rectangle { height: 1px; background: Tokens.line; }
                         HorizontalLayout {
@@ -647,16 +741,42 @@ export component SettingsView inherits Rectangle {
                                 horizontal-stretch: 1;
                                 spacing: 3px;
                                 Text { text: "Atalho global do fone"; color: Tokens.text; font-size: 14px; font-weight: 500; }
-                                Text { text: "Muta fone e microfone de uma vez."; color: Tokens.muted; font-size: 12px; }
+                                Text { text: "Muta fone e microfone de uma vez. Ex.: Ctrl+Shift+KeyD."; color: Tokens.muted; font-size: 12px; }
                             }
-                            CpxInput { width: 240px; mono: true; text <=> root.deafen-shortcut; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CpxInput { width: 170px; mono: true; text <=> root.deafen-shortcut; }
+                                CpxButton {
+                                    label: capturing-hotkey == "deafen" ? "Aperte…" : "Gravar";
+                                    variant: capturing-hotkey == "deafen" ? "primary" : "default";
+                                    small: true;
+                                    y: 3px;
+                                    clicked => {
+                                        if (root.capturing-hotkey == "deafen") {
+                                            root.cancel-hotkey-capture();
+                                        } else {
+                                            root.begin-hotkey-capture("deafen");
+                                        }
+                                    }
+                                }
+                            }
                         }
                         Rectangle { height: 1px; background: Tokens.line; }
-                        if hotkey-status != "": HorizontalLayout {
+                        HorizontalLayout {
                             padding-top: 14px;
-                            spacing: 8px;
-                            Rectangle { width: 8px; height: 8px; y: 4px; border-radius: 2px; background: Tokens.online; }
-                            Text { text: hotkey-status; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+                            padding-bottom: 8px;
+                            alignment: space-between;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                if hotkey-status != "": Rectangle { width: 8px; height: 8px; y: 4px; border-radius: 2px; background: Tokens.online; }
+                                Text { text: hotkey-status; color: Tokens.muted; font-size: 12px; wrap: word-wrap; vertical-alignment: center; }
+                            }
+                            CpxButton {
+                                label: "Restaurar padrões";
+                                variant: "ghost";
+                                small: true;
+                                clicked => { root.reset-default-shortcuts(); }
+                            }
                         }
                     }
 
@@ -697,9 +817,176 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
-                    // TAB 4: Servidor e sobre
+                    // TAB 4: Windows e overlay (100% paridade com static/configuracoes.js)
                     if settings-tab == 4: VerticalLayout {
                         spacing: 0px;
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Overlay no jogo"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text {
+                                    text: "Quem está na voz por cima do jogo, aceso em verde quando fala. Aparece em jogos em janela ou sem bordas e os cliques passam direto para o jogo.";
+                                    color: Tokens.muted;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            CpxSwitch {
+                                checked <=> root.overlay-enabled;
+                                y: 8px;
+                                toggled(on) => { root.set-overlay-enabled(on); }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        VerticalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 10px;
+                            Text { text: "Posição do overlay"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                CpxChoice {
+                                    label: "Em cima, à esquerda";
+                                    active: overlay-corner == "tl";
+                                    horizontal-stretch: 1;
+                                    clicked => { root.overlay-corner = "tl"; root.set-overlay-corner("tl"); }
+                                }
+                                CpxChoice {
+                                    label: "Em cima, à direita";
+                                    active: overlay-corner == "tr";
+                                    horizontal-stretch: 1;
+                                    clicked => { root.overlay-corner = "tr"; root.set-overlay-corner("tr"); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                CpxChoice {
+                                    label: "Embaixo, à esquerda";
+                                    active: overlay-corner == "bl";
+                                    horizontal-stretch: 1;
+                                    clicked => { root.overlay-corner = "bl"; root.set-overlay-corner("bl"); }
+                                }
+                                CpxChoice {
+                                    label: "Embaixo, à direita";
+                                    active: overlay-corner == "br";
+                                    horizontal-stretch: 1;
+                                    clicked => { root.overlay-corner = "br"; root.set-overlay-corner("br"); }
+                                }
+                            }
+                            CpxChoice {
+                                label: "No meio da tela (zoeira)";
+                                active: overlay-corner == "mid";
+                                clicked => { root.overlay-corner = "mid"; root.set-overlay-corner("mid"); }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Avisos do Windows / sistema"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Mensagem no chat, quem começa a compartilhar tela e alertas de \"Acorda!\"."; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+                            }
+                            CpxSwitch {
+                                checked <=> root.notifications-enabled;
+                                y: 8px;
+                                toggled(on) => { root.set-notifications-enabled(on); }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Abrir com o Windows / sistema"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Ao ligar o PC, o app abre sozinho perto do relógio, sem janela."; color: Tokens.muted; font-size: 12px; }
+                            }
+                            CpxSwitch {
+                                checked <=> root.autostart-enabled;
+                                y: 8px;
+                                toggled(on) => { root.set-autostart(on); }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Fechar deixa o app aberto na bandeja"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "O X esconde o app perto do relógio e a call continua. Para sair de vez: botão direito no ícone › Sair."; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+                            }
+                            CpxSwitch {
+                                checked <=> root.minimize-to-tray;
+                                y: 8px;
+                                toggled(on) => { root.set-minimize-to-tray(on); }
+                            }
+                        }
+                    }
+
+                    // TAB 5: Apoiar e sobre
+                    if settings-tab == 5: VerticalLayout {
+                        spacing: 0px;
+                        if update-available-version != "": Rectangle {
+                            height: 48px;
+                            border-radius: Tokens.radius-sm;
+                            background: Tokens.accent.with-alpha(0.14);
+                            border-width: 1px;
+                            border-color: Tokens.accent.with-alpha(0.45);
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 12px;
+                                spacing: 12px;
+                                alignment: space-between;
+                                Text {
+                                    text: "Atualização disponível: v" + update-available-version;
+                                    color: Tokens.text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                                CpxButton {
+                                    label: "Baixar nova versão";
+                                    variant: "primary";
+                                    small: true;
+                                    y: 8px;
+                                    clicked => { root.open-url(root.update-release-url); }
+                                }
+                            }
+                        }
+                        if update-available-version != "": Rectangle { height: 12px; }
+                        Rectangle { height: 1px; background: Tokens.line; }
+                        HorizontalLayout {
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 24px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: "Apoiar o CPX Call (Pix)"; color: Tokens.text; font-size: 14px; font-weight: 600; }
+                                Text { text: "Sem anúncio: a galera ajuda a pagar o servidor. Qualquer valor, quando quiser."; color: Tokens.muted; font-size: 12px; wrap: word-wrap; }
+                            }
+                            CpxButton {
+                                label: "Apoiar no Pix";
+                                variant: "primary";
+                                small: true;
+                                y: 4px;
+                                clicked => { root.open-url(root.server-url + "/apoiar"); }
+                            }
+                        }
                         Rectangle { height: 1px; background: Tokens.line; }
                         HorizontalLayout {
                             padding-top: 16px;
@@ -721,30 +1008,14 @@ export component SettingsView inherits Rectangle {
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 spacing: 3px;
-                                Text { text: "Abrir com o sistema"; color: Tokens.text; font-size: 14px; font-weight: 500; }
-                                Text { text: "Inicia o CPX Call automaticamente ao ligar o computador (Windows e Linux)."; color: Tokens.muted; font-size: 12px; }
+                                Text { text: "Privacidade, termos e código aberto"; color: Tokens.text; font-size: 14px; font-weight: 500; }
+                                Text { text: "Licença MIT no GitHub. Guardamos o mínimo possível."; color: Tokens.muted; font-size: 12px; }
                             }
-                            CpxSwitch {
-                                checked <=> root.autostart-enabled;
-                                y: 8px;
-                                toggled(on) => { root.set-autostart(on); }
-                            }
-                        }
-                        Rectangle { height: 1px; background: Tokens.line; }
-                        HorizontalLayout {
-                            padding-top: 16px;
-                            padding-bottom: 16px;
-                            spacing: 24px;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                spacing: 3px;
-                                Text { text: "Continuar na bandeja em call"; color: Tokens.text; font-size: 14px; font-weight: 500; }
-                                Text { text: "Ao fechar a janela durante uma chamada no Windows, o app fica perto do relógio."; color: Tokens.muted; font-size: 12px; }
-                            }
-                            CpxSwitch {
-                                checked <=> root.minimize-to-tray;
-                                y: 8px;
-                                toggled(on) => { root.set-minimize-to-tray(on); }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CpxButton { label: "Privacidade"; variant: "ghost"; small: true; y: 4px; clicked => { root.open-url(root.server-url + "/privacidade"); } }
+                                CpxButton { label: "Termos"; variant: "ghost"; small: true; y: 4px; clicked => { root.open-url(root.server-url + "/termos"); } }
+                                CpxButton { label: "GitHub"; variant: "ghost"; small: true; y: 4px; clicked => { root.open-url("https://github.com/melanolachef/call-app"); } }
                             }
                         }
                         Rectangle { height: 1px; background: Tokens.line; }
@@ -757,7 +1028,7 @@ export component SettingsView inherits Rectangle {
                                 spacing: 3px;
                                 Text { text: "CPX Call · Cliente 100% nativo em Rust"; color: Tokens.text; font-size: 14px; font-weight: 600; }
                                 Text {
-                                    text: "Zero navegador embutido. WebRTC via str0m, voz Opus/RNNoise (WASAPI no Windows e PipeWire/PulseAudio no Linux), captura GPU WGC/D3D11VA no Windows e X11/Wayland no Linux, atalhos globais nativos e interface em Slint (Royalty-Free 2.0).";
+                                    text: "Zero navegador embutido. WebRTC via str0m, voz Opus/RNNoise (WASAPI no Windows e PipeWire/PulseAudio no Linux), captura GPU WGC/D3D11VA no Windows e X11/Wayland no Linux, overlay nativo Win32, atalhos globais e interface em Slint (Royalty-Free 2.0).";
                                     color: Tokens.muted;
                                     font-size: 13px;
                                     wrap: word-wrap;

@@ -31,13 +31,14 @@ use crate::capture::{
     CaptureSource, ScreenCapture,
 };
 use crate::clipboard::{copy_to_clipboard, read_clipboard_image_png};
-use crate::hotkeys::{HotkeyConfig, HotkeyEvent, HotkeyService};
+use crate::hotkeys::{CaptureTarget, HotkeyConfig, HotkeyEvent, HotkeyService};
 use crate::media::{
     decode_data_url_image, decode_image_bytes, extract_first_url, format_day_label,
     format_time_hhmm, local_day_number, normalize_unix_secs, prepare_image_for_upload,
     synth_soundpad_clip, DecodedImage,
 };
 use crate::notify::send_notification;
+use crate::overlay::{OverlayCorner, OverlayPerson, OverlayService, OverlayState};
 use crate::video::{render_status_frame, PortableH264Encoder, RgbFrame, VideoDecoder};
 use crate::{
     AudioDeviceItem, CaptureSourceItem, ChatItem, FriendItem, GifPickerItem, GroupChannelItem,
@@ -136,6 +137,22 @@ pub enum AppCommand {
     SelectOutputDevice(String),
     SetAutostart(bool),
     SetMinimizeToTray(bool),
+    SetNotificationsEnabled(bool),
+    SetOverlayEnabled(bool),
+    SetOverlayCorner(String),
+    BeginHotkeyCapture(String),
+    CancelHotkeyCapture,
+    ResetDefaultShortcuts,
+    HotkeyCaptured {
+        target: CaptureTarget,
+        spec: String,
+    },
+    HotkeyCaptureCancelled,
+    PlaySoundpadIndex(usize),
+    UpdateAvailable {
+        version: String,
+        url: String,
+    },
     ImageCached {
         key: String,
         image: Option<DecodedImage>,
@@ -229,6 +246,7 @@ struct ActiveRoom {
 struct EngineState {
     config: AppConfig,
     cmd_tx: Sender<AppCommand>,
+    overlay: OverlayService,
     room: Option<ActiveRoom>,
     cached_sources: Vec<CaptureSource>,
     account: Option<AccountUser>,
@@ -248,6 +266,8 @@ struct EngineState {
     group_members_cache: BTreeMap<i64, Vec<GroupMemberInfo>>,
     image_cache: HashMap<String, Option<DecodedImage>>,
     image_inflight: HashSet<String>,
+    last_mic_meter_push: Instant,
+    last_mic_level: u8,
     toast_expires: Option<Instant>,
 }
 
@@ -428,6 +448,11 @@ fn run_engine(
                 HotkeyEvent::PttChanged(down) => AppCommand::SetPttActive(down),
                 HotkeyEvent::ToggleMute => AppCommand::ToggleMute,
                 HotkeyEvent::ToggleDeafen => AppCommand::ToggleDeafen,
+                HotkeyEvent::PlaySound(idx) => AppCommand::PlaySoundpadIndex(idx),
+                HotkeyEvent::Captured { target, spec } => {
+                    AppCommand::HotkeyCaptured { target, spec }
+                }
+                HotkeyEvent::CaptureCancelled => AppCommand::HotkeyCaptureCancelled,
             };
             let _ = hk_tx.send(cmd);
         },
@@ -442,10 +467,25 @@ fn run_engine(
         });
     }
 
+    // Background update check against GitHub Releases (non-blocking).
+    {
+        let upd_tx = cmd_tx.clone();
+        let _ = std::thread::Builder::new()
+            .name("cpx-update-check".to_owned())
+            .spawn(move || {
+                if let Some((version, url)) =
+                    crate::desktop_shell::check_for_updates(env!("CARGO_PKG_VERSION"))
+                {
+                    let _ = upd_tx.send(AppCommand::UpdateAvailable { version, url });
+                }
+            });
+    }
+
     let now = Instant::now();
     let mut state = EngineState {
         config,
         cmd_tx,
+        overlay: OverlayService::start(),
         room: None,
         cached_sources: Vec::new(),
         account: None,
@@ -465,6 +505,8 @@ fn run_engine(
         group_members_cache: BTreeMap::new(),
         image_cache: HashMap::new(),
         image_inflight: HashSet::new(),
+        last_mic_meter_push: now,
+        last_mic_level: 0,
         toast_expires: None,
     };
 
@@ -526,12 +568,34 @@ fn run_engine(
                 dirty |= pump_share_events(r);
                 dirty |= pump_webrtc(r, &ui);
                 if dirty {
-                    push_room_ui(&ui, &state.config, r);
+                    push_room_ui(&ui, &state.config, &state.overlay, r);
                 }
             }
+            if state.last_mic_meter_push.elapsed() >= Duration::from_millis(60) {
+                state.last_mic_meter_push = Instant::now();
+                let lvl = r.voice.as_ref().map_or(0, VoiceEngine::input_level_pct);
+                if lvl != state.last_mic_level {
+                    state.last_mic_level = lvl;
+                    let ui_c = ui.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = ui_c.upgrade() {
+                            w.set_mic_level_pct(i32::from(lvl));
+                        }
+                    });
+                }
+            }
+        } else if state.last_mic_level != 0 {
+            state.last_mic_level = 0;
+            let ui_c = ui.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = ui_c.upgrade() {
+                    w.set_mic_level_pct(0);
+                }
+            });
         }
         if let Some(reason_msg) = turned_away_reason {
             state.room = None;
+            state.overlay.update(OverlayState::default());
             close_room_ui(&ui, &reason_msg);
             refresh_lobby_and_groups(&ui, &mut state);
             refresh_audio_devices_ui(&ui, &state.config);
@@ -638,7 +702,7 @@ fn handle_command(
                 let presence =
                     (!state.config.invisible).then(|| state.config.friend_secret.clone());
                 r.client.set_presence(presence);
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
             }
             refresh_lobby_and_groups(ui, state);
             show_toast(ui, &mut state.toast_expires, "Configurações salvas!");
@@ -1082,7 +1146,7 @@ fn handle_command(
                             w.set_unread_chat_count(0);
                         }
                     });
-                    push_room_ui(ui, &state.config, &active);
+                    push_room_ui(ui, &state.config, &state.overlay, &active);
                     state.room = Some(active);
                 }
                 Err(err) => show_toast(ui, &mut state.toast_expires, &err),
@@ -1095,6 +1159,7 @@ fn handle_command(
                 }
             }
             state.room = None;
+            state.overlay.update(OverlayState::default());
             close_room_ui(ui, "Saiu da sala");
             refresh_lobby_and_groups(ui, state);
         }
@@ -1112,7 +1177,7 @@ fn handle_command(
                     if r.chat.len() > 200 {
                         r.chat.remove(0);
                     }
-                    push_room_ui(ui, &state.config, r);
+                    push_room_ui(ui, &state.config, &state.overlay, r);
                 }
             }
         }
@@ -1131,7 +1196,7 @@ fn handle_command(
                 } else {
                     start_voice(r, &state.config);
                 }
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
             }
         }
         AppCommand::ToggleMute => {
@@ -1147,7 +1212,7 @@ fn handle_command(
                         joined: true,
                         muted: r.voice_muted || r.voice_deafened,
                     });
-                    push_room_ui(ui, &state.config, r);
+                    push_room_ui(ui, &state.config, &state.overlay, r);
                 }
             }
         }
@@ -1166,7 +1231,7 @@ fn handle_command(
                         joined: true,
                         muted: r.voice_muted || r.voice_deafened,
                     });
-                    push_room_ui(ui, &state.config, r);
+                    push_room_ui(ui, &state.config, &state.overlay, r);
                 }
             }
         }
@@ -1177,7 +1242,7 @@ fn handle_command(
                     v.set_ptt_pressed(down);
                 }
                 if state.config.voice.ptt && r.voice_joined {
-                    push_room_ui(ui, &state.config, r);
+                    push_room_ui(ui, &state.config, &state.overlay, r);
                 }
             }
         }
@@ -1319,14 +1384,14 @@ fn handle_command(
                 {
                     show_toast(ui, &mut state.toast_expires, &err);
                 }
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
             }
         }
         AppCommand::StopShare => {
             if let Some(r) = state.room.as_mut() {
                 if r.local_share.is_some() {
                     stop_local_share(r);
-                    push_room_ui(ui, &state.config, r);
+                    push_room_ui(ui, &state.config, &state.overlay, r);
                 }
             }
         }
@@ -1354,7 +1419,7 @@ fn handle_command(
                 r.client.set_watch(peer_id, true);
                 r.mesh.request_screen_keyframe(peer_id);
                 r.native_recv.request_keyframe(peer_id);
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
             }
         }
         AppCommand::StopWatching => {
@@ -1370,7 +1435,7 @@ fn handle_command(
                 r.received_video_frame = false;
                 r.last_pli_at = None;
                 r.last_video_stats.clear();
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
             }
         }
         AppCommand::WakePeer(peer_id) => {
@@ -1387,7 +1452,7 @@ fn handle_command(
                 if let Some(v) = r.voice.as_ref() {
                     v.set_peer_gain(peer_id, (pct as f32) / 100.0);
                 }
-                push_room_ui(ui, &state.config, r);
+                push_room_ui(ui, &state.config, &state.overlay, r);
             }
         }
         AppCommand::SendReaction(emoji) => {
@@ -1629,11 +1694,168 @@ fn handle_command(
                 ui,
                 &mut state.toast_expires,
                 if enabled {
-                    "Fechar a janela em call mantém o app na bandeja."
+                    "Fechar a janela mantém o app na bandeja perto do relógio."
                 } else {
-                    "Fechar a janela encerrará o app mesmo em call."
+                    "Fechar a janela encerrará o app completamente."
                 },
             );
+        }
+        AppCommand::SetNotificationsEnabled(enabled) => {
+            state.config.notifications_enabled = enabled;
+            let _ = state.config.save(&default_config_path());
+            show_toast(
+                ui,
+                &mut state.toast_expires,
+                if enabled {
+                    "Avisos do sistema ativados."
+                } else {
+                    "Avisos do sistema desativados."
+                },
+            );
+        }
+        AppCommand::SetOverlayEnabled(enabled) => {
+            state.config.overlay_enabled = enabled;
+            let _ = state.config.save(&default_config_path());
+            sync_overlay(&state.overlay, &state.config, state.room.as_ref());
+            show_toast(
+                ui,
+                &mut state.toast_expires,
+                if enabled {
+                    "Overlay no jogo ativado."
+                } else {
+                    "Overlay no jogo desativado."
+                },
+            );
+        }
+        AppCommand::SetOverlayCorner(corner) => {
+            let norm = OverlayCorner::parse(&corner).as_str().to_owned();
+            state.config.overlay_corner = norm;
+            let _ = state.config.save(&default_config_path());
+            sync_overlay(&state.overlay, &state.config, state.room.as_ref());
+        }
+        AppCommand::BeginHotkeyCapture(target_name) => {
+            let target = match target_name.as_str() {
+                "ptt" => Some(CaptureTarget::PttKey),
+                "mute" => Some(CaptureTarget::MuteShortcut),
+                "deafen" => Some(CaptureTarget::DeafenShortcut),
+                _ => None,
+            };
+            if let Some(t) = target {
+                hotkeys.begin_capture(t);
+                let ui_c = ui.clone();
+                let label = SharedString::from(target_name);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = ui_c.upgrade() {
+                        w.set_capturing_hotkey(label);
+                    }
+                });
+            }
+        }
+        AppCommand::CancelHotkeyCapture | AppCommand::HotkeyCaptureCancelled => {
+            hotkeys.cancel_capture();
+            let ui_c = ui.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = ui_c.upgrade() {
+                    w.set_capturing_hotkey(SharedString::new());
+                }
+            });
+        }
+        AppCommand::HotkeyCaptured { target, spec } => {
+            hotkeys.cancel_capture();
+            match target {
+                CaptureTarget::PttKey => {
+                    state.config.voice.ptt_key = spec.clone();
+                }
+                CaptureTarget::MuteShortcut => {
+                    state.config.voice.mute_shortcut = spec.clone();
+                }
+                CaptureTarget::DeafenShortcut => {
+                    state.config.voice.deafen_shortcut = spec.clone();
+                }
+                CaptureTarget::SoundShortcut(_) => {}
+            }
+            let _ = state.config.save(&default_config_path());
+            hotkeys.update(HotkeyConfig::from_strings(
+                &state.config.voice.ptt_key,
+                &state.config.voice.mute_shortcut,
+                &state.config.voice.deafen_shortcut,
+            ));
+            let ui_c = ui.clone();
+            let spec_s = SharedString::from(&spec);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = ui_c.upgrade() {
+                    w.set_capturing_hotkey(SharedString::new());
+                    match target {
+                        CaptureTarget::PttKey => w.set_ptt_key(spec_s),
+                        CaptureTarget::MuteShortcut => w.set_mute_shortcut(spec_s),
+                        CaptureTarget::DeafenShortcut => w.set_deafen_shortcut(spec_s),
+                        CaptureTarget::SoundShortcut(_) => {}
+                    }
+                }
+            });
+            show_toast(
+                ui,
+                &mut state.toast_expires,
+                &format!("Atalho salvo: {spec}"),
+            );
+        }
+        AppCommand::ResetDefaultShortcuts => {
+            hotkeys.cancel_capture();
+            state.config.voice.ptt_key = "KeyV".to_owned();
+            state.config.voice.mute_shortcut = "Ctrl+Shift+KeyM".to_owned();
+            state.config.voice.deafen_shortcut = "Ctrl+Shift+KeyD".to_owned();
+            let _ = state.config.save(&default_config_path());
+            hotkeys.update(HotkeyConfig::from_strings(
+                &state.config.voice.ptt_key,
+                &state.config.voice.mute_shortcut,
+                &state.config.voice.deafen_shortcut,
+            ));
+            let ui_c = ui.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = ui_c.upgrade() {
+                    w.set_capturing_hotkey(SharedString::new());
+                    w.set_ptt_key(SharedString::from("KeyV"));
+                    w.set_mute_shortcut(SharedString::from("Ctrl+Shift+KeyM"));
+                    w.set_deafen_shortcut(SharedString::from("Ctrl+Shift+KeyD"));
+                }
+            });
+            show_toast(
+                ui,
+                &mut state.toast_expires,
+                "Atalhos restaurados para o padrão.",
+            );
+        }
+        AppCommand::PlaySoundpadIndex(idx) => {
+            const BUILTINS: [(&str, &str); 6] = [
+                ("airhorn", "Buzina"),
+                ("bell", "Sino"),
+                ("applause", "Aplauso"),
+                ("fail", "Falhou"),
+                ("laser", "Laser"),
+                ("gg", "GG"),
+            ];
+            if let Some(&(id, label)) = BUILTINS.get(idx) {
+                if let Some(r) = state.room.as_mut() {
+                    if let Some(v) = r.voice.as_ref() {
+                        let samples = synth_soundpad_clip(id);
+                        if !samples.is_empty() {
+                            v.play_soundpad(samples, 0.72);
+                            show_toast(ui, &mut state.toast_expires, &format!("Soundpad: {label}"));
+                        }
+                    }
+                }
+            }
+        }
+        AppCommand::UpdateAvailable { version, url } => {
+            let ui_c = ui.clone();
+            let v_s = SharedString::from(version);
+            let u_s = SharedString::from(url);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = ui_c.upgrade() {
+                    w.set_update_available_version(v_s);
+                    w.set_update_release_url(u_s);
+                }
+            });
         }
         AppCommand::ImageCached { key, image } => {
             state.image_inflight.remove(&key);
@@ -2385,7 +2607,7 @@ fn pump_room_events(
                     }
                 }
                 room.peers.insert(id, peer);
-                if now_sharing && !was_sharing {
+                if now_sharing && !was_sharing && config.notifications_enabled {
                     send_notification(
                         "CPX Call",
                         &format!("{peer_name} começou a compartilhar a tela."),
@@ -2406,7 +2628,12 @@ fn pump_room_events(
             }
             RoomEvent::Chat(entry) => {
                 if !entry.system && entry.author_id != room.my_id {
-                    send_notification(&format!("CPX Call · {}", entry.author_name), &entry.text);
+                    if config.notifications_enabled {
+                        send_notification(
+                            &format!("CPX Call · {}", entry.author_name),
+                            &entry.text,
+                        );
+                    }
                     let ui_c = ui.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = ui_c.upgrade() {
@@ -2427,10 +2654,12 @@ fn pump_room_events(
                 if let Some(v) = room.voice.as_ref() {
                     v.play_local_cue(synth_tone(880.0, 120, 0.22), 1.0);
                 }
-                send_notification(
-                    "CPX Call · Acorda!",
-                    &format!("{from_name} chamou você na sala."),
-                );
+                if config.notifications_enabled {
+                    send_notification(
+                        "CPX Call · Acorda!",
+                        &format!("{from_name} chamou você na sala."),
+                    );
+                }
             }
             RoomEvent::Reaction { from, emoji } => {
                 let who = room
@@ -2808,7 +3037,54 @@ fn decode_and_show(room: &mut ActiveRoom, annex_b: &[u8], ui: &Weak<MainWindow>)
     stats_updated
 }
 
-fn push_room_ui(ui: &Weak<MainWindow>, config: &AppConfig, room: &ActiveRoom) {
+fn sync_overlay(overlay: &OverlayService, config: &AppConfig, room: Option<&ActiveRoom>) {
+    if !config.overlay_enabled {
+        overlay.update(OverlayState::default());
+        return;
+    }
+    let Some(room) = room else {
+        overlay.update(OverlayState::default());
+        return;
+    };
+    let mut people = Vec::new();
+    if room.voice_joined {
+        people.push(OverlayPerson {
+            name: display_nick(config),
+            speaking: room.local_speaking,
+            muted: room.voice_muted || room.voice_deafened,
+            photo: None,
+        });
+    }
+    for p in room.peers.values() {
+        if !p.voice_in {
+            continue;
+        }
+        let photo = if !p.photo.is_empty() {
+            decode_data_url_image(&p.photo, 180).map(Arc::new)
+        } else {
+            None
+        };
+        people.push(OverlayPerson {
+            name: p.display_name(),
+            speaking: p.speaking,
+            muted: p.voice_muted,
+            photo,
+        });
+    }
+    overlay.update(OverlayState {
+        enabled: true,
+        corner: OverlayCorner::parse(&config.overlay_corner),
+        people,
+    });
+}
+
+fn push_room_ui(
+    ui: &Weak<MainWindow>,
+    config: &AppConfig,
+    overlay: &OverlayService,
+    room: &ActiveRoom,
+) {
+    sync_overlay(overlay, config, Some(room));
     let self_name = display_nick(config);
     let self_initial = first_char(&self_name);
     let sharing_self = room.local_share.is_some();

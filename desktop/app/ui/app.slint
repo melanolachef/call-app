@@ -116,6 +116,14 @@ export component MainWindow inherits Window {
     in-out property <string> selected-output-device: "";
     in-out property <bool> autostart-enabled: false;
     in-out property <bool> minimize-to-tray: true;
+    in-out property <bool> notifications-enabled: true;
+    in-out property <bool> overlay-enabled: false;
+    in-out property <string> overlay-corner: "tl";
+    in-out property <string> capturing-hotkey: "";
+    in-out property <int> mic-level-pct: 0;
+    in-out property <string> update-available-version: "";
+    in-out property <string> update-release-url: "";
+    in-out property <bool> update-banner-dismissed: false;
 
     // Lobby / Friends / Groups models
     in-out property <string> new-room-name: "";
@@ -240,17 +248,60 @@ export component MainWindow inherits Window {
     callback select-output-device(string);
     callback set-autostart(bool);
     callback set-minimize-to-tray(bool);
+    callback set-notifications-enabled(bool);
+    callback set-overlay-enabled(bool);
+    callback set-overlay-corner(string);
+    callback begin-hotkey-capture(string);
+    callback cancel-hotkey-capture();
+    callback reset-default-shortcuts();
 
     // ================= MAIN APP SHELL (Persistent Rail + Modular Views) =================
-    if !settings-open: Rectangle {
+    if !settings-open: VerticalLayout {
         width: 100%;
         height: 100%;
-        background: Tokens.bg;
+        spacing: 0px;
 
-        HorizontalLayout {
-            width: 100%;
-            height: 100%;
-            spacing: 0px;
+        if !video-fullscreen && !update-banner-dismissed && update-available-version != "": Rectangle {
+            height: 34px;
+            background: Tokens.accent.with-alpha(0.16);
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 10px;
+                spacing: 10px;
+                Text {
+                    text: "Nova versão do CPX Call disponível (v" + update-available-version + ")";
+                    color: Tokens.text;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                CpxButton {
+                    label: "Baixar";
+                    variant: "primary";
+                    small: true;
+                    y: 2px;
+                    clicked => { root.open-url(root.update-release-url); }
+                }
+                CpxButton {
+                    label: "✕";
+                    variant: "ghost";
+                    small: true;
+                    y: 2px;
+                    clicked => { root.update-banner-dismissed = true; }
+                }
+            }
+        }
+        if !video-fullscreen && !update-banner-dismissed && update-available-version != "": Rectangle { height: 1px; background: Tokens.accent.with-alpha(0.35); }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: Tokens.bg;
+
+            HorizontalLayout {
+                width: 100%;
+                height: 100%;
+                spacing: 0px;
 
             if !video-fullscreen: NavRail {
                 in-room: root.in-room;
@@ -429,6 +480,7 @@ export component MainWindow inherits Window {
                 toggle-invisible => { root.toggle-invisible(); }
                 open-url(url) => { root.open-url(url); }
             }
+            }
         }
     }
 
@@ -453,6 +505,9 @@ export component MainWindow inherits Window {
         selected-output-device <=> root.selected-output-device;
         autostart-enabled <=> root.autostart-enabled;
         minimize-to-tray <=> root.minimize-to-tray;
+        notifications-enabled <=> root.notifications-enabled;
+        overlay-enabled <=> root.overlay-enabled;
+        overlay-corner <=> root.overlay-corner;
         nick-initial: root.nick-initial;
         signed-in: root.signed-in;
         google-login-pending: root.google-login-pending;
@@ -460,12 +515,19 @@ export component MainWindow inherits Window {
         friend-code: root.friend-code;
         toast-text: root.toast-text;
         hotkey-status: root.hotkey-status;
+        capturing-hotkey: root.capturing-hotkey;
+        mic-level-pct: root.mic-level-pct;
+        update-available-version: root.update-available-version;
+        update-release-url: root.update-release-url;
         theme-name: root.theme-name;
         accent-hex: root.accent-hex;
         input-devices: root.input-devices;
         output-devices: root.output-devices;
 
-        close-settings => { root.settings-open = false; }
+        close-settings => {
+            root.cancel-hotkey-capture();
+            root.settings-open = false;
+        }
         save-settings(n, s, inv, nm, mv, sh, sf, sa, pe, pk, ms, ds) => {
             root.save-settings(n, s, inv, nm, mv, sh, sf, sa, pe, pk, ms, ds);
         }
@@ -480,6 +542,12 @@ export component MainWindow inherits Window {
         select-output-device(id) => { root.select-output-device(id); }
         set-autostart(on) => { root.set-autostart(on); }
         set-minimize-to-tray(on) => { root.set-minimize-to-tray(on); }
+        set-notifications-enabled(on) => { root.set-notifications-enabled(on); }
+        set-overlay-enabled(on) => { root.set-overlay-enabled(on); }
+        set-overlay-corner(c) => { root.set-overlay-corner(c); }
+        begin-hotkey-capture(target) => { root.begin-hotkey-capture(target); }
+        cancel-hotkey-capture => { root.cancel-hotkey-capture(); }
+        reset-default-shortcuts => { root.reset-default-shortcuts(); }
         open-url(url) => { root.open-url(url); }
     }
 
