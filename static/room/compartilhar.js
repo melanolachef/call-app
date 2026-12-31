@@ -867,6 +867,7 @@ function toggleFullscreen(card) {
 }
 
 function exitFullscreen() {
+  closeCamStage();
   const card = activeFullscreenCard();
   if (card) {
     card.classList.remove('rotated');
@@ -938,7 +939,7 @@ window.addEventListener('orientationchange', syncFullscreenRotation);
 
 phoneLandscape.addEventListener('change', () => {
   if (phoneLandscape.matches) {
-    if (theaterCard || document.fullscreenElement) {
+    if (theaterCard || document.fullscreenElement || camStage.who !== null) {
       syncFullscreenRotation();
       return;
     }

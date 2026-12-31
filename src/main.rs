@@ -107,6 +107,7 @@ const ROOM_JS: &str = concat!(
     include_str!("../static/room/ruido.js"),
     include_str!("../static/room/mixagem.js"),
     include_str!("../static/room/camera.js"),
+    include_str!("../static/room/camera-cheia.js"),
     include_str!("../static/room/ptt.js"),
     include_str!("../static/room/atalhos.js"),
     include_str!("../static/room/overlay.js"),
