@@ -13,8 +13,8 @@ rusty-opus = "1.2"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-core = "0.62"
-windows = { version = "0.62", features = [
+windows-core = "0.101"
+windows = { version = "0.101", features = [
   "Win32_Media_Audio",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",

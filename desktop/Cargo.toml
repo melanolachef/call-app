@@ -21,7 +21,7 @@ tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_System_LibraryLoader",
   "Win32_System_Registry",
@@ -32,8 +32,8 @@ windows-sys = { version = "0.61", features = [
 
 # Native screen sharing (src/share): capture and H.264 on the GPU. The same
 # version Tauri already uses, so it isn't compiled twice.
-windows-core = "0.62"
-windows = { version = "0.62", features = [
+windows-core = "0.101"
+windows = { version = "0.101", features = [
   "Foundation",
   "Graphics",
   "Graphics_Capture",
