@@ -27,8 +27,8 @@ slint-build = "1.19"
 [target.'cfg(windows)'.dependencies]
 slint = { version = "1.19", default-features = false, features = ["renderer-skia"] }
 rusty-opus = "1.2"
-windows-core = "0.62"
-windows = { version = "0.62", features = [
+windows-core = "0.101"
+windows = { version = "0.101", features = [
   "Foundation",
   "Graphics",
   "Graphics_Capture",
@@ -54,7 +54,7 @@ windows = { version = "0.62", features = [
   "Win32_System_WinRT_Graphics_Capture",
   "Win32_UI_WindowsAndMessaging",
 ] }
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_System_LibraryLoader",
   "Win32_System_Registry",
