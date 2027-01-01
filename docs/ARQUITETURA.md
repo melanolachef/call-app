@@ -57,7 +57,7 @@ flowchart LR
 | [docs/design/](design/) | O design das telas (Claude Design) |
 
 O script da sala fica dividido em `static/room/`: `estado`, `sessao`
-(perfil e sinalização), `webrtc`, `compartilhar`, `voz`, `camera`, `ptt`
+(perfil e sinalização), `webrtc`, `compartilhar`, `voz`, `camera`, `camera-cheia`, `ptt`
 (apertar para falar e ponte com o app), `chat`, `emojis`, `notificacoes`,
 `reacoes`, `lateral`, `interface` e `inicio`. O servidor junta os arquivos na
 ordem de `ROOM_JS` em `src/main.rs` e entrega um único `/room.js`; eles
