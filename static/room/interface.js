@@ -535,6 +535,8 @@ function personTile(person) {
     tile.append(person.camVideo);
     if (person.camVideo.paused) person.camVideo.play().catch(() => {});
   }
+  // Even without the picture: phones only show it in the card while they talk.
+  if (person.camOn) tile.append(camTileTools(person)); // camera-cheia.js
   const avatar = el('div', 'avatar');
   avatar.setAttribute('aria-hidden', 'true');
   paintAvatar(avatar, person.name, person.id, person.photo);
@@ -716,6 +718,7 @@ function refresh() {
   $('tiles').replaceChildren(...people.map(personTile));
   $('tiles').classList.toggle('no-cams', !people.some((p) => p.camOn));
   observeTiles();
+  syncCamStage();
 
   const viewers = list.filter((p) => p.watchesMe).length;
   const viewersText = viewers === 0 ? 'ninguém assistindo' : viewers === 1 ? '1 pessoa assistindo' : `${viewers} pessoas assistindo`;

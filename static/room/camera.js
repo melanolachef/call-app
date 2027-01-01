@@ -11,13 +11,18 @@ const CAM = {
   normal: { height: 360, fps: 15, bitrate: 400_000 },
   light: { height: 240, fps: 12, bitrate: 250_000 }, // while you share your screen
 };
-const cam = { track: null, starting: false, deviceId: load('camId') };
+const cam = {
+  track: null, starting: false, deviceId: load('camId'),
+  canFlip: false, // more than one camera to switch between
+  mirrored: true, // your own preview reads like a mirror, except the back camera
+};
 const camBtn = $('cam-btn');
 const myCamVideo = buildCamVideo();
-myCamVideo.classList.add('mirror'); // your own preview reads like a mirror
 
 ICONS.camera = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-3v9l-5-3z"/></svg>';
 ICONS.cameraOff = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-3v9l-5-3zM3 3l18 18"/></svg>';
+ICONS.cameraFlip = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a8 8 0 0 1 14-4.5L20 9M20 4v5h-5M20 13a8 8 0 0 1-14 4.5L4 15M4 20v-5h5"/><circle cx="12" cy="12" r="2.5"/></svg>';
+ICONS.mirror = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M9 7l-6 10h6zM15 7l6 10h-6z"/></svg>';
 
 function buildCamVideo() {
   const video = el('video', 'cam-video');
@@ -31,10 +36,14 @@ function camProfile() {
   return isSharing() ? CAM.light : CAM.normal;
 }
 
+function idealCamera() {
+  const { height, fps } = CAM.normal;
+  return { width: { ideal: Math.round((height * 16) / 9) }, height: { ideal: height }, frameRate: { ideal: fps } };
+}
+
 // Small and slow is only a preference: a camera that can't do it still opens.
 async function openCamera() {
-  const { height, fps } = CAM.normal;
-  const ideal = { width: { ideal: Math.round((height * 16) / 9) }, height: { ideal: height }, frameRate: { ideal: fps } };
+  const ideal = idealCamera();
   const attempts = [
     ...(cam.deviceId ? [{ ...ideal, deviceId: { exact: cam.deviceId } }] : []),
     ideal, // the saved camera is gone or busy: the default one
@@ -69,17 +78,91 @@ async function startCamera() {
   } finally {
     cam.starting = false;
   }
+  useCameraTrack(cam.track);
+  peers.forEach((peer) => send(peer.id, { camera: true }));
+  refresh();
+  updateCanFlip();
+}
+
+// A camera just opened (turned on, or switched): preview it and send it.
+function useCameraTrack(track) {
+  cam.track = track;
   // The frame rate is a preference above (some cameras refuse a maximum); cap
   // it here when the camera allows, the encoder caps it anyway.
-  cam.track.applyConstraints({ frameRate: { max: CAM.normal.fps } }).catch(() => {});
-  cam.track.contentHint = 'motion';
-  cam.track.onended = stopCamera; // unplugged, or taken by another app
-  myCamVideo.srcObject = new MediaStream([cam.track]);
-  peers.forEach((peer) => {
-    send(peer.id, { camera: true });
-    sendCameraTo(peer); // goes out only to those who already see our card
-  });
+  track.applyConstraints({ frameRate: { max: CAM.normal.fps } }).catch(() => {});
+  track.contentHint = 'motion';
+  track.onended = stopCamera; // unplugged, or taken by another app
+  cam.mirrored = track.getSettings().facingMode !== 'environment';
+  myCamVideo.classList.toggle('mirror', cam.mirrored);
+  myCamVideo.srcObject = new MediaStream([track]);
+  peers.forEach(sendCameraTo); // goes out only to those who already see our card
+}
+
+// --- switching: front/back on phones, the next camera on a computer ---
+
+async function listCameras() {
+  try {
+    return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+  } catch {
+    return [];
+  }
+}
+
+// Only while the camera is on: before the permission, browsers hide the list.
+async function updateCanFlip() {
+  if (!cam.track) return;
+  const canFlip = (await listCameras()).length > 1;
+  if (canFlip === cam.canFlip) return;
+  cam.canFlip = canFlip;
   refresh();
+}
+navigator.mediaDevices?.addEventListener?.('devicechange', updateCanFlip);
+
+async function flipCamera() {
+  if (!cam.track || cam.starting) return;
+  const old = cam.track;
+  const { deviceId, facingMode } = old.getSettings();
+  cam.starting = true;
+  refresh();
+  let track = null;
+  try {
+    // Phones have several back lenses: ask for the side, not for a device.
+    let next = { facingMode: { exact: facingMode === 'environment' ? 'user' : 'environment' } };
+    if (!isTouchDevice()) {
+      const cameras = await listCameras();
+      const at = cameras.findIndex((d) => d.deviceId === deviceId);
+      next = { deviceId: { exact: cameras[(at + 1) % cameras.length]?.deviceId } };
+    }
+    if (cam.track !== old) return; // turned off meanwhile
+    // Phones open one camera at a time: let go of this one first.
+    old.onended = null;
+    old.stop();
+    const open = async (which) => (await navigator.mediaDevices.getUserMedia({ video: { ...idealCamera(), ...which } })).getVideoTracks()[0];
+    try {
+      track = await open(next);
+    } catch (err) {
+      console.warn('camera flip', err);
+      if (cam.track !== old) return;
+      toast('Não deu para abrir a outra câmera.', 4000);
+      track = await open({ deviceId: { exact: deviceId } });
+    }
+    if (cam.track !== old) { // turned off while the other one opened
+      track.stop();
+      return;
+    }
+    useCameraTrack(track);
+    if (!isTouchDevice()) { // a phone always starts on the front camera
+      cam.deviceId = track.getSettings().deviceId || '';
+      save('camId', cam.deviceId);
+    }
+    if (camStage.who === 'me') camStage.mirror = cam.mirrored;
+  } catch (err) {
+    if (cam.track === old) stopCamera(); // neither opens any more
+    toast(await mediaErrorMessage(err, 'camera'), 8000);
+  } finally {
+    cam.starting = false;
+    refresh();
+  }
 }
 
 function stopCamera() {
@@ -152,8 +235,9 @@ const MOBILE_CAM_HOLD_MS = 2500;
 let mobileCamTimer = null;
 
 // On phones, only show/request cameras of whoever is speaking or sharing screen
-// (never a full grid of every camera).
+// (never a full grid of every camera), or the one opened in fullscreen.
 function mobileShowPeerCam(peer) {
+  if (camStage.who === peer.id) return true;
   if (typeof mobile === 'undefined' || !mobile.matches) return true;
   if (peer.sharing || peer.speaking) return true;
   return !!peer.lastLoud && (Date.now() - peer.lastLoud < MOBILE_CAM_HOLD_MS);
@@ -167,7 +251,7 @@ function updateCamWants() {
       const left = MOBILE_CAM_HOLD_MS - (Date.now() - peer.lastLoud);
       if (left > 0 && (!soonest || left < soonest)) soonest = left;
     }
-    const want = peer.camOn && !document.hidden && tileVisible.get(peer.id) !== false && show;
+    const want = peer.camOn && !document.hidden && (tileVisible.get(peer.id) !== false || camStage.who === peer.id) && show;
     if (want === peer.iWantCam) return;
     peer.iWantCam = want;
     send(peer.id, { camWatch: want });

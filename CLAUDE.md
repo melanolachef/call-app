@@ -83,7 +83,7 @@ novo ou teste no Pop!_OS. O CI compila e testa o app.
 
 ## Estado atual
 
-_Atualizado em 2026-12-16._
+_Atualizado em 2026-12-31._
 
 - **Produção (`main`, `2768413`, deployado no Fly.io com TURN ativo `TURN_KEY_ID` + `TURN_KEY_API_TOKEN`; app Windows Tauri `app-v0.7.1` publicado com auto-update):**
   - **TURN em produção:** `TURN_KEY_ID` e `TURN_KEY_API_TOKEN` já configurados no Fly.io (`cpx-call`) para relay automático quando P2P direto não fecha.
@@ -96,6 +96,7 @@ _Atualizado em 2026-12-16._
     - **Overlay nativo Win32 no jogo** (`desktop/app/src/overlay.rs`): janela transparente, sempre no topo, click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`), zero WebView2, borda verde ao falar, foto real, e todas as **5 posições** (`tl`, `tr`, `bl`, `br` e `mid` *"No meio da tela (zoeira)"*).
     - **Soundpad customizado** (`desktop/app/src/soundpad.rs`): 6 sons embutidos + importação de `.wav` locais (decodificador/reamostrador 48 kHz puro em Rust), persistência em disco, botão Parar, anúncio na sala e atalhos globais por som.
     - **Voz, atalhos e shell Windows:** medidor de microfone ao vivo (VU meter), gravador interativo de atalhos (PTT, mutar, fone), iniciar silencioso na bandeja (`--bandeja`), fechar para a bandeja, avisos WinRT configuráveis, verificador de atualizações no GitHub Releases, foto e banner de perfil sincronizados na sala e no overlay, e **câmera nativa Windows** via Media Foundation (`desktop/app/src/camera.rs` + 4º transceiver `TrackKind::Camera` no `MeshRtc`).
+- **Câmera em tela cheia e virar a câmera (branch `feat/camera-tela-cheia-e-virar`, só no site, que o app Tauri e o celular carregam):** `static/room/camera-cheia.js` (tela cheia, espelhar, girar e preencher, só para quem vê) e `flipCamera()` em `camera.js` (frente/trás no celular, próxima câmera no PC). Falta testar em Android e iPhone de verdade e levar para o `cpx-app`.
 - **Testar contas localmente:** `DATABASE_PATH=<arquivo>`,
   `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` com qualquer valor e
   `PUBLIC_URL=http://localhost:3000`; criar usuários e sessões direto no
