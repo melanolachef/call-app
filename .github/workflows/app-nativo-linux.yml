@@ -80,7 +80,7 @@ jobs:
           - Codec de áudio: rusty-opus (MIT/Apache-2.0) e supressão de ruído nnnoiseless.
           EOF
           tar -czf cpx-call-nativo-linux-x64.tar.gz -C dist-nativo-linux .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cpx-call-nativo-linux-x64
           path: desktop/cpx-call-nativo-linux-x64.tar.gz

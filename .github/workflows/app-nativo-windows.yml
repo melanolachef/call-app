@@ -50,7 +50,7 @@ jobs:
           - Codec de áudio: rusty-opus (MIT/Apache-2.0) e supressão de ruído nnnoiseless.
           "@ | Set-Content -Encoding UTF8 dist-nativo/LEIA-ME.txt
           Compress-Archive -Path dist-nativo/* -DestinationPath cpx-call-nativo-windows-x64.zip -Force
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cpx-call-nativo-windows-x64
           path: desktop/cpx-call-nativo-windows-x64.zip
